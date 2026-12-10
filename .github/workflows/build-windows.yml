@@ -1,0 +1,80 @@
+name: Build Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'IEP_0.1.2_WINDOWS_EXE_BUILDKIT.zip'
+      - '.github/workflows/build-windows.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: 'x64'
+          cache: 'pip'
+
+      - name: Verify source archive
+        shell: pwsh
+        run: |
+          if (!(Test-Path 'IEP_0.1.2_WINDOWS_EXE_BUILDKIT.zip')) {
+            throw 'Source archive IEP_0.1.2_WINDOWS_EXE_BUILDKIT.zip is missing.'
+          }
+          $hash = (Get-FileHash 'IEP_0.1.2_WINDOWS_EXE_BUILDKIT.zip' -Algorithm SHA256).Hash.ToLower()
+          "Source archive SHA-256: $hash" | Tee-Object -FilePath source-sha256.txt
+
+      - name: Extract source
+        shell: pwsh
+        run: |
+          Expand-Archive -LiteralPath 'IEP_0.1.2_WINDOWS_EXE_BUILDKIT.zip' -DestinationPath source -Force
+          if (!(Test-Path 'source/ImageExplorerProfessional/run.py')) {
+            throw 'Expected project root was not found in the archive.'
+          }
+
+      - name: Install dependencies
+        working-directory: source/ImageExplorerProfessional
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install -r requirements-build.txt
+
+      - name: Run unit tests
+        working-directory: source/ImageExplorerProfessional
+        run: python -m pytest -q
+
+      - name: Build one-file Windows executable
+        working-directory: source/ImageExplorerProfessional
+        run: python -m PyInstaller --noconfirm --clean ImageExplorerProfessional.spec
+
+      - name: Verify executable exists and calculate SHA-256
+        working-directory: source/ImageExplorerProfessional
+        shell: pwsh
+        run: |
+          $exe = 'dist/ImageExplorerProfessional.exe'
+          if (!(Test-Path $exe)) { throw 'PyInstaller did not produce the expected EXE.' }
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  ImageExplorerProfessional.exe" | Set-Content 'dist/ImageExplorerProfessional.exe.sha256.txt'
+          Get-Item $exe | Select-Object Name,Length
+          Get-Content 'dist/ImageExplorerProfessional.exe.sha256.txt'
+
+      - name: Upload Windows EXE and build evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: ImageExplorerProfessional-0.1.2-Windows-x64
+          path: |
+            source/ImageExplorerProfessional/dist/ImageExplorerProfessional.exe
+            source/ImageExplorerProfessional/dist/ImageExplorerProfessional.exe.sha256.txt
+            source-sha256.txt
+          if-no-files-found: error
+          retention-days: 30
