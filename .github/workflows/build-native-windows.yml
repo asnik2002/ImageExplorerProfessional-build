@@ -7,6 +7,7 @@ on:
       - native-desktop-0.2.0
     paths:
       - 'IEP_0.2.0_NATIVE_SOURCE.zip'
+      - '.github/workflows/build-native-windows.yml'
 
 permissions:
   contents: read
@@ -73,14 +74,28 @@ jobs:
           $env:IEP_DATA_DIR = Join-Path $env:RUNNER_TEMP 'iep-native-smoke-data'
           $env:IEP_SMOKE_MARKER = Join-Path $env:RUNNER_TEMP 'iep-native-smoke.txt'
           Remove-Item $env:IEP_SMOKE_MARKER -ErrorAction SilentlyContinue
-          & $exe --smoke-test
-          if ($LASTEXITCODE -ne 0) { throw "Native EXE exited with code $LASTEXITCODE" }
-          if (!(Test-Path $env:IEP_SMOKE_MARKER)) { throw 'Qt window smoke-test marker was not created.' }
-          $marker = (Get-Content $env:IEP_SMOKE_MARKER -Raw).Trim()
-          if ($marker -ne 'ok|0.2.0|native-qt-window|no-http-server') {
-            throw "Unexpected smoke marker: $marker"
+          $proc = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -PassThru
+          try {
+            if (!$proc.WaitForExit(30000)) {
+              Stop-Process -Id $proc.Id -Force
+              throw 'Native Qt window smoke test timed out after 30 seconds.'
+            }
+            $proc.Refresh()
+            if ($proc.ExitCode -ne 0) {
+              throw "Native EXE exited with code $($proc.ExitCode)"
+            }
+            if (!(Test-Path $env:IEP_SMOKE_MARKER)) {
+              throw 'Qt window smoke-test marker was not created.'
+            }
+            $marker = (Get-Content $env:IEP_SMOKE_MARKER -Raw).Trim()
+            if ($marker -ne 'ok|0.2.0|native-qt-window|no-http-server') {
+              throw "Unexpected smoke marker: $marker"
+            }
+            Write-Host "Native Qt smoke test passed: $marker"
           }
-          Write-Host "Native Qt smoke test passed: $marker"
+          finally {
+            if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          }
 
       - name: Calculate executable SHA-256
         working-directory: source/ImageExplorerProfessional
