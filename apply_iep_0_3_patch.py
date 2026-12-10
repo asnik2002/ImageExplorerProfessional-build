@@ -16,6 +16,10 @@ if len(encoded) != 23272:
 ui_bytes = bz2.decompress(base64.b64decode(encoded, validate=True))
 ui_text = ui_bytes.decode("utf-8")
 ui_text = ui_text.replace(
+    'self.restoreState(self.settings.value("window_state", b""))',
+    'saved_state = self.settings.value("window_state")\n        if saved_state: self.restoreState(saved_state)'
+)
+ui_text = ui_text.replace(
     'self.keep_ratio = QCheckBox("Сохранять пропорции"); self.keep_ratio.setChecked(True)\n        self.brightness = QSlider',
     'self.keep_ratio = QCheckBox("Сохранять пропорции"); self.keep_ratio.setChecked(True)\n'
     '        self.crop_left = QSpinBox(); self.crop_left.setRange(0,self.source.width()); self.crop_left.setValue(0)\n'
