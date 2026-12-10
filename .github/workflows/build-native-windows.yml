@@ -1,0 +1,106 @@
+name: Build Native Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - native-desktop-0.2.0
+    paths:
+      - 'IEP_0.2.0_NATIVE_SOURCE.zip'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout native desktop branch
+        uses: actions/checkout@v4
+
+      - name: Set up Python x64
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: 'x64'
+
+      - name: Verify native source archive
+        shell: pwsh
+        run: |
+          $archive = 'IEP_0.2.0_NATIVE_SOURCE.zip'
+          if (!(Test-Path $archive)) {
+            throw "Missing $archive. Upload the native source ZIP to this branch and commit it."
+          }
+          $expected = '1c6516a691dc111e30cad08ae022ee2d10950e2f406e8706c0ccf5af852cf78d'
+          $actual = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLower()
+          "Source SHA-256: $actual" | Tee-Object -FilePath source-sha256.txt
+          if ($actual -ne $expected) {
+            throw "Source archive hash mismatch. Expected $expected, got $actual"
+          }
+
+      - name: Extract source
+        shell: pwsh
+        run: |
+          Expand-Archive -LiteralPath 'IEP_0.2.0_NATIVE_SOURCE.zip' -DestinationPath source -Force
+          $project = 'source/ImageExplorerProfessional'
+          if (!(Test-Path "$project/run.py")) { throw 'Native entry point missing.' }
+          if (!(Test-Path "$project/iep/native_app.py")) { throw 'Qt native application missing.' }
+          if (Test-Path "$project/iep/server.py") { throw 'Legacy HTTP server must not be packaged in native source.' }
+          if (Test-Path "$project/web") { throw 'Legacy browser UI must not be packaged in native source.' }
+
+      - name: Install Qt and build dependencies
+        working-directory: source/ImageExplorerProfessional
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-build.txt
+
+      - name: Run unit and architecture tests
+        working-directory: source/ImageExplorerProfessional
+        run: python -m unittest discover -s tests -v
+
+      - name: Build single-file native Windows executable
+        working-directory: source/ImageExplorerProfessional
+        run: python -m PyInstaller --noconfirm --clean ImageExplorerProfessional.spec
+
+      - name: Smoke test actual Qt window (no browser and no localhost server)
+        shell: pwsh
+        working-directory: source/ImageExplorerProfessional
+        run: |
+          $exe = (Resolve-Path 'dist/ImageExplorerProfessional.exe').Path
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $env:IEP_SMOKE_TEST = '1'
+          $env:IEP_DATA_DIR = Join-Path $env:RUNNER_TEMP 'iep-native-smoke-data'
+          $env:IEP_SMOKE_MARKER = Join-Path $env:RUNNER_TEMP 'iep-native-smoke.txt'
+          Remove-Item $env:IEP_SMOKE_MARKER -ErrorAction SilentlyContinue
+          & $exe --smoke-test
+          if ($LASTEXITCODE -ne 0) { throw "Native EXE exited with code $LASTEXITCODE" }
+          if (!(Test-Path $env:IEP_SMOKE_MARKER)) { throw 'Qt window smoke-test marker was not created.' }
+          $marker = (Get-Content $env:IEP_SMOKE_MARKER -Raw).Trim()
+          if ($marker -ne 'ok|0.2.0|native-qt-window|no-http-server') {
+            throw "Unexpected smoke marker: $marker"
+          }
+          Write-Host "Native Qt smoke test passed: $marker"
+
+      - name: Calculate executable SHA-256
+        working-directory: source/ImageExplorerProfessional
+        shell: pwsh
+        run: |
+          $exe = 'dist/ImageExplorerProfessional.exe'
+          if (!(Test-Path $exe)) { throw 'Native EXE was not produced.' }
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  ImageExplorerProfessional.exe" | Set-Content 'dist/ImageExplorerProfessional.exe.sha256.txt'
+          Get-Item $exe | Select-Object Name,Length
+          Get-Content 'dist/ImageExplorerProfessional.exe.sha256.txt'
+
+      - name: Upload native Windows release candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: ImageExplorerProfessional-0.2.0-Native-Windows-x64
+          path: |
+            source/ImageExplorerProfessional/dist/ImageExplorerProfessional.exe
+            source/ImageExplorerProfessional/dist/ImageExplorerProfessional.exe.sha256.txt
+            source-sha256.txt
+            source/ImageExplorerProfessional/QA_REPORT_RU.md
+          if-no-files-found: error
+          retention-days: 30
