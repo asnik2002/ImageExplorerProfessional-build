@@ -78,7 +78,9 @@ jobs:
           $env:IEP_SMOKE_TEST = '1'
           $env:IEP_DATA_DIR = Join-Path $env:RUNNER_TEMP 'iep-native-smoke-data'
           $env:IEP_SMOKE_MARKER = Join-Path $env:RUNNER_TEMP 'iep-native-smoke.txt'
+          $env:IEP_SMOKE_ERROR = Join-Path $env:RUNNER_TEMP 'iep-native-smoke-error.txt'
           Remove-Item $env:IEP_SMOKE_MARKER -ErrorAction SilentlyContinue
+          Remove-Item $env:IEP_SMOKE_ERROR -ErrorAction SilentlyContinue
           $proc = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -PassThru
           try {
             if (!$proc.WaitForExit(30000)) {
@@ -87,9 +89,11 @@ jobs:
             }
             $proc.Refresh()
             if ($proc.ExitCode -ne 0) {
+              if (Test-Path $env:IEP_SMOKE_ERROR) { Get-Content $env:IEP_SMOKE_ERROR -Raw | Write-Host }
               throw "Native EXE exited with code $($proc.ExitCode)"
             }
             if (!(Test-Path $env:IEP_SMOKE_MARKER)) {
+              if (Test-Path $env:IEP_SMOKE_ERROR) { Get-Content $env:IEP_SMOKE_ERROR -Raw | Write-Host }
               throw 'Qt window smoke-test marker was not created.'
             }
             $marker = (Get-Content $env:IEP_SMOKE_MARKER -Raw).Trim()
