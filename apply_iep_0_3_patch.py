@@ -15,6 +15,71 @@ if len(encoded) != 23272:
     raise SystemExit(f"UI payload length mismatch: {len(encoded)}")
 ui_bytes = bz2.decompress(base64.b64decode(encoded, validate=True))
 ui_text = ui_bytes.decode("utf-8")
+ui_text = ui_text.replace(
+    'self.keep_ratio = QCheckBox("Сохранять пропорции"); self.keep_ratio.setChecked(True)\n        self.brightness = QSlider',
+    'self.keep_ratio = QCheckBox("Сохранять пропорции"); self.keep_ratio.setChecked(True)\n'
+    '        self.crop_left = QSpinBox(); self.crop_left.setRange(0,self.source.width()); self.crop_left.setValue(0)\n'
+    '        self.crop_top = QSpinBox(); self.crop_top.setRange(0,self.source.height()); self.crop_top.setValue(0)\n'
+    '        self.crop_right = QSpinBox(); self.crop_right.setRange(1,self.source.width()); self.crop_right.setValue(self.source.width())\n'
+    '        self.crop_bottom = QSpinBox(); self.crop_bottom.setRange(1,self.source.height()); self.crop_bottom.setValue(self.source.height())\n'
+    '        self.auto_contrast = QCheckBox("Автоконтраст")\n'
+    '        self.grayscale = QCheckBox("Чёрно-белое изображение")\n'
+    '        self.blur = QSlider(Qt.Orientation.Horizontal); self.blur.setRange(0,10); self.blur.setValue(0)\n'
+    '        self.brightness = QSlider'
+)
+ui_text = ui_text.replace(
+    'form.addRow("Ширина", self.width_box); form.addRow("Высота", self.height_box); form.addRow("", self.keep_ratio)\n        form.addRow("Яркость", self.brightness); form.addRow("Контраст", self.contrast)\n        form.addRow("Насыщенность", self.color); form.addRow("Резкость", self.sharpness)',
+    'form.addRow("Ширина", self.width_box); form.addRow("Высота", self.height_box); form.addRow("", self.keep_ratio)\n'
+    '        form.addRow("Обрезка: слева / сверху", self.crop_left); form.addRow("", self.crop_top)\n'
+    '        form.addRow("Обрезка: справа / снизу", self.crop_right); form.addRow("", self.crop_bottom)\n'
+    '        form.addRow("Яркость", self.brightness); form.addRow("Контраст", self.contrast)\n'
+    '        form.addRow("Насыщенность", self.color); form.addRow("Резкость", self.sharpness)\n'
+    '        form.addRow("", self.auto_contrast); form.addRow("", self.grayscale); form.addRow("Размытие", self.blur)'
+)
+ui_text = ui_text.replace(
+    'image = self.source.copy()\n        angle = int(self.rotate.currentText().replace("°", ""))',
+    'image = self.source.copy()\n'
+    '        left, top = self.crop_left.value(), self.crop_top.value()\n'
+    '        right, bottom = self.crop_right.value(), self.crop_bottom.value()\n'
+    '        if right > left and bottom > top and (left or top or right < image.width() or bottom < image.height()):\n'
+    '            image = image.crop((left, top, right, bottom))\n'
+    '        angle = int(self.rotate.currentText().replace("°", ""))'
+)
+ui_text = ui_text.replace(
+    'image = ImageEnhance.Color(image).enhance(self.color.value() / 100)\n        image = ImageEnhance.Sharpness(image).enhance(self.sharpness.value() / 100)',
+    'image = ImageEnhance.Color(image).enhance(self.color.value() / 100)\n'
+    '        image = ImageEnhance.Sharpness(image).enhance(self.sharpness.value() / 100)\n'
+    '        if self.auto_contrast.isChecked(): image = ImageOps.autocontrast(image.convert("RGB")).convert("RGBA")\n'
+    '        if self.grayscale.isChecked(): image = ImageOps.grayscale(image).convert("RGBA")\n'
+    '        if self.blur.value(): image = image.filter(ImageFilter.GaussianBlur(self.blur.value()))'
+)
+ui_text = ui_text.replace(
+    'self._recognition_worker.progress.connect(lambda i,n,name:self.status_label.setText(f"Распознавание {i}/{n}: {name}"))',
+    'self._recognition_worker.progress.connect(self._recognition_progress)'
+)
+ui_text = ui_text.replace(
+    'self._voice_worker.finished.connect(lambda:self.voice_btn.setText("🎙"))',
+    'self._voice_worker.finished.connect(self._voice_finished)'
+)
+ui_text = ui_text.replace(
+    '    def _recognition_done(self,results:list):\n',
+    '    def _recognition_progress(self,current:int,total:int,name:str):\n        self.status_label.setText(f"Распознавание {current}/{total}: {name}")\n\n    def _recognition_done(self,results:list):\n'
+)
+ui_text = ui_text.replace(
+    '    def _voice_command(self,text:str):\n',
+    '    def _voice_finished(self):\n        self.voice_btn.setText("🎙")\n\n    def _voice_command(self,text:str):\n'
+)
+ui_text = ui_text.replace(
+    '    except Exception as exc:\n        QMessageBox.critical(None,APP_NAME,f"Не удалось запустить приложение:\\n{exc}\\n\\n{traceback.format_exc()}")\n        return 2\n',
+    '    except Exception as exc:\n'
+    '        if "--smoke-test" in sys.argv or os.environ.get("IEP_SMOKE_TEST") == "1":\n'
+    '            error_path = Path(os.environ.get("IEP_SMOKE_ERROR", str(Path(os.environ.get("TEMP", str(Path.home()))) / "iep-native-smoke-error.txt")))\n'
+    '            error_path.parent.mkdir(parents=True, exist_ok=True)\n'
+    '            error_path.write_text(traceback.format_exc(), encoding="utf-8")\n'
+    '            return 2\n'
+    '        QMessageBox.critical(None,APP_NAME,f"Не удалось запустить приложение:\\n{exc}\\n\\n{traceback.format_exc()}")\n'
+    '        return 2\n'
+)
 if "class MainWindow(LegacyMainWindow)" not in ui_text or "class PreviewCanvas" not in ui_text:
     raise SystemExit("Decoded native UI payload failed validation")
 (project / "iep" / "native_ui_v03.py").write_text(ui_text, encoding="utf-8")
