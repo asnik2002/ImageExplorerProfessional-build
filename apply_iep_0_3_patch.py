@@ -53,7 +53,7 @@ engine_text = engine_text[:start] + '''def format_registry() -> list[dict[str, A
         try:
             proc = subprocess.run([magick, "-list", "format"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15, check=False)
             for line in proc.stdout.decode("utf-8", "replace").splitlines():
-                match = re.match(r"^\\\\s*([A-Z0-9*+_-]{2,})\\\\s+([r-])([w-])([+-])\\\\s+", line)
+                match = re.match(r"^\s*([A-Z0-9*+_-]{2,})\s+([r-])([w-])([+-])\s+", line)
                 if match:
                     code = match.group(1).replace("*", "").replace("+", "").lower()
                     if code:
