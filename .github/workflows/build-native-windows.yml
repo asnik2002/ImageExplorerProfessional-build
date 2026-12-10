@@ -4,10 +4,12 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - native-desktop-0.2.0
+      - professional-0.3.0
     paths:
       - 'IEP_0.2.0_NATIVE_SOURCE.zip'
       - '.github/workflows/build-native-windows.yml'
+      - 'apply_iep_0_3_patch.py'
+      - 'build-payload/**'
 
 permissions:
   contents: read
@@ -50,6 +52,9 @@ jobs:
           if (Test-Path "$project/iep/server.py") { throw 'Legacy HTTP server must not be packaged in native source.' }
           if (Test-Path "$project/web") { throw 'Legacy browser UI must not be packaged in native source.' }
 
+      - name: Apply IEP 0.3.0 native UI and feature patch
+        run: python apply_iep_0_3_patch.py source/ImageExplorerProfessional
+
       - name: Install Qt and build dependencies
         working-directory: source/ImageExplorerProfessional
         run: |
@@ -88,7 +93,7 @@ jobs:
               throw 'Qt window smoke-test marker was not created.'
             }
             $marker = (Get-Content $env:IEP_SMOKE_MARKER -Raw).Trim()
-            if ($marker -ne 'ok|0.2.0|native-qt-window|no-http-server') {
+            if ($marker -ne 'ok|0.3.0|native-qt-window|no-http-server') {
               throw "Unexpected smoke marker: $marker"
             }
             Write-Host "Native Qt smoke test passed: $marker"
@@ -96,6 +101,13 @@ jobs:
           finally {
             if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
           }
+
+      - name: Package patched source snapshot
+        shell: pwsh
+        run: |
+          Compress-Archive -Path 'source/ImageExplorerProfessional/*' -DestinationPath 'IEP_0.3.0_NATIVE_SOURCE.zip' -Force
+          $hash = (Get-FileHash 'IEP_0.3.0_NATIVE_SOURCE.zip' -Algorithm SHA256).Hash.ToLower()
+          "$hash  IEP_0.3.0_NATIVE_SOURCE.zip" | Set-Content 'IEP_0.3.0_NATIVE_SOURCE_SHA256.txt'
 
       - name: Calculate executable SHA-256
         working-directory: source/ImageExplorerProfessional
@@ -111,12 +123,14 @@ jobs:
       - name: Upload native Windows release candidate
         uses: actions/upload-artifact@v4
         with:
-          name: ImageExplorerProfessional-0.2.0-Native-Windows-x64
+          name: ImageExplorerProfessional-0.3.0-Professional-Windows-x64
           path: |
             source/ImageExplorerProfessional/dist/ImageExplorerProfessional.exe
             source/ImageExplorerProfessional/dist/ImageExplorerProfessional.exe.sha256.txt
             source-sha256.txt
-            IEP_0.2.0_NATIVE_SOURCE.zip
+            IEP_0.3.0_NATIVE_SOURCE.zip
+            IEP_0.3.0_NATIVE_SOURCE_SHA256.txt
             source/ImageExplorerProfessional/QA_REPORT_RU.md
+            source/ImageExplorerProfessional/PROJECT_STATE_0.3.0.md
           if-no-files-found: error
           retention-days: 30
