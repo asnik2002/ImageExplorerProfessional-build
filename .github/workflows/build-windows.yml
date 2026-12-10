@@ -23,16 +23,20 @@ jobs:
         with:
           python-version: '3.13'
           architecture: 'x64'
-          cache: 'pip'
 
       - name: Verify source archive
         shell: pwsh
         run: |
-          if (!(Test-Path 'IEP_0.1.2_WINDOWS_EXE_BUILDKIT.zip')) {
-            throw 'Source archive IEP_0.1.2_WINDOWS_EXE_BUILDKIT.zip is missing.'
+          $archive = 'IEP_0.1.2_WINDOWS_EXE_BUILDKIT.zip'
+          if (!(Test-Path $archive)) {
+            throw "Source archive '$archive' is missing from the repository root. Upload it and commit the changes."
           }
-          $hash = (Get-FileHash 'IEP_0.1.2_WINDOWS_EXE_BUILDKIT.zip' -Algorithm SHA256).Hash.ToLower()
-          "Source archive SHA-256: $hash" | Tee-Object -FilePath source-sha256.txt
+          $expected = '40e55a8de015e8c930c17b0c82d63d5eecc1f40588f98be80b44a8625880fe6c'
+          $actual = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLower()
+          "Source archive SHA-256: $actual" | Tee-Object -FilePath source-sha256.txt
+          if ($actual -ne $expected) {
+            throw "Source archive SHA-256 mismatch. Expected $expected, got $actual"
+          }
 
       - name: Extract source
         shell: pwsh
@@ -46,16 +50,47 @@ jobs:
         working-directory: source/ImageExplorerProfessional
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
           python -m pip install -r requirements-build.txt
 
       - name: Run unit tests
         working-directory: source/ImageExplorerProfessional
-        run: python -m pytest -q
+        run: python -m unittest discover -s tests -v
 
       - name: Build one-file Windows executable
         working-directory: source/ImageExplorerProfessional
         run: python -m PyInstaller --noconfirm --clean ImageExplorerProfessional.spec
+
+      - name: Smoke test Windows executable
+        working-directory: source/ImageExplorerProfessional
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path 'dist/ImageExplorerProfessional.exe').Path
+          $env:IEP_PORT = '18768'
+          $env:IEP_DATA_DIR = Join-Path $env:RUNNER_TEMP 'iep-smoke-data'
+          $proc = Start-Process -FilePath $exe -PassThru
+          try {
+            $healthy = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              Start-Sleep -Seconds 1
+              try {
+                $response = Invoke-RestMethod -Uri 'http://127.0.0.1:18768/api/health' -TimeoutSec 2
+                if ($response.ok -eq $true -and $response.version -eq '0.1.2') {
+                  $healthy = $true
+                  break
+                }
+              } catch {}
+              if ($proc.HasExited) {
+                throw "EXE exited prematurely with code $($proc.ExitCode)"
+              }
+            }
+            if (!$healthy) {
+              throw 'EXE did not respond successfully to /api/health within 30 seconds.'
+            }
+            Write-Host "EXE smoke test passed. Version: $($response.version)"
+          }
+          finally {
+            if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          }
 
       - name: Verify executable exists and calculate SHA-256
         working-directory: source/ImageExplorerProfessional
