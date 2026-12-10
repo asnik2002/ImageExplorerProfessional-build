@@ -109,7 +109,10 @@ jobs:
       - name: Package patched source snapshot
         shell: pwsh
         run: |
-          Compress-Archive -Path 'source/ImageExplorerProfessional/*' -DestinationPath 'IEP_0.3.0_NATIVE_SOURCE.zip' -Force
+          $sourceRoot = (Resolve-Path 'source/ImageExplorerProfessional').Path
+          $excluded = @('build','dist','__pycache__','.pytest_cache')
+          $sourceItems = Get-ChildItem -LiteralPath $sourceRoot -Force | Where-Object { $_.Name -notin $excluded }
+          Compress-Archive -Path $sourceItems.FullName -DestinationPath 'IEP_0.3.0_NATIVE_SOURCE.zip' -Force
           $hash = (Get-FileHash 'IEP_0.3.0_NATIVE_SOURCE.zip' -Algorithm SHA256).Hash.ToLower()
           "$hash  IEP_0.3.0_NATIVE_SOURCE.zip" | Set-Content 'IEP_0.3.0_NATIVE_SOURCE_SHA256.txt'
 
