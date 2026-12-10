@@ -116,6 +116,7 @@ jobs:
             source/ImageExplorerProfessional/dist/ImageExplorerProfessional.exe
             source/ImageExplorerProfessional/dist/ImageExplorerProfessional.exe.sha256.txt
             source-sha256.txt
+            IEP_0.2.0_NATIVE_SOURCE.zip
             source/ImageExplorerProfessional/QA_REPORT_RU.md
           if-no-files-found: error
           retention-days: 30
