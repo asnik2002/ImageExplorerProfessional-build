@@ -15,6 +15,8 @@ if len(encoded) != 23272:
     raise SystemExit(f"UI payload length mismatch: {len(encoded)}")
 ui_bytes = bz2.decompress(base64.b64decode(encoded, validate=True))
 ui_text = ui_bytes.decode("utf-8")
+ui_text = ui_text.replace('title = QWidget(); row = QHBoxLayout(title)', 'title = QWidget(); self._thumb_title_widget = title; row = QHBoxLayout(title)')
+ui_text = ui_text.replace('widget = QWidget(); row = QHBoxLayout(widget)', 'widget = QWidget(); self._corner_widget = widget; row = QHBoxLayout(widget)')
 ui_text = ui_text.replace(
     'self.restoreState(self.settings.value("window_state", b""))',
     'saved_state = self.settings.value("window_state")\n        if saved_state: self.restoreState(saved_state)'
