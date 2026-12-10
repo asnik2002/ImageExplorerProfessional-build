@@ -32,7 +32,7 @@ jobs:
           if (!(Test-Path $archive)) {
             throw "Missing $archive. Upload the native source ZIP to this branch and commit it."
           }
-          $expected = '1c6516a691dc111e30cad08ae022ee2d10950e2f406e8706c0ccf5af852cf78d'
+          $expected = 'c72267d3c842ba721d43945a1ccb2bd77f8d5012dd98e3f2b385a173c674442f'
           $actual = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLower()
           "Source SHA-256: $actual" | Tee-Object -FilePath source-sha256.txt
           if ($actual -ne $expected) {
