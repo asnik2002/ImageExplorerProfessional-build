@@ -12,7 +12,7 @@ Commit the upload. The `Build Native Windows EXE` workflow starts automatically.
 
 Expected source archive SHA-256:
 
-`1c6516a691dc111e30cad08ae022ee2d10950e2f406e8706c0ccf5af852cf78d`
+`c72267d3c842ba721d43945a1ccb2bd77f8d5012dd98e3f2b385a173c674442f`
 
 ## Get the EXE
 
