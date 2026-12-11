@@ -448,6 +448,7 @@ void NativeCoreTests::assetModelLoadsCatalogByKeysetPages() {
         asset.format = "png";
         asset.width = 10;
         asset.height = 10;
+        asset.mtimeNs = 1000 + i;
         QVERIFY2(database.upsertAsset(asset), database.lastError().c_str());
     }
 
@@ -456,6 +457,8 @@ void NativeCoreTests::assetModelLoadsCatalogByKeysetPages() {
     QCOMPARE(model.rowCount(), 3);
     QVERIFY(model.canFetchMore(QModelIndex()));
     QCOMPARE(model.data(model.index(0, 0), Qt::DisplayRole).toString(), QStringLiteral("000.png"));
+    QCOMPARE(model.data(model.index(0, 0), Qt::UserRole + 1).toLongLong(), qlonglong(1));
+    QCOMPARE(model.data(model.index(0, 0), Qt::UserRole + 2).toLongLong(), qlonglong(1000));
 
     model.fetchMore(QModelIndex());
     QCOMPARE(model.rowCount(), 6);
