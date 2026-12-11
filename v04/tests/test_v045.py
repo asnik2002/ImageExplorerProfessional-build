@@ -30,6 +30,10 @@ class SearchAndIndexV045Tests(unittest.TestCase):
                          "tag:category:screenshots ocr:ошиб")
         self.assertEqual(translate_local_query("фото с животными"),
                          "tag:category:animals")
+        self.assertEqual(translate_local_query("find animal photos"),
+                         "tag:category:animals")
+        self.assertEqual(translate_local_query("search for documents with signature"),
+                         "tag:category:documents ocr:signature")
 
     def test_categories_search_against_annotation_tags_and_fts_ocr(self):
         with tempfile.TemporaryDirectory() as tmp:
