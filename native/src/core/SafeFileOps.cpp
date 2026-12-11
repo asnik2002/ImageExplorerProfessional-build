@@ -1,0 +1,136 @@
+#include "iep/core/SafeFileOps.h"
+#include <QCryptographicHash>
+#include <QFile>
+#include <QSaveFile>
+#include <QUuid>
+#include <system_error>
+
+namespace iep::core {
+namespace {
+QString toQString(const std::filesystem::path& path) {
+#ifdef _WIN32
+    return QString::fromStdWString(path.native());
+#else
+    const auto utf8 = path.u8string();
+    return QString::fromUtf8(reinterpret_cast<const char*>(utf8.data()),
+                             static_cast<qsizetype>(utf8.size()));
+#endif
+}
+QByteArray fileHash(const QString& path, bool* ok) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        *ok = false;
+        return {};
+    }
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    while (!file.atEnd()) {
+        const QByteArray chunk = file.read(1024 * 1024);
+        if (chunk.isEmpty() && file.error() != QFileDevice::NoError) {
+            *ok = false;
+            return {};
+        }
+        hash.addData(chunk);
+    }
+    *ok = true;
+    return hash.result();
+}
+std::string utf8(const QString& value) { return value.toUtf8().toStdString(); }
+std::filesystem::path temporaryPath(const std::filesystem::path& destination, const wchar_t* suffix) {
+    return destination.parent_path() /
+        (destination.filename().wstring() + suffix +
+         QUuid::createUuid().toString(QUuid::WithoutBraces).toStdWString());
+}
+bool validParent(const std::filesystem::path& destination) {
+    std::error_code error;
+    const auto parent = destination.parent_path();
+    return !parent.empty() && std::filesystem::exists(parent, error) && !error &&
+           std::filesystem::is_directory(parent, error) && !error;
+}
+} // namespace
+
+FileOperationResult SafeFileOps::copyVerified(
+    const std::filesystem::path& source,
+    const std::filesystem::path& destination
+) {
+    std::error_code error;
+    const auto sourceStatus = std::filesystem::symlink_status(source, error);
+    if (error || std::filesystem::is_symlink(sourceStatus) ||
+        !std::filesystem::is_regular_file(sourceStatus)) {
+        return {false, "Source must be a regular, non-symbolic-link file."};
+    }
+    if (std::filesystem::exists(destination, error) || error) {
+        return {false, "Destination already exists or cannot be checked; no overwrite was performed."};
+    }
+    if (!validParent(destination)) {
+        return {false, "Destination parent directory does not exist."};
+    }
+
+    const auto sourceCanonical = std::filesystem::weakly_canonical(source, error);
+    if (error) return {false, "Cannot canonicalize source path."};
+    const auto destinationCanonical = std::filesystem::weakly_canonical(destination.parent_path(), error) /
+                                      destination.filename();
+    if (error || sourceCanonical == destinationCanonical) {
+        return {false, "Source and destination must be different files."};
+    }
+
+    const auto temporary = temporaryPath(destination, L".iep-tmp-");
+    std::filesystem::copy_file(source, temporary, std::filesystem::copy_options::none, error);
+    if (error) return {false, "Copy to temporary file failed: " + error.message()};
+
+    const auto sourceSize = std::filesystem::file_size(source, error);
+    if (error) {
+        std::filesystem::remove(temporary, error);
+        return {false, "Cannot read source file size."};
+    }
+    const auto temporarySize = std::filesystem::file_size(temporary, error);
+    if (error || sourceSize != temporarySize) {
+        std::filesystem::remove(temporary, error);
+        return {false, "Copied file size verification failed."};
+    }
+
+    bool sourceHashOk = false;
+    bool temporaryHashOk = false;
+    const QByteArray sourceHash = fileHash(toQString(source), &sourceHashOk);
+    const QByteArray temporaryHash = fileHash(toQString(temporary), &temporaryHashOk);
+    if (!sourceHashOk || !temporaryHashOk || sourceHash != temporaryHash) {
+        std::filesystem::remove(temporary, error);
+        return {false, "SHA-256 verification failed; original file was not modified."};
+    }
+
+    std::filesystem::rename(temporary, destination, error);
+    if (error) {
+        std::filesystem::remove(temporary, error);
+        return {false, "Atomic final rename failed; original file was not modified."};
+    }
+    return {true, "File copied and verified. The source file was left unchanged."};
+}
+
+FileOperationResult SafeFileOps::writeNewAtomically(
+    const std::filesystem::path& destination,
+    const QByteArray& contents
+) {
+    std::error_code error;
+    if (std::filesystem::exists(destination, error) || error) {
+        return {false, "Destination already exists or cannot be checked; no overwrite was performed."};
+    }
+    if (!validParent(destination)) return {false, "Destination parent directory does not exist."};
+
+    const auto temporary = temporaryPath(destination, L".iep-write-");
+    QSaveFile file(toQString(temporary));
+    file.setDirectWriteFallback(false);
+    if (!file.open(QIODevice::WriteOnly)) return {false, utf8(file.errorString())};
+    if (file.write(contents) != contents.size()) {
+        const std::string message = utf8(file.errorString());
+        file.cancelWriting();
+        return {false, message};
+    }
+    if (!file.commit()) return {false, utf8(file.errorString())};
+
+    std::filesystem::rename(temporary, destination, error);
+    if (error) {
+        std::filesystem::remove(temporary, error);
+        return {false, "Atomic final rename failed; existing files were not overwritten."};
+    }
+    return {true, "New file written atomically."};
+}
+} // namespace iep::core
