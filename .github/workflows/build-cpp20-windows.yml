@@ -63,17 +63,27 @@ jobs:
       - name: Build C++20 Release
         run: cmake --build build/native --parallel
 
-      - name: Run native regression tests with detailed diagnostics
+      - name: Run native regression tests with captured QtTest report
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
           $env:QT_PLUGIN_PATH = Join-Path $env:QT_ROOT_DIR 'plugins'
           $testExe = (Resolve-Path 'build/native/iep_native_tests.exe').Path
-          & $testExe -v2
-          $testExitCode = $LASTEXITCODE
-          Write-Host "Native QtTest process exit code: $testExitCode"
-          if ($testExitCode -ne 0) { throw 'Native C++20 QtTest executable failed; see per-test diagnostics above.' }
+          foreach ($dll in @('Qt6Test.dll', 'Qt6Core.dll', 'Qt6Gui.dll')) {
+            $dllPath = Join-Path $env:QT_ROOT_DIR "bin/$dll"
+            if (!(Test-Path $dllPath)) { throw "Required Qt runtime DLL is missing: $dllPath" }
+          }
+          $testReport = Join-Path $env:RUNNER_TEMP 'iep-native-qttest.txt'
+          $testStdout = Join-Path $env:RUNNER_TEMP 'iep-native-qttest-stdout.txt'
+          $testStderr = Join-Path $env:RUNNER_TEMP 'iep-native-qttest-stderr.txt'
+          Remove-Item $testReport, $testStdout, $testStderr -ErrorAction SilentlyContinue
+          $proc = Start-Process -FilePath $testExe -ArgumentList @('-v2', '-o', "$testReport,txt") -PassThru -Wait -NoNewWindow -RedirectStandardOutput $testStdout -RedirectStandardError $testStderr
+          Write-Host "Native QtTest process exit code: $($proc.ExitCode)"
+          if (Test-Path $testReport) { Get-Content $testReport -Raw | Write-Host }
+          if (Test-Path $testStdout) { Get-Content $testStdout -Raw | Write-Host }
+          if (Test-Path $testStderr) { Get-Content $testStderr -Raw | Write-Host }
+          if ($proc.ExitCode -ne 0) { throw 'Native C++20 QtTest executable failed; captured reports are printed above.' }
           ctest --test-dir build/native --output-on-failure --verbose
           if ($LASTEXITCODE -ne 0) { throw 'Native C++20 CTest gate failed.' }
 

@@ -1,5 +1,4 @@
 #include "iep/app/MainWindow.h"
-#include "iep/core/ImageDecoder.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -62,7 +61,8 @@ std::filesystem::path pathFromQString(const QString& value) {
 MainWindow::MainWindow(std::filesystem::path databasePath, QWidget* parent)
     : QMainWindow(parent), databasePath_(std::move(databasePath)),
       database_(std::make_unique<iep::core::Database>(databasePath_)),
-      journal_(std::make_shared<iep::core::SessionJournal>()) {
+      journal_(std::make_shared<iep::core::SessionJournal>()),
+      previewCache_(std::make_shared<iep::core::PreviewCache>()) {
     journal_->log(QStringLiteral("app.start"), QStringLiteral("C++20 0.4.6 native preview"));
     if (!database_->open()) {
         journal_->log(QStringLiteral("database.open.failed"),
@@ -86,7 +86,12 @@ MainWindow::MainWindow(std::filesystem::path databasePath, QWidget* parent)
 }
 
 MainWindow::~MainWindow() {
+    if (activePreviewCancel_) activePreviewCancel_->store(true, std::memory_order_relaxed);
     if (scanWatcher_.isRunning()) scanWatcher_.waitForFinished();
+    const auto previewWatchers = findChildren<QFutureWatcher<PreviewTaskResult>*>();
+    for (auto* watcher : previewWatchers) {
+        if (watcher->isRunning()) watcher->waitForFinished();
+    }
 }
 
 void MainWindow::buildUi() {
@@ -204,8 +209,57 @@ void MainWindow::showSelectedPreview() {
 }
 
 void MainWindow::showImage(const std::filesystem::path& path) {
-    journal_->log(QStringLiteral("image.preview.requested"), QString::fromStdWString(path.native()));
-    const auto result = iep::core::ImageDecoder::decodePreview(path, QSize(2400, 1600));
+    if (activePreviewCancel_) activePreviewCancel_->store(true, std::memory_order_relaxed);
+    const auto cancel = std::make_shared<std::atomic_bool>(false);
+    activePreviewCancel_ = cancel;
+    const std::uint64_t requestId = ++previewRequestId_;
+    journal_->log(QStringLiteral("image.preview.requested"), iep::core::ImageDecoder::toQString(path));
+
+    const std::string key = iep::core::ImageDecoder::cacheKey(path);
+    if (!key.empty()) {
+        const auto cached = previewCache_->get(key);
+        if (cached.has_value()) {
+            iep::core::PreviewResult result;
+            result.image = *cached;
+            applyPreview(path, result);
+            return;
+        }
+    }
+
+    previewLabel_->setPixmap(QPixmap());
+    previewLabel_->setText(tr("Загрузка изображения..."));
+    detailLabel_->setText(iep::core::ImageDecoder::toQString(path));
+
+    auto* watcher = new QFutureWatcher<PreviewTaskResult>(this);
+    connect(watcher, &QFutureWatcher<PreviewTaskResult>::finished, this, [this, watcher]() {
+        const auto task = watcher->result();
+        watcher->deleteLater();
+        if (task.requestId != previewRequestId_) return;
+        applyPreview(task.path, task.preview);
+    });
+
+    const auto cache = previewCache_;
+    watcher->setFuture(QtConcurrent::run([path, key, cache, cancel, requestId]() {
+        PreviewTaskResult task;
+        task.requestId = requestId;
+        task.path = path;
+        if (cancel->load(std::memory_order_relaxed)) {
+            task.preview.error = QStringLiteral("Preview request superseded.");
+            return task;
+        }
+        task.preview = iep::core::ImageDecoder::decodePreview(path, QSize(2400, 1600));
+        if (cancel->load(std::memory_order_relaxed)) {
+            task.preview.image = QImage();
+            task.preview.error = QStringLiteral("Preview request superseded.");
+            return task;
+        }
+        if (task.preview.ok() && !key.empty()) cache->put(key, task.preview.image);
+        return task;
+    }));
+}
+
+void MainWindow::applyPreview(const std::filesystem::path& path,
+                              const iep::core::PreviewResult& result) {
     if (!result.ok()) {
         currentPreview_ = QImage();
         previewLabel_->setPixmap(QPixmap());
@@ -223,7 +277,7 @@ void MainWindow::showImage(const std::filesystem::path& path) {
         previewLabel_->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
     detailLabel_->setText(tr("%1 × %2 px · %3")
         .arg(currentPreview_.width()).arg(currentPreview_.height())
-        .arg(QString::fromStdWString(path.filename().native())));
+        .arg(iep::core::ImageDecoder::toQString(path.filename())));
 }
 
 void MainWindow::updateStatus(const iep::core::ScanSummary& summary) {

@@ -1,8 +1,10 @@
 #pragma once
 #include <filesystem>
+#include <string>
 #include <QImage>
 #include <QSize>
 #include <QString>
+#include <QStringList>
 
 namespace iep::core {
 struct ImageInfo {
@@ -27,5 +29,8 @@ public:
         const QSize& maximumSize = QSize(2048, 2048)
     );
     [[nodiscard]] static QString toQString(const std::filesystem::path& path);
+    [[nodiscard]] static QStringList supportedFormats();
+    // Key changes when the canonical path, file size or last-write timestamp changes.
+    [[nodiscard]] static std::string cacheKey(const std::filesystem::path& path);
 };
 } // namespace iep::core

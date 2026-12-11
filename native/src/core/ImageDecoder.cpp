@@ -1,6 +1,10 @@
 #include "iep/core/ImageDecoder.h"
 #include <QImageReader>
 
+#include <algorithm>
+#include <cstdint>
+#include <system_error>
+
 namespace iep::core {
 QString ImageDecoder::toQString(const std::filesystem::path& path) {
 #ifdef _WIN32
@@ -10,6 +14,43 @@ QString ImageDecoder::toQString(const std::filesystem::path& path) {
     return QString::fromUtf8(reinterpret_cast<const char*>(utf8.data()),
                              static_cast<qsizetype>(utf8.size()));
 #endif
+}
+
+QStringList ImageDecoder::supportedFormats() {
+    QStringList formats;
+    for (const QByteArray& format : QImageReader::supportedImageFormats()) {
+        formats.push_back(QString::fromLatin1(format).toLower());
+    }
+    formats.removeDuplicates();
+    std::sort(formats.begin(), formats.end(),
+              [](const QString& left, const QString& right) {
+                  return left.compare(right, Qt::CaseInsensitive) < 0;
+              });
+    return formats;
+}
+
+std::string ImageDecoder::cacheKey(const std::filesystem::path& path) {
+    std::error_code error;
+    auto normalized = std::filesystem::weakly_canonical(path, error);
+    if (error) {
+        error.clear();
+        normalized = path.lexically_normal();
+    }
+
+    const auto size = std::filesystem::file_size(normalized, error);
+    if (error) return {};
+    const auto modified = std::filesystem::last_write_time(normalized, error);
+    if (error) return {};
+
+    const QByteArray encodedPath = toQString(normalized).toUtf8();
+    std::string key = std::to_string(encodedPath.size());
+    key.push_back(':');
+    key.append(encodedPath.constData(), static_cast<std::size_t>(encodedPath.size()));
+    key.push_back(':');
+    key += std::to_string(size);
+    key.push_back(':');
+    key += std::to_string(modified.time_since_epoch().count());
+    return key;
 }
 
 ImageInfo ImageDecoder::probe(const std::filesystem::path& path) {
@@ -40,6 +81,11 @@ ImageInfo ImageDecoder::probe(const std::filesystem::path& path) {
 
 PreviewResult ImageDecoder::decodePreview(const std::filesystem::path& path, const QSize& maximumSize) {
     PreviewResult result;
+    if (!maximumSize.isValid() || maximumSize.width() <= 0 || maximumSize.height() <= 0) {
+        result.error = QStringLiteral("Preview dimensions must be positive.");
+        return result;
+    }
+
     QImageReader reader(toQString(path));
     reader.setDecideFormatFromContent(true);
     reader.setAutoTransform(true);
@@ -61,7 +107,15 @@ PreviewResult ImageDecoder::decodePreview(const std::filesystem::path& path, con
     target.scale(maximumSize, Qt::KeepAspectRatio);
     if (target.isValid() && target != original) reader.setScaledSize(target);
     result.image = reader.read();
-    if (result.image.isNull()) result.error = reader.errorString();
+    if (result.image.isNull()) {
+        result.error = reader.errorString();
+        return result;
+    }
+    if (result.image.width() > maximumSize.width() ||
+        result.image.height() > maximumSize.height()) {
+        result.image = QImage();
+        result.error = QStringLiteral("Decoder returned an image larger than the requested preview bounds.");
+    }
     return result;
 }
 } // namespace iep::core

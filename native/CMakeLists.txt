@@ -19,6 +19,7 @@ add_library(iep_core
     src/core/Database.cpp
     src/core/SafeFileOps.cpp
     src/core/SessionJournal.cpp
+    src/core/PreviewCache.cpp
 )
 target_include_directories(iep_core PUBLIC include)
 target_link_libraries(iep_core PUBLIC Qt6::Core Qt6::Gui unofficial::sqlite3::sqlite3)
@@ -47,6 +48,7 @@ endif()
 if(IEP_BUILD_TESTS)
     enable_testing()
     find_package(Qt6 6.8.3 REQUIRED COMPONENTS Test)
+
     add_executable(iep_native_tests
         tests/test_core.cpp
         src/app/AssetListModel.cpp
@@ -58,6 +60,18 @@ if(IEP_BUILD_TESTS)
     endif()
     add_test(NAME iep_native_core COMMAND iep_native_tests)
     set_tests_properties(iep_native_core PROPERTIES TIMEOUT 120)
+
+    add_executable(iep_catalog_benchmark
+        tests/test_catalog_benchmark.cpp
+        src/app/AssetListModel.cpp
+        include/iep/app/AssetListModel.h
+    )
+    target_link_libraries(iep_catalog_benchmark PRIVATE iep_core Qt6::Test)
+    if(MSVC)
+        target_compile_options(iep_catalog_benchmark PRIVATE /W4 /permissive- /utf-8 /EHsc /Zc:__cplusplus)
+    endif()
+    add_test(NAME iep_catalog_100k COMMAND iep_catalog_benchmark)
+    set_tests_properties(iep_catalog_100k PROPERTIES TIMEOUT 180 LABELS "performance")
 endif()
 
 install(TARGETS ImageExplorerProfessional RUNTIME DESTINATION .)

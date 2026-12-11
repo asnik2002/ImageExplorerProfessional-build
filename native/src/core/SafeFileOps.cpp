@@ -68,6 +68,42 @@ bool validParent(const std::filesystem::path& destination) {
            std::filesystem::is_directory(parent, error) && !error &&
            !containsReparsePoint(parent);
 }
+bool destinationOccupied(const std::filesystem::path& destination, std::error_code& error) {
+    const auto status = std::filesystem::symlink_status(destination, error);
+    if (error == std::errc::no_such_file_or_directory) {
+        error.clear();
+        return false;
+    }
+    if (error) return true;
+    return status.type() != std::filesystem::file_type::not_found;
+}
+bool renameNoReplace(const std::filesystem::path& source,
+                     const std::filesystem::path& destination,
+                     std::error_code& error) {
+#ifdef _WIN32
+    // MoveFileW is atomic on the same volume and fails rather than replacing an existing target.
+    if (MoveFileW(source.c_str(), destination.c_str())) {
+        error.clear();
+        return true;
+    }
+    error = std::error_code(static_cast<int>(GetLastError()), std::system_category());
+    return false;
+#else
+    // A hard-link creation is atomic and fails when the destination already exists.
+    std::filesystem::create_hard_link(source, destination, error);
+    if (error) return false;
+    std::error_code removeError;
+    std::filesystem::remove(source, removeError);
+    if (removeError) {
+        std::error_code rollbackError;
+        std::filesystem::remove(destination, rollbackError);
+        error = removeError;
+        return false;
+    }
+    error.clear();
+    return true;
+#endif
+}
 } // namespace
 
 FileOperationResult SafeFileOps::copyVerified(
@@ -81,7 +117,7 @@ FileOperationResult SafeFileOps::copyVerified(
         !std::filesystem::is_regular_file(sourceStatus)) {
         return {false, "Source must be a regular, non-symbolic-link file."};
     }
-    if (std::filesystem::exists(destination, error) || error) {
+    if (destinationOccupied(destination, error) || error) {
         return {false, "Destination already exists or cannot be checked; no overwrite was performed."};
     }
     if (!validParent(destination)) {
@@ -120,10 +156,11 @@ FileOperationResult SafeFileOps::copyVerified(
         return {false, "SHA-256 verification failed; original file was not modified."};
     }
 
-    std::filesystem::rename(temporary, destination, error);
-    if (error) {
-        std::filesystem::remove(temporary, error);
-        return {false, "Atomic final rename failed; original file was not modified."};
+    if (!renameNoReplace(temporary, destination, error)) {
+        const auto commitError = error;
+        std::error_code cleanupError;
+        std::filesystem::remove(temporary, cleanupError);
+        return {false, "Atomic no-overwrite final commit failed: " + commitError.message()};
     }
     return {true, "File copied and verified. The source file was left unchanged."};
 }
@@ -133,7 +170,7 @@ FileOperationResult SafeFileOps::writeNewAtomically(
     const QByteArray& contents
 ) {
     std::error_code error;
-    if (std::filesystem::exists(destination, error) || error) {
+    if (destinationOccupied(destination, error) || error) {
         return {false, "Destination already exists or cannot be checked; no overwrite was performed."};
     }
     if (!validParent(destination)) return {false, "Destination parent directory does not exist."};
@@ -149,10 +186,11 @@ FileOperationResult SafeFileOps::writeNewAtomically(
     }
     if (!file.commit()) return {false, utf8(file.errorString())};
 
-    std::filesystem::rename(temporary, destination, error);
-    if (error) {
-        std::filesystem::remove(temporary, error);
-        return {false, "Atomic final rename failed; existing files were not overwritten."};
+    if (!renameNoReplace(temporary, destination, error)) {
+        const auto commitError = error;
+        std::error_code cleanupError;
+        std::filesystem::remove(temporary, cleanupError);
+        return {false, "Atomic no-overwrite final commit failed: " + commitError.message()};
     }
     return {true, "New file written atomically."};
 }

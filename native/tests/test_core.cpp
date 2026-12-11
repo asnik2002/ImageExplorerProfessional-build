@@ -2,6 +2,7 @@
 #include "iep/app/AssetListModel.h"
 #include "iep/core/FileScanner.h"
 #include "iep/core/ImageDecoder.h"
+#include "iep/core/PreviewCache.h"
 #include "iep/core/SafeFileOps.h"
 #include "iep/core/SessionJournal.h"
 
@@ -21,6 +22,8 @@ class NativeCoreTests final : public QObject {
     Q_OBJECT
 private slots:
     void imageProbeAndPreview();
+    void decoderRegistryListsInstalledFormats();
+    void imageCacheKeyTracksFileChanges();
     void corruptImageIsRejected();
     void scannerFindsNestedImages();
     void scannerHonorsCancellation();
@@ -28,6 +31,7 @@ private slots:
     void databaseCreatesAndPersistsAssets();
     void databaseMigratesLegacyRowsWithoutDroppingData();
     void assetModelLoadsCatalogByKeysetPages();
+    void previewCacheEvictsLeastRecentlyUsedEntry();
     void verifiedCopyPreservesOriginalAndRejectsOverwrite();
     void atomicWriteCreatesNewFile();
     void sessionJournalIsTimestampedBoundedAndVolatile();
@@ -49,6 +53,36 @@ void NativeCoreTests::imageProbeAndPreview() {
         std::filesystem::path(imagePath.toStdWString()), QSize(100, 100));
     QVERIFY2(preview.ok(), qPrintable(preview.error));
     QCOMPARE(preview.image.size(), QSize(100, 56));
+}
+
+void NativeCoreTests::decoderRegistryListsInstalledFormats() {
+    const QStringList formats = ImageDecoder::supportedFormats();
+    QVERIFY2(formats.contains(QStringLiteral("png")), "PNG decoder must be available in the base Qt runtime.");
+    QCOMPARE(formats, [&formats]() {
+        QStringList sorted = formats;
+        sorted.sort(Qt::CaseInsensitive);
+        return sorted;
+    }());
+}
+
+void NativeCoreTests::imageCacheKeyTracksFileChanges() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString imagePath = temporary.filePath(QStringLiteral("cache-key.bin"));
+    QFile file(imagePath);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write(QByteArray("first")), qint64(5));
+    file.close();
+
+    const std::string firstKey = ImageDecoder::cacheKey(std::filesystem::path(imagePath.toStdWString()));
+    QVERIFY(!firstKey.empty());
+
+    QVERIFY(file.open(QIODevice::Append));
+    QCOMPARE(file.write(QByteArray("-second")), qint64(7));
+    file.close();
+    const std::string secondKey = ImageDecoder::cacheKey(std::filesystem::path(imagePath.toStdWString()));
+    QVERIFY(!secondKey.empty());
+    QVERIFY(firstKey != secondKey);
 }
 
 void NativeCoreTests::corruptImageIsRejected() {
@@ -209,6 +243,38 @@ void NativeCoreTests::assetModelLoadsCatalogByKeysetPages() {
     QCOMPARE(model.rowCount(), 7);
     QVERIFY(!model.canFetchMore(QModelIndex()));
     QCOMPARE(database.assetCount(), std::int64_t(7));
+}
+
+void NativeCoreTests::previewCacheEvictsLeastRecentlyUsedEntry() {
+    constexpr std::size_t itemBytes = 64u * 64u * 4u;
+    PreviewCache cache(itemBytes * 2u);
+    QImage first(64, 64, QImage::Format_ARGB32);
+    QImage second(64, 64, QImage::Format_ARGB32);
+    QImage third(64, 64, QImage::Format_ARGB32);
+    first.fill(Qt::red);
+    second.fill(Qt::green);
+    third.fill(Qt::blue);
+
+    cache.put("first", first);
+    cache.put("second", second);
+    QCOMPARE(cache.entryCount(), std::size_t(2));
+    QCOMPARE(cache.currentBytes(), itemBytes * 2u);
+    QVERIFY(cache.get("first").has_value()); // Make "second" the least-recently-used entry.
+    cache.put("third", third);
+
+    QVERIFY(cache.get("first").has_value());
+    QVERIFY(!cache.get("second").has_value());
+    QVERIFY(cache.get("third").has_value());
+    QCOMPARE(cache.entryCount(), std::size_t(2));
+    QVERIFY(cache.currentBytes() <= itemBytes * 2u);
+
+    QImage oversized(128, 128, QImage::Format_ARGB32);
+    oversized.fill(Qt::black);
+    cache.put("oversized", oversized);
+    QVERIFY(!cache.get("oversized").has_value());
+    cache.clear();
+    QCOMPARE(cache.entryCount(), std::size_t(0));
+    QCOMPARE(cache.currentBytes(), std::size_t(0));
 }
 
 void NativeCoreTests::verifiedCopyPreservesOriginalAndRejectsOverwrite() {
