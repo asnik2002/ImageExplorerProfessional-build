@@ -132,7 +132,7 @@ export fn benchmark_scan(root_w: [*:0]const u16, out: [*]u8, cap: usize) callcon
         _ = sqlite3_finalize(duplicate_stmt);
     }
 
-    const pass = files == 10000 and rows == 10000 and duplicate_groups == 1000 and pixels == 40000 and errors == 0;
+    const pass = files == 10000 and rows == 10000 and duplicate_groups == 1000 and pixels == 40960000 and errors == 0;
     const status = if (pass) "PASS" else "FAIL";
     _ = std.fmt.bufPrintZ(out[0..cap],
         "language=Zig;files={d};rows={d};duplicate_groups={d};source_pixels={d};elapsed_ms={d};errors={d};status={s}",
