@@ -1414,6 +1414,135 @@ rec=replace_once(rec,'''        QApplication.clipboard().setText("\\n\\n".join(f
 write("iep/recognition_ui.py",rec)
 write("iep/native_ui_v03.py",ui)
 
+# Phase 5: runtime integration checks for settings, editor, OCR, database migration, formats and fullscreen restore.
+rec=read("iep/recognition_ui.py")
+rec=replace_once(rec,'''    def _show_selected(self,row,*_):
+        if 0<=row<len(self.results):
+            result=self.results[row]; text=result.get("ocr_text","")
+            codes=result.get("codes",[])
+            if codes: text += "\\n\\nДекодированные коды:\\n" + "\\n".join(f"{c.get('type','code')}: {c.get('value','')}" for c in codes)
+            self.detail.setPlainText(text)
+''',
+'''    def _result_text(self,result):
+        text=result.get("ocr_text","")
+        for code in result.get("codes",[]):
+            line=f"{code.get('type','code')}: {code.get('value','')}"
+            if line not in text: text=(text+"\\n"+line).strip()
+        return text
+
+    def _show_selected(self,row,*_):
+        if 0<=row<len(self.results):
+            result=self.results[row]; text=self._result_text(result)
+            self.detail.setPlainText(text)
+''',"unified OCR and code result text")
+rec=replace_once(rec,'''        QApplication.clipboard().setText("\\n\\n".join(f"{r.get('name','')}\\n{r.get('ocr_text','')}" for r in self.results))''',
+'''        QApplication.clipboard().setText("\\n\\n".join(f"{r.get('name','')}\\n{self._result_text(r)}" for r in self.results))''',"copy OCR and codes")
+rec=replace_once(rec,'''            query=(result.get("ocr_text") or "").strip().replace("\\n"," ")[:120]''',
+'''            query=self._result_text(result).strip().replace("\\n"," ")[:120]''',"search OCR and codes")
+write("iep/recognition_ui.py",rec)
+
+tests5=r'''from pathlib import Path
+import hashlib, os, sys, tempfile, sqlite3, types, unittest
+os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
+from unittest.mock import patch
+from PIL import Image
+from PySide6.QtCore import QSettings
+from PySide6.QtGui import QImage, QColor
+from PySide6.QtWidgets import QApplication
+from iep.db import Database
+from iep.image_engine import format_registry, inspect_file, render_image
+from iep.ocr_engine import recognize_image
+from iep.native_ui_v03 import MainWindow, ImageEditDialog, ImageOnlyFullscreen
+from iep.settings_dialog import SettingsDialog
+from iep.recognition_ui import RecognitionResultsDialog
+APP=QApplication.instance() or QApplication([])
+class Phase5P0Tests(unittest.TestCase):
+ def test_settings_values_save_and_persist(self):
+  with tempfile.TemporaryDirectory() as d:
+   settings=QSettings(str(Path(d)/"settings.ini"),QSettings.Format.IniFormat)
+   dialog=SettingsDialog(settings)
+   dialog.controls["slideshow_interval"].setValue(7)
+   dialog.controls["language"].setCurrentIndex(dialog.controls["language"].findData("en"))
+   dialog._save()
+   self.assertEqual(settings.value("slideshow_interval",type=int),7)
+   self.assertEqual(settings.value("language"),"en")
+ def test_editor_last_action_and_non_destructive_export(self):
+  with tempfile.TemporaryDirectory() as d:
+   src=Path(d)/"source.png"; target=Path(d)/"edited.png"
+   Image.new("RGB",(48,32),(90,110,130)).save(src)
+   before=hashlib.sha256(src.read_bytes()).hexdigest()
+   dialog=ImageEditDialog({"path":str(src),"name":src.name})
+   dialog.brightness.setValue(125)
+   self.assertIn("Яркость",dialog.last_action_label.text())
+   dialog.export_image(target,"PNG",92)
+   self.assertTrue(target.exists())
+   self.assertEqual(hashlib.sha256(src.read_bytes()).hexdigest(),before)
+   self.assertEqual(Image.open(target).size,(48,32))
+   dialog.close()
+ def test_ocr_engine_integration_with_mocked_tesseract(self):
+  with tempfile.TemporaryDirectory() as d:
+   path=Path(d)/"ocr.png"; Image.new("RGB",(100,50),"white").save(path)
+   fake=types.SimpleNamespace(
+    pytesseract=types.SimpleNamespace(tesseract_cmd=""),
+    Output=types.SimpleNamespace(DICT="dict"),
+    image_to_data=lambda image,**kwargs:{"text":["HELLO"],"conf":["95"],"left":[5],"top":[7],"width":[25],"height":[9],
+      "block_num":[1],"par_num":[1],"line_num":[1],"word_num":[1]})
+   )
+   with patch.dict(sys.modules,{"pytesseract":fake}):
+    result=recognize_image(path,lang="eng",psm=6)
+   self.assertEqual(result["text"],"HELLO")
+   self.assertEqual(result["words"][0]["left"],5)
+   self.assertEqual(result["language"],"eng")
+ def test_database_migration_creates_backup(self):
+  with tempfile.TemporaryDirectory() as d:
+   path=Path(d)/"iep.sqlite3"; db=Database(path)
+   with db.connection() as conn: conn.execute("DROP TABLE ocr_results")
+   Database(path)
+   backups=list(Path(d).glob("*.bak"))
+   self.assertEqual(len(backups),1)
+   with sqlite3.connect(backups[0]) as conn:
+    tables={r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+   self.assertIn("assets",tables); self.assertNotIn("ocr_results",tables)
+ def test_common_formats_are_readable_and_renderable(self):
+  with tempfile.TemporaryDirectory() as d:
+   formats=[("PNG","png"),("JPEG","jpg"),("TIFF","tif"),("BMP","bmp"),("WEBP","webp")]
+   supported={row["extension"]:row for row in format_registry()}
+   tested=0
+   for fmt,ext in formats:
+    if fmt not in Image.SAVE: continue
+    path=Path(d)/f"sample.{ext}"
+    Image.new("RGB",(40,30),(20,90,160)).save(path,format=fmt)
+    info=inspect_file(path); rendered=render_image(path,64,"PNG")
+    self.assertEqual(info["width"],40); self.assertTrue(rendered)
+    self.assertTrue(supported["."+ext]["read"]); tested+=1
+   self.assertGreaterEqual(tested,4)
+ def test_fullscreen_dialog_closes_cleanly(self):
+  image=QImage(80,60,QImage.Format.Format_RGB32); image.fill(QColor("black"))
+  dialog=ImageOnlyFullscreen(image)
+  dialog.showFullScreen(); APP.processEvents()
+  self.assertTrue(dialog.isVisible())
+  dialog.close(); APP.processEvents()
+  self.assertFalse(dialog.isVisible())
+ def test_main_window_restores_after_fullscreen(self):
+  window=MainWindow()
+  image=QImage(80,60,QImage.Format.Format_RGB32); image.fill(QColor("black"))
+  window.preview.set_image(image); window.show(); APP.processEvents()
+  window._toggle_fullscreen(); APP.processEvents()
+  self.assertTrue(window.isHidden())
+  window._fullscreen_dialog.close(); APP.processEvents()
+  self.assertTrue(window.isVisible())
+  window.close(); APP.processEvents()
+ def test_recognition_dialog_copies_decoded_codes(self):
+  result={"name":"qr.png","path":"qr.png","ocr_text":"","ocr_data":{"words":[],"word_count":0,"mean_confidence":0},"codes":[{"type":"QR","value":"IEP-TEST-123"}]}
+  dialog=RecognitionResultsDialog([result])
+  self.assertEqual(dialog.table.columnCount(),5)
+  dialog.copy_text()
+  self.assertIn("IEP-TEST-123",APP.clipboard().text())
+  dialog.close()
+if __name__=="__main__": unittest.main(verbosity=2)
+'''
+write("tests/test_phase5_p0.py",tests5)
+
 # P0 context-menu and data-integrity tests.
 tests4=r'''from pathlib import Path
 import ast, unittest
@@ -1583,6 +1712,6 @@ Manual/target checks still required: Tesseract installation and language packs; 
 """
 write("QA_REPORT_RU.md",qa)
 
-for p in [root/"iep"/"native_ui_v03.py",root/"iep"/"db.py",root/"iep"/"scanner.py",root/"iep"/"ocr_engine.py",root/"iep"/"recognition_ui.py",root/"iep"/"settings_dialog.py",root/"iep"/"help_system.py",root/"tests"/"test_phase2_p0.py",root/"tests"/"test_phase3_p0.py",root/"tests"/"test_phase4_p0.py"]:
+for p in [root/"iep"/"native_ui_v03.py",root/"iep"/"db.py",root/"iep"/"scanner.py",root/"iep"/"ocr_engine.py",root/"iep"/"recognition_ui.py",root/"iep"/"settings_dialog.py",root/"iep"/"help_system.py",root/"tests"/"test_phase2_p0.py",root/"tests"/"test_phase3_p0.py",root/"tests"/"test_phase4_p0.py",root/"tests"/"test_phase5_p0.py"]:
     ast.parse(p.read_text(encoding="utf-8"))
 print("IEP 0.4.0 Phase 2 P0 patch applied")
