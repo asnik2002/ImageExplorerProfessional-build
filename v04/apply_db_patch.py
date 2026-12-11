@@ -120,7 +120,7 @@ def apply(project: Path) -> None:
             return None
         with self.connection() as conn:
             row = conn.execute(
-                "SELECT * FROM assets WHERE status='missing' AND sha256=? AND size=? ORDER BY id LIMIT 1",
+                "SELECT * FROM assets WHERE status IN ('missing','ok') AND sha256=? AND size=? ORDER BY id LIMIT 1",
                 (sha256, int(size)),
             ).fetchone()
             return dict(row) if row else None
@@ -284,7 +284,7 @@ def apply(project: Path) -> None:
         """                    hashes = calculate_hashes(path)
                     if not existing and hashes.get("sha256"):
                         moved = db.find_missing_by_sha256(hashes["sha256"], stat.st_size)
-                        if moved:
+                        if moved and not Path(moved["path"]).exists():
                             db.update_asset_path(int(moved["id"]), normalized, root_key)
                     asset = {
 """,
