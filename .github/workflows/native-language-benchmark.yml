@@ -121,6 +121,10 @@ jobs:
                 $bmp[$offset + 2] = [byte](($unique * 17 + $x * 5 + $y * 13) -band 255)
               }
             }
+            # Encode all 10 bits of the image id so all 1,000 sources are truly unique.
+            $bmp[54] = [byte]($unique -band 255)
+            $bmp[55] = [byte](($unique -shr 8) -band 255)
+            $bmp[56] = [byte](($unique * 37) -band 255)
             [IO.File]::WriteAllBytes((Join-Path $templates ('source_{0:D4}.bmp' -f $unique)), $bmp)
           }
 
