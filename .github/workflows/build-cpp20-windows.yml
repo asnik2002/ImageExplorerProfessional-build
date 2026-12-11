@@ -70,6 +70,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
           $env:QT_PLUGIN_PATH = Join-Path $env:QT_ROOT_DIR 'plugins'
+          $env:QT_QPA_PLATFORM = 'offscreen'
           $testExe = (Resolve-Path 'build/native/iep_native_tests.exe').Path
           foreach ($dll in @('Qt6Test.dll', 'Qt6Core.dll', 'Qt6Gui.dll')) {
             $dllPath = Join-Path $env:QT_ROOT_DIR "bin/$dll"

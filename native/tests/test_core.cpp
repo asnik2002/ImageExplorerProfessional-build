@@ -413,5 +413,5 @@ void NativeCoreTests::atomicWriteCreatesNewFile() {
     QVERIFY(!overwrite.ok);
 }
 
-QTEST_GUILESS_MAIN(NativeCoreTests)
+QTEST_MAIN(NativeCoreTests)
 #include "test_core.moc"
