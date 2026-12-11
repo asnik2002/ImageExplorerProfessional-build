@@ -254,7 +254,7 @@ void NativeCoreTests::sessionJournalIsTimestampedBoundedAndVolatile() {
     QVERIFY(entries.at(0).contains(QStringLiteral("image.opened")));
     QVERIFY(entries.at(1).contains(QStringLiteral("[WARN]")));
     QVERIFY(entries.at(1).contains(QStringLiteral("preview.failed")));
-    QVERIFY(entries.at(1).contains(QChar('T')));
+    QVERIFY(entries.at(1).contains(QChar(u'T')));
     QCOMPARE(journal.size(), std::size_t(2));
     QCOMPARE(QDir(temporary.path()).entryList(QDir::Files).size(), 0);
 
