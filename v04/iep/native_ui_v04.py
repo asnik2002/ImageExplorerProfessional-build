@@ -179,6 +179,14 @@ class FullscreenViewer(QWidget):
         y = (self.height() - scaled.height()) // 2
         painter.drawImage(x, y, scaled)
 
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape:
+            self._esc_requested = True
+            self.close()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
     def closeEvent(self, event):
         if not self._esc_requested:
             event.ignore()
