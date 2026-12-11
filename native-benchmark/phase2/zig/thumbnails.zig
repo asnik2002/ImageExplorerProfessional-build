@@ -37,7 +37,7 @@ fn worker(ctx: *Context) void {
             continue;
         };
         defer allocator.free(output);
-        if (iep_thumb_file_utf8(input, output, 128) != 0) {
+        if (iep_thumb_file_utf8(input.ptr, output.ptr, 128) != 0) {
             _ = ctx.completed.fetchAdd(1, .monotonic);
         } else {
             _ = ctx.failed.fetchAdd(1, .monotonic);
