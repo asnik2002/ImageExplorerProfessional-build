@@ -306,7 +306,7 @@ void NativeCoreTests::recognitionResultsPersistAndSearch() {
     auto results = database.searchRecognition("professional");
     QCOMPARE(results.size(), std::size_t(1));
     QCOMPARE(results.front().assetId, stored.front().id);
-    QVERIFY(results.front().snippet.contains("[professional]"));
+    QVERIFY(results.front().snippet.find("[professional]") != std::string::npos);
 
     region.text = "replacement";
     QVERIFY2(database.saveRecognition(stored.front().id, 1234, "Tesseract 5.5.5",
