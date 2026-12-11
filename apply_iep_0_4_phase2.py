@@ -435,6 +435,7 @@ ui=replace_once(ui,"""        self._actions: dict[str, QAction] = {}
         self._texts: dict[str, dict[str, str]] = {}
         self._slideshow_assets=[]
         self._slideshow_index=0
+        self._slideshow_skip_attempts=0
         self._slideshow_fullscreen_pending=False
         self._preview_cache_limit=12
         self._preview_max_edge=2200
@@ -918,7 +919,7 @@ class Phase2P0Tests(unittest.TestCase):
   src=(ROOT/"iep"/"scanner.py").read_text(encoding="utf-8")
   self.assertIn("find_unique_missing_by_sha256",src); self.assertIn("relink_missing_asset",src)
  def test_f1_help_and_settings_entry(self):
-  self.assertIn('QShortcut("F1"',UI); self.assertIn("settings_menu",UI); self.assertIn("open_settings",UI)
+  self.assertIn('QShortcut(QKeySequence("F1")',UI); self.assertIn("settings_menu",UI); self.assertIn("open_settings",UI)
  def test_all_python_sources_parse(self):
   for p in (ROOT/"iep").glob("*.py"): ast.parse(p.read_text(encoding="utf-8"))
 if __name__=="__main__": unittest.main(verbosity=2)
