@@ -34,6 +34,7 @@
 - Verified copy leaves the original unchanged and rejects overwrite.
 - Atomic creation of a new file and rejection of overwrite.
 - Volatile session journal timestamp, capacity, clear and no-persistence behavior.
+- Keyset-paged asset model with multiple pages and stable id progression.
 
 ## Release gate
 
@@ -49,5 +50,5 @@
 - This is not yet a full feature port of 0.4.5. The current window only scans, lists and previews images.
 - OCR UI/engine, editing, compare, duplicates, albums, full-text search UI, batch jobs, voice, advanced settings and the complete help system are not yet ported.
 - Header probing does not guarantee full-file integrity for every codec; P0-04 requires a broader decode corpus and decoder isolation.
-- The list currently loads a maximum of 5,000 records; virtualization/keyset pagination for 100,000 assets is part of P0-06.
+- The UI now uses QListView/QAbstractListModel with SQLite keyset pagination by asset id; the full 100,000-file benchmark, bounded thumbnail cache and memory-budget proof remain part of P0-06.
 - Physical interactive acceptance on a Windows 11 workstation remains necessary after CI.
