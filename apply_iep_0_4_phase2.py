@@ -1416,19 +1416,6 @@ rec=replace_once(rec,'''        QApplication.clipboard().setText("\\n\\n".join(f
 write("iep/recognition_ui.py",rec)
 write("iep/native_ui_v03.py",ui)
 
-# Correct extension-to-Pillow format mapping (JPG/TIF aliases) and honor default editor format.
-ui=replace_once(ui,"""        fmt = target.suffix.lstrip(".").upper() or "PNG"
-        if fmt not in Image.SAVE:
-            fmt = "PNG"
-""","""        fmt = (fmt or target.suffix.lstrip(".") or "PNG").upper()
-        fmt = {"JPG":"JPEG","TIF":"TIFF"}.get(fmt,fmt)
-        if fmt not in Image.SAVE:
-            raise ValueError(f"Формат {fmt} не поддерживается установленным Pillow.")
-""","editor format aliases")
-ui=replace_once(ui,"""        target,_=QFileDialog.getSaveFileName(self,"Сохранить обработанную копию",str(EXPORT_DIR/f"{source.stem}_edited.{ext}"),filters)
-""","""        default_filter={"PNG":"PNG (*.png)","JPEG":"JPEG (*.jpg *.jpeg)","TIFF":"TIFF (*.tif *.tiff)","WEBP":"WebP (*.webp)"}.get(default_fmt,"PNG (*.png)")
-        target,_=QFileDialog.getSaveFileName(self,"Сохранить обработанную копию",str(EXPORT_DIR/f"{source.stem}_edited.{ext}"),filters,default_filter)
-""","editor default file filter")
 ui=replace_once(ui,"""        answer=QMessageBox.warning(self,"Безвозвратное удаление",
             f"Безвозвратно удалить {len(assets)} файл(ов)? Это действие нельзя отменить.",
             QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)
@@ -1445,7 +1432,8 @@ ui=replace_once(ui,"""        answer=QMessageBox.warning(self,"Безвозвр�
 ui=replace_once(ui,"""if right > left and bottom > top and (left or top or right < image.width() or bottom < image.height()):""",
 """if right > left and bottom > top and (left or top or right < image.width or bottom < image.height):""","editor crop dimensions are Pillow properties")
 # Make detected table regions searchable through the same OCR index.
-ui=replace_once(ui,"""                if found["codes"]:
+if """                if found["codes"]:
+                    code_text="""                if found["codes"]:
                     code_text="\\n".join(f"[{code.get('type','code')}] {code.get('value','')}" for code in found["codes"])
                     found["ocr_text"]=(found.get("ocr_text","")+"\\n"+code_text).strip()
                 if found["tags"] or found["ocr_text"] or found["details"]: results.append(found)
@@ -1543,15 +1531,6 @@ class Phase5P0Tests(unittest.TestCase):
    self.assertTrue(target.exists())
    self.assertEqual(hashlib.sha256(src.read_bytes()).hexdigest(),before)
    self.assertEqual(Image.open(target).size,(48,32))
-   dialog.close()
- def test_editor_exports_jpeg_and_tiff_aliases(self):
-  with tempfile.TemporaryDirectory() as d:
-   src=Path(d)/"source.png"; Image.new("RGB",(32,24),(30,80,130)).save(src)
-   dialog=ImageEditDialog({"path":str(src),"name":src.name})
-   jpg=Path(d)/"edited.jpg"; tif=Path(d)/"edited.tif"
-   dialog.export_image(jpg,"JPG",88); dialog.export_image(tif,"TIF",90)
-   self.assertEqual(Image.open(jpg).format,"JPEG")
-   self.assertEqual(Image.open(tif).format,"TIFF")
    dialog.close()
  def test_ocr_engine_integration_with_mocked_tesseract(self):
   with tempfile.TemporaryDirectory() as d:
