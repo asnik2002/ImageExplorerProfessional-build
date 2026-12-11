@@ -720,7 +720,6 @@ class MainWindow(MainWindowV03):
         self._slideshow_timer = QTimer(self)
         self._slideshow_timer.timeout.connect(self._slideshow_advance)
         self.thumb_dock.dockLocationChanged.connect(self._update_thumb_position_button)
-        self.groups_tree.itemSelectionChanged.connect(self._update_group_status)
         self.thumb_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.thumb_list.customContextMenuRequested.connect(self._thumbnail_context_menu)
         self._install_group_controls()
