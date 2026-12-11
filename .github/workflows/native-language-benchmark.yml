@@ -86,7 +86,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Rust GUI link failed.' }
 
           # Zig: MSVC ABI static library, same C host and OS adapters.
-          & zig build-lib 'native-benchmark/zig/backend.zig' -target x86_64-windows-msvc -O ReleaseFast -static '-femit-bin=build/zig_backend.lib'
+          & zig build-lib 'native-benchmark/zig/backend.zig' -target x86_64-windows-msvc -O ReleaseFast -static -lc '-femit-bin=build/zig_backend.lib'
           if ($LASTEXITCODE -ne 0) { throw 'Zig backend build failed.' }
           & cl.exe @common "/Febuild\IEPBenchmark-Zig.exe" $main $platform $sqlite 'build/zig_backend.lib' /link @libs
           if ($LASTEXITCODE -ne 0) { throw 'Zig console link failed.' }
