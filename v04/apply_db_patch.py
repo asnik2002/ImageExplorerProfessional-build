@@ -322,3 +322,140 @@ def apply(project: Path) -> None:
         "from iep.native_ui_v04 import main\n\nif __name__ == '__main__':\n    raise SystemExit(main())\n",
         encoding="utf-8",
     )
+
+
+    # 0.4.5: optional FTS5 OCR index, bounded-memory pHash iteration.
+    db_text = db_path.read_text(encoding="utf-8")
+    db_text = replace_once(
+        db_text,
+        "        self._init_lock = threading.Lock()\n        self.initialize()\n",
+        "        self._init_lock = threading.Lock()\n        self._fts_available = False\n        self.initialize()\n",
+        "OCR FTS availability flag",
+    )
+    fts_method = r'''            )
+            self._initialize_ocr_fts(conn)
+
+    def _initialize_ocr_fts(self, conn: sqlite3.Connection) -> None:
+        """Create an optional FTS5 index; keep canonical OCR text in SQLite."""
+        try:
+            existing = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='recognition_fts'"
+            ).fetchone() is not None
+            trigger_names = {
+                row[0] for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'recognition_results_fts_%'"
+                ).fetchall()
+            }
+            conn.execute(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS recognition_fts "
+                "USING fts5(text, content='recognition_results', content_rowid='id', "
+                "tokenize='unicode61 remove_diacritics 2')"
+            )
+            conn.executescript(
+                """
+                CREATE TRIGGER IF NOT EXISTS recognition_results_fts_ai
+                AFTER INSERT ON recognition_results BEGIN
+                    INSERT INTO recognition_fts(rowid, text) VALUES(new.id, new.text);
+                END;
+                CREATE TRIGGER IF NOT EXISTS recognition_results_fts_ad
+                AFTER DELETE ON recognition_results BEGIN
+                    INSERT INTO recognition_fts(recognition_fts, rowid, text)
+                    VALUES('delete', old.id, old.text);
+                END;
+                CREATE TRIGGER IF NOT EXISTS recognition_results_fts_au
+                AFTER UPDATE ON recognition_results BEGIN
+                    INSERT INTO recognition_fts(recognition_fts, rowid, text)
+                    VALUES('delete', old.id, old.text);
+                    INSERT INTO recognition_fts(rowid, text) VALUES(new.id, new.text);
+                END;
+                """
+            )
+            expected = {
+                "recognition_results_fts_ai", "recognition_results_fts_ad", "recognition_results_fts_au"
+            }
+            if not existing or not expected.issubset(trigger_names):
+                conn.execute("INSERT INTO recognition_fts(recognition_fts) VALUES('rebuild')")
+            self._fts_available = True
+        except sqlite3.OperationalError:
+            # Older SQLite builds may lack FTS5; keep LIKE search available.
+            self._fts_available = False
+
+    def get_asset_by_path'''
+    db_text = replace_once(
+        db_text,
+        "            )\n\n    def get_asset_by_path",
+        fts_method,
+        "OCR FTS schema hooks",
+    )
+    db_text = replace_once(
+        db_text,
+        "filters,values,sort=build_search(search or \"\")",
+        "filters,values,sort=build_search(search or \"\", fts_available=self._fts_available)",
+        "FTS-aware library search",
+    )
+    iter_method = r'''    def iter_assets_with_phash(self, root: str = "", batch_size: int = 2000):
+        """Yield compact pHash rows in keyset-paginated batches."""
+        batch_size = max(100, min(int(batch_size), 10000))
+        prefix = root.rstrip("/\\\\") + str(Path(root).anchor[-1:] or "/") if root else ""
+        last_id = 0
+        while True:
+            where = ["status='ok'", "phash IS NOT NULL", "phash<>''", "id>?"]
+            params: list[Any] = [last_id]
+            if root:
+                where.append("(root=? OR substr(path,1,?)=?)")
+                params.extend([root, len(prefix), prefix])
+            params.append(batch_size)
+            sql = (
+                "SELECT id,path,root,name,extension,size,width,height,format,sha256,phash "
+                f"FROM assets WHERE {' AND '.join(where)} ORDER BY id LIMIT ?"
+            )
+            with self.connection() as conn:
+                rows = conn.execute(sql, params).fetchall()
+            if not rows:
+                break
+            for row in rows:
+                yield dict(row)
+            last_id = int(rows[-1]["id"])
+
+    def counts(self) -> dict[str, Any]:
+'''
+    db_text = replace_once(
+        db_text,
+        "    def counts(self) -> dict[str, Any]:\n",
+        iter_method,
+        "compact pHash iterator",
+    )
+    old_ocr = '''    def search_ocr(self, text: str, limit: int = 500) -> list[dict[str, Any]]:
+        needle = f"%{text}%"
+        with self.connection() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT a.* FROM assets a JOIN recognition_results r ON r.asset_id=a.id WHERE a.status='ok' AND r.source_mtime_ns=a.mtime_ns AND r.text LIKE ? ORDER BY a.name COLLATE NOCASE LIMIT ?",
+                (needle, max(1, min(int(limit), 5000))),
+            ).fetchall()
+            return [dict(row) for row in rows]
+'''
+    new_ocr = '''    def search_ocr(self, text: str, limit: int = 500) -> list[dict[str, Any]]:
+        from .advanced_search import fts_match_expression
+        match = fts_match_expression(text) if self._fts_available else None
+        with self.connection() as conn:
+            if match:
+                rows = conn.execute(
+                    "SELECT DISTINCT a.* FROM assets a "
+                    "JOIN recognition_results r ON r.asset_id=a.id "
+                    "JOIN recognition_fts rf ON rf.rowid=r.id "
+                    "WHERE a.status='ok' AND r.source_mtime_ns=a.mtime_ns "
+                    "AND recognition_fts MATCH ? ORDER BY a.name COLLATE NOCASE LIMIT ?",
+                    (match, max(1, min(int(limit), 5000))),
+                ).fetchall()
+            else:
+                needle = f"%{text}%"
+                rows = conn.execute(
+                    "SELECT DISTINCT a.* FROM assets a JOIN recognition_results r ON r.asset_id=a.id "
+                    "WHERE a.status='ok' AND r.source_mtime_ns=a.mtime_ns AND r.text LIKE ? "
+                    "ORDER BY a.name COLLATE NOCASE LIMIT ?",
+                    (needle, max(1, min(int(limit), 5000))),
+                ).fetchall()
+            return [dict(row) for row in rows]
+'''
+    db_text = replace_once(db_text, old_ocr, new_ocr, "FTS-backed OCR search")
+    db_path.write_text(db_text, encoding="utf-8")
