@@ -842,12 +842,12 @@ db=replace_once(db,"""                    last_seen TEXT NOT NULL DEFAULT CURREN
                 CREATE INDEX IF NOT EXISTS idx_ocr_path ON ocr_results(path);
                 CREATE INDEX IF NOT EXISTS idx_assets_root""","ocr schema")
 # OCR-aware LIKE search.
-db=replace_once(db,"""                where.append("(name LIKE ? OR path LIKE ? OR format LIKE ? OR metadata_json LIKE ?)")
-                q = f"%{search}%"
-                params.extend([q, q, q, q])
-""","""                where.append("(name LIKE ? OR path LIKE ? OR format LIKE ? OR metadata_json LIKE ? OR EXISTS (SELECT 1 FROM ocr_results o WHERE o.asset_id=assets.id AND o.ocr_text LIKE ?))")
-                q = f"%{search}%"
-                params.extend([q, q, q, q, q])
+db=replace_once(db,"""            where.append("(name LIKE ? OR path LIKE ? OR format LIKE ? OR metadata_json LIKE ?)")
+            q = f"%{search}%"
+            params.extend([q, q, q, q])
+""","""            where.append("(name LIKE ? OR path LIKE ? OR format LIKE ? OR metadata_json LIKE ? OR EXISTS (SELECT 1 FROM ocr_results o WHERE o.asset_id=assets.id AND o.ocr_text LIKE ?))")
+            q = f"%{search}%"
+            params.extend([q, q, q, q, q])
 ""","OCR library search")
 # Persistent OCR CRUD and unique missing-file relinking.
 db += '''
