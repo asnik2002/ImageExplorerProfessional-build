@@ -769,6 +769,109 @@ ui=replace_once(ui,"""        QMessageBox.about(self,f"О программе —
 ""","""        QMessageBox.about(self,f"О программе — {APP_NAME}",f"<b>{APP_NAME}</b><br>Версия 0.4.0 Ultimate<br><br>Нативное Windows-приложение. Qt Widgets. Без браузера и локального HTTP-сервера.")
 ""","about version")
 
+# Wire editor defaults, toolbar icon mode, tooltips and context-sensitive F1 help.
+ui=replace_once(ui,"""        self._editor_ocr_worker=None
+        super().__init__()
+""","""        self._editor_ocr_worker=None
+        self._tooltip_cache={}
+        super().__init__()
+""","tooltip cache")
+ui=replace_once(ui,"""        for key, ru, en, callback in [
+            ("add", "Добавить папку", "Add folder", self.choose_folder),
+""","""        self._toolbar_actions={}
+        icon_names={"add":"SP_DialogOpenButton","scan":"SP_BrowserReload","exact":"SP_FileDialogInfoView",
+            "similar":"SP_DialogApplyButton","compare":"SP_FileDialogDetailedView","edit":"SP_FileDialogContentsView",
+            "recognition":"SP_MessageBoxInformation","quarantine":"SP_TrashIcon","convert":"SP_ArrowRight"}
+        for key, ru, en, callback in [
+            ("add", "Добавить папку", "Add folder", self.choose_folder),
+""","toolbar icon map")
+ui=replace_once(ui,"""            action = QAction(ru, self); action.triggered.connect(callback); toolbar.addAction(action)
+            self._actions[key] = action; self._texts[key] = {"ru":ru,"en":en}
+""","""            action = QAction(ru, self); action.triggered.connect(callback); toolbar.addAction(action)
+            icon_name=icon_names.get(key,"SP_FileIcon")
+            icon_enum=getattr(QStyle.StandardPixmap,icon_name,QStyle.StandardPixmap.SP_FileIcon)
+            action.setIcon(self.style().standardIcon(icon_enum)); action.setToolTip(ru)
+            self._toolbar_actions[key]=action
+            self._actions[key] = action; self._texts[key] = {"ru":ru,"en":en}
+""","toolbar action icons")
+ui=replace_once(ui,"""        self.search_edit = QLineEdit(); self.search_edit.setPlaceholderText("Поиск по имени, пути и метаданным…"); self.search_edit.setClearButtonEnabled(True); self.search_edit.setMaximumWidth(330)
+""","""        self.search_edit = QLineEdit(); self.search_edit.setPlaceholderText("Поиск по имени, пути, метаданным и OCR…"); self.search_edit.setClearButtonEnabled(True); self.search_edit.setMaximumWidth(330); self.search_edit.setProperty("helpTopic","library"); self.search_edit.setToolTip("Поиск по имени, пути, метаданным и распознанному тексту")
+""","search tooltip")
+ui=replace_once(ui,"""        self.roots_tree = QTreeWidget(); self.roots_tree.setHeaderHidden(True); self.roots_tree.setMinimumWidth(180); self.roots_tree.itemSelectionChanged.connect(self._root_selected)
+""","""        self.roots_tree = QTreeWidget(); self.roots_tree.setHeaderHidden(True); self.roots_tree.setMinimumWidth(180); self.roots_tree.itemSelectionChanged.connect(self._root_selected); self.roots_tree.setProperty("helpTopic","library"); self.roots_tree.setToolTip("Выберите Все изображения или отдельную папку")
+""","roots tooltip")
+ui=replace_once(ui,"""        self.prev_btn = QToolButton(); self.prev_btn.setText("◀ Назад"); self.prev_btn.clicked.connect(lambda: self.navigate(-1)); header.addWidget(self.prev_btn)
+""","""        self.prev_btn = QToolButton(); self.prev_btn.setText("◀ Назад"); self.prev_btn.setProperty("helpTopic","navigation"); self.prev_btn.setToolTip("Перейти к предыдущему изображению"); self.prev_btn.clicked.connect(lambda: self.navigate(-1)); header.addWidget(self.prev_btn)
+""","previous tooltip")
+ui=replace_once(ui,"""        self.slideshow_btn = QToolButton(); self.slideshow_btn.setText("▶ Авто"); self.slideshow_btn.setToolTip("Запустить, приостановить или продолжить автоматический просмотр"); self.slideshow_btn.clicked.connect(self.toggle_slideshow); header.addWidget(self.slideshow_btn)
+""","""        self.slideshow_btn = QToolButton(); self.slideshow_btn.setText("▶ Авто"); self.slideshow_btn.setProperty("helpTopic","slideshow"); self.slideshow_btn.setToolTip("Запустить, приостановить или продолжить автоматический просмотр"); self.slideshow_btn.clicked.connect(self.toggle_slideshow); header.addWidget(self.slideshow_btn)
+""","slideshow help property")
+ui=replace_once(ui,"""        self.next_btn = QToolButton(); self.next_btn.setText("Вперёд ▶"); self.next_btn.clicked.connect(lambda: self.navigate(1)); header.addWidget(self.next_btn)
+""","""        self.next_btn = QToolButton(); self.next_btn.setText("Вперёд ▶"); self.next_btn.setProperty("helpTopic","navigation"); self.next_btn.setToolTip("Перейти к следующему изображению"); self.next_btn.clicked.connect(lambda: self.navigate(1)); header.addWidget(self.next_btn)
+""","next tooltip")
+ui=replace_once(ui,"""        self.full_btn = QToolButton(); self.full_btn.setText("⛶"); self.full_btn.setToolTip("Полноэкранный просмотр (F11)"); self.full_btn.clicked.connect(self._toggle_fullscreen); header.addWidget(self.full_btn)
+""","""        self.full_btn = QToolButton(); self.full_btn.setText("⛶"); self.full_btn.setProperty("helpTopic","fullscreen"); self.full_btn.setToolTip("Полноэкранный просмотр (F11, выход — ESC)"); self.full_btn.clicked.connect(self._toggle_fullscreen); header.addWidget(self.full_btn)
+""","fullscreen tooltip")
+ui=replace_once(ui,"""        self.zoom_slider = QSlider(Qt.Orientation.Horizontal); self.zoom_slider.setRange(25,500); self.zoom_slider.setValue(100); self.zoom_slider.setMaximumWidth(150); self.zoom_slider.valueChanged.connect(self._zoom_changed); header.addWidget(self.zoom_slider)
+""","""        self.zoom_slider = QSlider(Qt.Orientation.Horizontal); self.zoom_slider.setRange(25,500); self.zoom_slider.setValue(100); self.zoom_slider.setMaximumWidth(150); self.zoom_slider.setProperty("helpTopic","zoom"); self.zoom_slider.setToolTip("Масштаб изображения от 25 до 500 процентов"); self.zoom_slider.valueChanged.connect(self._zoom_changed); header.addWidget(self.zoom_slider)
+""","zoom tooltip")
+ui=replace_once(ui,"""        self.preview = PreviewCanvas(); self.preview.zoomChanged.connect(self._preview_zoom_changed); center_l.addWidget(self.preview,1)
+""","""        self.preview = PreviewCanvas(); self.preview.setProperty("helpTopic","preview"); self.preview.setToolTip("Колесо мыши — масштаб; перетаскивание — перемещение"); self.preview.zoomChanged.connect(self._preview_zoom_changed); center_l.addWidget(self.preview,1)
+""","preview tooltip")
+ui=replace_once(ui,"""        self.thumb_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+""","""        self.thumb_list.setProperty("helpTopic","thumbnails"); self.thumb_list.setToolTip("Выберите изображения; Ctrl/Shift — множественное выделение; правая кнопка — 33 команды")
+        self.thumb_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+""","thumbnail tooltip")
+ui=replace_once(ui,"""        mode=str(self.settings.value("toolbar_mode","text"))
+        style={"icons":Qt.ToolButtonStyle.ToolButtonIconOnly,"both":Qt.ToolButtonStyle.ToolButtonTextBesideIcon}.get(mode,Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.toolbar.setToolButtonStyle(style)
+""","""        mode=str(self.settings.value("toolbar_mode","text"))
+        style={"icons":Qt.ToolButtonStyle.ToolButtonIconOnly,"both":Qt.ToolButtonStyle.ToolButtonTextBesideIcon}.get(mode,Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.toolbar.setToolButtonStyle(style)
+        enabled=self.settings.value("show_tooltips",True,type=bool)
+        for widget,tip in list(self._tooltip_cache.items()):
+            try: widget.setToolTip(tip if enabled else "")
+            except RuntimeError: self._tooltip_cache.pop(widget,None)
+        for widget in self.findChildren(QWidget):
+            if widget not in self._tooltip_cache and widget.toolTip():
+                self._tooltip_cache[widget]=widget.toolTip()
+                if not enabled: widget.setToolTip("")
+""","apply tooltip setting")
+ui=replace_once(ui,"""        self.help_shortcut=QShortcut(QKeySequence("F1"),self); self.help_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut); self.help_shortcut.activated.connect(self.show_help)
+""","""        self.help_shortcut=QShortcut(QKeySequence("F1"),self); self.help_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut); self.help_shortcut.activated.connect(self._context_help)
+""","context F1")
+ui=replace_once(ui,"""    def show_help(self,topic_key=None):
+""","""    def _context_help(self):
+        widget=QApplication.focusWidget(); key=None
+        while widget is not None and key is None:
+            key=widget.property("helpTopic")
+            widget=widget.parentWidget()
+        self.show_help(str(key) if key else "start")
+
+    def show_help(self,topic_key=None):
+""","context help method")
+# Editor output format and JPEG quality are taken from Settings.
+ui=replace_once(ui,"""    def export_image(self, target: Path, fmt: str = "PNG"):
+""","""    def export_image(self, target: Path, fmt: str = "PNG", jpeg_quality: int = 93):
+""","editor export quality signature")
+ui=replace_once(ui,"""        save_options = {"quality": 93} if fmt.upper() in ("JPEG", "WEBP") else {}
+""","""        save_options = {"quality": max(50,min(100,int(jpeg_quality)))} if fmt.upper() in ("JPEG", "WEBP") else {}
+""","editor export quality")
+ui=replace_once(ui,"""        source=Path(asset["path"]); target,_=QFileDialog.getSaveFileName(self,"Сохранить обработанную копию",str(EXPORT_DIR/f"{source.stem}_edited.png"),"PNG (*.png);;JPEG (*.jpg *.jpeg);;TIFF (*.tif *.tiff);;WebP (*.webp)")
+""","""        source=Path(asset["path"]); default_fmt=str(self.settings.value("editor_format","PNG")).upper()
+        ext={"PNG":"png","JPEG":"jpg","TIFF":"tif","WEBP":"webp"}.get(default_fmt,"png")
+        filters="PNG (*.png);;JPEG (*.jpg *.jpeg);;TIFF (*.tif *.tiff);;WebP (*.webp)"
+        target,_=QFileDialog.getSaveFileName(self,"Сохранить обработанную копию",str(EXPORT_DIR/f"{source.stem}_edited.{ext}"),filters)
+""","editor default format")
+ui=replace_once(ui,"""            dialog.export_image(Path(target),fmt); QMessageBox.information(self,APP_NAME,f"Копия сохранена:\\n{target}")
+""","""            dialog.export_image(Path(target),fmt,int(self.settings.value("editor_jpeg_quality",93))); QMessageBox.information(self,APP_NAME,f"Копия сохранена:\\n{target}")
+""","editor quality call")
+ui=replace_once(ui,"""        self.reload_assets(reset=True)
+        QMessageBox.information(self,APP_NAME,f"Обработано файлов: {done}. Ошибок: {len(errors)}."+("\\n"+"\\n".join(errors[:5]) if errors else ""))
+""","""        self._restore_roots(); self.reload_assets(reset=True)
+        QMessageBox.information(self,APP_NAME,f"Обработано файлов: {done}. Ошибок: {len(errors)}."+("\\n"+"\\n".join(errors[:5]) if errors else ""))
+""","move refresh roots")
+
 # Apply persisted settings at startup and seed OCR controls from those values.
 ui=replace_once(ui,"""        self._fullscreen_dialog = None
         self._restore_duplicate_groups()
