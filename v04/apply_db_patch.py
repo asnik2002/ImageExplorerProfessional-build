@@ -147,11 +147,11 @@ def apply(project: Path) -> None:
             )
             return result_id
 
-    def get_recognition_result(self, asset_id: int, source_mtime_ns: int, language: str = "") -> dict[str, Any] | None:
+    def get_recognition_result(self, asset_id: int, source_mtime_ns: int, language: str = "", options: dict | None = None) -> dict[str, Any] | None:
         with self.connection() as conn:
             row = conn.execute(
-                "SELECT * FROM recognition_results WHERE asset_id=? AND source_mtime_ns=? AND (?='' OR language=?) ORDER BY created_at DESC,id DESC LIMIT 1",
-                (int(asset_id), int(source_mtime_ns), str(language), str(language)),
+                "SELECT * FROM recognition_results WHERE asset_id=? AND source_mtime_ns=? AND (?='' OR language=?) AND (? IS NULL OR options_json=?) ORDER BY created_at DESC,id DESC LIMIT 1",
+                (int(asset_id), int(source_mtime_ns), str(language), str(language), None if options is None else json.dumps(options, ensure_ascii=False, sort_keys=True, default=str), None if options is None else json.dumps(options, ensure_ascii=False, sort_keys=True, default=str)),
             ).fetchone()
             if not row:
                 return None
@@ -277,6 +277,15 @@ def apply(project: Path) -> None:
     path_new = """            conn.execute("UPDATE assets SET path=?,root=?,name=?,extension=?,status='ok',error=NULL,indexed_at=CURRENT_TIMESTAMP,last_seen=CURRENT_TIMESTAMP WHERE id=?", (new_path, new_root, Path(new_path).name, Path(new_path).suffix.lower(), asset_id))
 """
     text = replace_once(text, path_old, path_new, "DB path update")
+    # Centralized parameterized search grammar; SQLite LIKE otherwise cannot casefold Cyrillic.
+    text=text.replace('conn.row_factory = sqlite3.Row','conn.row_factory = sqlite3.Row\n        conn.create_function("casefold",1,lambda value:str(value or "").casefold(),deterministic=True)',1)
+    a=text.index('        if search:',text.index('    def list_assets('))
+    b=text.index('        if root:',a)
+    text=text[:a]+"""        from .workflow_tools import build_search
+        filters,values,sort=build_search(search or "")
+        where.extend(filters);params.extend(values)
+"""+text[b:]
+    text=text.replace("ORDER BY name COLLATE NOCASE LIMIT ? OFFSET ?", "ORDER BY {sort} LIMIT ? OFFSET ?",1)
     db_path.write_text(text, encoding="utf-8")
 
     scanner_path = project / "iep" / "scanner.py"

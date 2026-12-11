@@ -55,7 +55,9 @@ def _normalise_tesseract_data(data: dict[str, Any]) -> tuple[str, list[dict[str,
         "blocks": len({x["block_num"] for x in regions}),
         "mean_confidence": round(mean([x["confidence"] for x in regions]), 2) if regions else 0.0,
     }
-    metrics["score"] = round(metrics["words"] * 1000 + metrics["lines"] * 10 + metrics["mean_confidence"], 2)
+    # Confidence-weighted alphanumeric evidence; short low-confidence noise cannot dominate.
+    evidence=sum(min(20,sum(c.isalnum() for c in word["text"]))*(max(0.0,word["confidence"]-30)/70)**2 for word in regions)
+    metrics["score"]=round(evidence+metrics["mean_confidence"]*0.05,4)
     return text, regions, metrics
 
 
@@ -64,11 +66,14 @@ def _variants(image: Image.Image) -> list[tuple[str, Image.Image]]:
     contrast = ImageOps.autocontrast(gray)
     sharpened = ImageEnhance.Sharpness(contrast).enhance(1.8)
     threshold = contrast.point(lambda value: 255 if value >= 170 else 0)
+    from PIL import ImageFilter
+    adaptive=contrast.filter(ImageFilter.MedianFilter(3))
     return [
         ("original-gray", gray),
         ("autocontrast", contrast),
         ("sharpened", sharpened),
         ("threshold-170", threshold),
+        ("denoise-median",adaptive),
     ]
 
 
@@ -86,7 +91,7 @@ def recognize_image(
     """Run local Tesseract OCR and return text, word boxes, confidence and tuning metrics.
 
     Auto-tune is a deterministic search over preprocessing variants and PSM values.
-    It maximises detected word count, using line count and mean confidence as tie-breakers.
+    It scores confidence-weighted alphanumeric evidence, then confidence and word count.
     This is a useful unsupervised proxy, not a substitute for an OCR ground-truth benchmark.
     """
     if tesseract_module is None:
@@ -115,7 +120,7 @@ def recognize_image(
         image = ImageOps.exif_transpose(original).convert("RGB")
     candidates = _variants(image) if auto_tune else [("original-gray", ImageOps.grayscale(image))]
     psm_values = [3, 6, 11, 12] if auto_tune else [int(psm)]
-    trials = [(name, candidate, page_mode) for name, candidate in candidates for page_mode in psm_values]
+    trials = [(name, candidate, page_mode) for page_mode in psm_values for name, candidate in candidates]
     trials = trials[:max(1, int(max_variants))]
     results: list[dict[str, Any]] = []
 
@@ -164,9 +169,9 @@ def recognize_image(
     best = max(
         results,
         key=lambda result: (
-            result["metrics"]["words"],
-            result["metrics"]["lines"],
+            result["metrics"]["score"],
             result["metrics"]["mean_confidence"],
+            result["metrics"]["words"],
         ),
     )
     return {

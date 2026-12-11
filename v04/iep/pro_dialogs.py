@@ -94,14 +94,14 @@ class RetouchCanvas(QLabel):
 
 class LayerDialog(QDialog):
     def __init__(self,path,parent=None):
-        super().__init__(parent);self.path=Path(path);self.size_px,self.layers=load_layers(path);self.history=[];self.source_point=None;self.worker=None
+        super().__init__(parent);self.path=Path(path);self.size_px,self.layers=load_layers(path);self.history=[];self.redo_history=[];self.source_point=None;self.worker=None
         self.setWindowTitle("Слои и ретушь");self.resize(1150,720)
         root=QVBoxLayout(self);split=QSplitter();root.addWidget(split,1)
         self.canvas=RetouchCanvas();split.addWidget(self.canvas)
         right=QWidget();layout=QVBoxLayout(right);split.addWidget(right);split.setStretchFactor(0,3)
         self.list=QListWidget();layout.addWidget(self.list,1);self.list.currentRowChanged.connect(self.select)
         buttons=QHBoxLayout()
-        for text,fn in [("Добавить слой",self.add_layer),("Удалить слой",self.remove_layer),("Выше",lambda:self.move(1)),("Ниже",lambda:self.move(-1)),("Отменить действие",self.undo)]:
+        for text,fn in [("Добавить слой",self.add_layer),("Удалить слой",self.remove_layer),("Выше",lambda:self.move(1)),("Ниже",lambda:self.move(-1)),("Отменить действие",self.undo),("Повторить действие",self.redo)]:
             b=QPushButton(text);b.clicked.connect(fn);buttons.addWidget(b)
         layout.addLayout(buttons)
         f=QFormLayout();self.opacity=QSpinBox();self.opacity.setRange(0,100);self.opacity.setSuffix("%");self.x=QSpinBox();self.y=QSpinBox()
@@ -118,8 +118,11 @@ class LayerDialog(QDialog):
     def current(self):
         i=self.list.currentRow();return self.layers[i] if 0<=i<len(self.layers) else None
     def snapshot(self):
-        self.history.append([Layer(x.name,x.image.copy(),x.x,x.y,x.opacity,x.visible) for x in self.layers])
-        while len(self.history)>3:self.history.pop(0)
+        self.history.append(self._layer_state());self.redo_history.clear()
+        def bytes_used():
+            unique={id(l.image):l.image for state in self.history for l in state};return sum(im.width*im.height*4 for im in unique.values())
+        while self.history and (len(self.history)>10 or bytes_used()>192*1024**2):self.history.pop(0)
+    def _layer_state(self):return [Layer(x.name,x.image,x.x,x.y,x.opacity,x.visible) for x in self.layers]
     def refresh(self,index):
         self.list.blockSignals(True);self.list.clear()
         for layer in self.layers:self.list.addItem(layer.name)
@@ -136,12 +139,15 @@ class LayerDialog(QDialog):
     def update_layer(self,*_):
         layer=self.current()
         if layer:
-            layer.opacity=self.opacity.value();layer.x=self.x.value();layer.y=self.y.value();layer.visible=self.visible.isChecked();self.render()
+            if (layer.opacity,layer.x,layer.y,layer.visible)==(self.opacity.value(),self.x.value(),self.y.value(),self.visible.isChecked()):return
+            self.snapshot();layer.opacity=self.opacity.value();layer.x=self.x.value();layer.y=self.y.value();layer.visible=self.visible.isChecked();self.render()
     def add_layer(self):
         p,_=QFileDialog.getOpenFileName(self,"Добавить изображение")
         if p:
             try:
-                _,new=load_layers(p);self.snapshot();self.layers.extend(new);self.refresh(len(self.layers)-1)
+                _,new=load_layers(p)
+                if sum(x.image.width*x.image.height for x in self.layers+new)>80_000_000:raise ValueError("Суммарно максимум 80 Мп слоёв.")
+                self.snapshot();self.layers.extend(new);self.refresh(len(self.layers)-1)
             except Exception as exc:self.status.setText(str(exc))
     def remove_layer(self):
         if self.current() and len(self.layers)>1:self.snapshot();i=self.list.currentRow();self.layers.pop(i);self.refresh(i)
@@ -149,7 +155,9 @@ class LayerDialog(QDialog):
         i=self.list.currentRow();j=i+delta
         if 0<=i<len(self.layers) and 0<=j<len(self.layers):self.snapshot();self.layers[i],self.layers[j]=self.layers[j],self.layers[i];self.refresh(j)
     def undo(self):
-        if self.history:self.layers=self.history.pop();self.refresh(self.list.currentRow())
+        if self.history:self.redo_history.append(self._layer_state());self.layers=self.history.pop();self.refresh(self.list.currentRow())
+    def redo(self):
+        if self.redo_history:self.history.append(self._layer_state());self.layers=self.redo_history.pop();self.refresh(self.list.currentRow())
     def brush(self,x,y,right):
         layer=self.current()
         if not layer:return
@@ -168,6 +176,8 @@ class LayerDialog(QDialog):
         if QMessageBox.question(self,"Внешняя программа","Будет запущена программа из выбранного манифеста с вашими правами. Продолжить?")!=QMessageBox.StandardButton.Yes:return
         self.snapshot();self.worker=Task(lambda:run_plugin(file,layer.image.copy()),self);self.worker.ready.connect(lambda im:self.plugin_done(layer,im));self.worker.failed.connect(self.status.setText);self.worker.start()
     def plugin_done(self,layer,im):
+        if layer not in self.layers:self.status.setText("Слой был удалён; результат не применён.");return
+        if sum(x.image.width*x.image.height for x in self.layers if x is not layer)+im.width*im.height>80_000_000:self.status.setText("Результат превышает лимит слоёв.");return
         layer.image=im;self.render();self.status.setText("Плагин выполнен.")
     def save(self,fmt):
         path,_=QFileDialog.getSaveFileName(self,"Сохранить копию",str(self.path.with_name(self.path.stem+"_layers."+fmt.lower())),f"{fmt} (*.{fmt.lower()})")

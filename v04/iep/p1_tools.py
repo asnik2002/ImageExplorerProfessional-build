@@ -38,6 +38,9 @@ def create_contact_sheet(
     rows = (len(paths) + columns - 1) // columns
     width = columns * thumb_width + (columns + 1) * spacing
     height = rows * cell_height + (rows + 1) * spacing
+    if width*height>40_000_000:raise ValueError("Контактный лист превышает 40 Мп; уменьшите размер или количество фото.")
+    target=Path(output_path)
+    if any(target.resolve()==Path(p).resolve() for p in paths):raise ValueError("Нельзя заменять исходное изображение.")
     sheet = Image.new("RGB", (width, height), background)
     draw = ImageDraw.Draw(sheet)
     try:
@@ -68,7 +71,11 @@ def create_contact_sheet(
             errors.append({"path": str(path), "error": str(exc)})
     target = Path(output_path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    sheet.save(target)
+    from io import BytesIO
+    from .pro_media import write_new
+    fmt=Image.registered_extensions().get(target.suffix.lower())
+    if fmt not in ("PNG","JPEG","PDF"):raise ValueError("Выберите PNG, JPEG или PDF.")
+    buf=BytesIO();sheet.save(buf,format=fmt);write_new(target,buf.getvalue())
     return {"output": str(target), "width": width, "height": height, "created": len(succeeded), "errors": errors}
 
 

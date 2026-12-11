@@ -38,6 +38,9 @@ from .ocr import recognize_image, OcrUnavailableError, silent_tesseract
 from .pro_media import register_formats, export_word
 from .pro_dialogs import CompressionDialog, LayerDialog, pixmap, Task
 from .help_catalog import HELP, describe
+from .session_log import install_journal, JournalDialog, log
+from .workflow_tools import BatchQueue, image_difference, format_probe, translate_local_query, render_edit
+from PySide6.QtCore import QLockFile
 from .ultimate_tools import FORMATS, FILTERS, apply_filters, reference_matches, compose_images, configure_tesseract
 from .analysis_tools import find_similar_images, find_exact_duplicates
 from .p1_tools import (create_contact_sheet, process_batch, apply_color_adjustments,
@@ -266,6 +269,10 @@ class RecognitionResultsDialog(QDialog):
         close.clicked.connect(self.accept)
         buttons.addWidget(close)
         root.addLayout(buttons)
+        more=QHBoxLayout()
+        for title,fn in [("Все области OCR",self.show_overlay),("Найти текст в библиотеке",self.find_text),("Повторить OCR",self.repeat_ocr),("Варианты OCR",self.show_trials)]:
+            button=QPushButton(title);button.clicked.connect(fn);more.addWidget(button)
+        root.addLayout(more)
         for result in results:
             metrics = result.get("metrics", {})
             item = QTreeWidgetItem([
@@ -281,6 +288,36 @@ class RecognitionResultsDialog(QDialog):
             self.file_list.setCurrentItem(self.file_list.topLevelItem(0))
         else:
             self._display_result({})
+
+    def show_overlay(self):
+        if not self.current.get("path"):return
+        try:
+            with Image.open(self.current["path"]) as raw:
+                image=ImageOps.exif_transpose(raw).convert("RGB");ow,oh=image.size;image.thumbnail((1100,760))
+            draw=ImageDraw.Draw(image);sx,sy=image.width/ow,image.height/oh
+            for r in self.current.get("regions",[]):
+                x,y,w,h=r["left"],r["top"],r["width"],r["height"]
+                draw.rectangle((x*sx,y*sy,(x+w)*sx,(y+h)*sy),outline="lime" if r.get("confidence",0)>=70 else "red",width=2)
+            dlg=QDialog(self);dlg.setWindowTitle("Распознанные области — зелёные: уверенность ≥70%");lay=QVBoxLayout(dlg);label=QLabel();label.setPixmap(pixmap(image));lay.addWidget(label);dlg.exec()
+        except Exception as exc:QMessageBox.warning(self,APP_NAME,str(exc))
+
+    def find_text(self):
+        parent=self.parent()
+        text=self.text.textCursor().selectedText().strip() or self.text.toPlainText().splitlines()[0] if self.text.toPlainText() else ""
+        if text and parent and hasattr(parent,"search_edit"):
+            parent.search_edit.setText('ocr:"'+text[:160].replace('"','').replace("\n"," ")+'"');self.accept()
+
+    def repeat_ocr(self):
+        parent=self.parent();asset=DB.get_asset(self.current.get("asset_id",0))
+        if asset and parent and hasattr(parent,"_start_ocr"):
+            options={**self.current.get("options",{}),"force_refresh":True};self.accept();QTimer.singleShot(0,lambda:parent._start_ocr([asset],options))
+
+    def show_trials(self):
+        trials=self.current.get("trials",[])
+        dlg=QDialog(self);dlg.setWindowTitle("Оценки вариантов OCR");lay=QVBoxLayout(dlg);table=QTableWidget(len(trials),6);table.setHorizontalHeaderLabels(["Вариант","PSM","Баллы","Уверенность","Слова","Время, с"])
+        for i,trial in enumerate(trials):
+            for j,key in enumerate(("variant","psm","score","mean_confidence","words","seconds")):table.setItem(i,j,QTableWidgetItem(str(trial.get(key,""))))
+        lay.addWidget(table);dlg.resize(850,450);dlg.exec()
 
     def _select_result(self):
         items = self.file_list.selectedItems()
@@ -376,14 +413,12 @@ class RecognitionResultsDialog(QDialog):
                 x1 = min(image.width, region["left"] + region["width"] + pad)
                 y1 = min(image.height, region["top"] + region["height"] + pad)
                 crop = image.crop((x0, y0, x1, y1))
-                target = DATA_DIR / "exports" / f"ocr_region_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.png"
-                target.parent.mkdir(parents=True, exist_ok=True)
-                crop.save(target)
+                crop.thumbnail((900,600))
             dialog = QDialog(self)
             dialog.setWindowTitle("Распознанная область")
             layout = QVBoxLayout(dialog)
             label = QLabel()
-            label.setPixmap(QPixmap(str(target)))
+            label.setPixmap(pixmap(crop))
             label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             layout.addWidget(label)
             text = QLabel(region.get("text", ""))
@@ -402,7 +437,7 @@ class OCRWorker(QThread):
     def __init__(self, assets: list[dict[str, Any]], options: dict[str, Any]):
         super().__init__()
         self.assets = assets
-        self.options = options
+        self.force_refresh=bool(options.get("force_refresh",False)); self.options={k:v for k,v in options.items() if k!="force_refresh"}
         self.cancel_event = threading.Event()
 
     def cancel(self):
@@ -437,20 +472,29 @@ class OCRWorker(QThread):
                 try:
                     if self.options.get("ocr", True):
                         try:
-                            ocr = recognize_image(
-                                asset["path"],
-                                language=self.options.get("language", "rus+eng"),
-                                psm=int(self.options.get("psm", 6)),
-                                auto_tune=bool(self.options.get("auto_tune", False)),
-                                cancel_event=self.cancel_event,
-                                progress=lambda i, n, name, metrics, current=index, total=len(self.assets):
-                                    self.progress.emit(current, total, f"{asset.get('name', '')}: {name}", {**metrics,"trial":i,"trials":n}),
-                            )
+                            current_mtime = Path(asset["path"]).stat().st_mtime_ns
+                            cached=None
+                            if asset.get("id") and not self.force_refresh:
+                                cached=DB.get_recognition_result(asset["id"],current_mtime,self.options.get("language","rus+eng"),self.options)
+                            if cached:
+                                ocr={k:cached[k] for k in ("engine","language","text","metrics","regions")}
+                                ocr["best_config"]=cached["metrics"].get("best_config",{});ocr["trials"]=cached["metrics"].get("trials",[]);ocr["cached"]=True
+                            else:
+                                ocr = recognize_image(
+                                    asset["path"],
+                                    language=self.options.get("language", "rus+eng"),
+                                    psm=int(self.options.get("psm", 6)),
+                                    auto_tune=bool(self.options.get("auto_tune", False)),
+                                    cancel_event=self.cancel_event,
+                                    progress=lambda i, n, name, metrics, current=index, total=len(self.assets):
+                                        self.progress.emit(current, total, f"{asset.get('name', '')}: {name}", {**metrics,"trial":i,"trials":n}),
+                                )
                             result.update(ocr)
                             result["asset_id"] = asset.get("id")
-                            result["mtime_ns"] = asset.get("mtime_ns", 0)
+                            result["mtime_ns"] = current_mtime
                             result["root"] = asset.get("root", "")
                             result["options"] = dict(self.options)
+                            result["metrics"].update(best_config=result.get("best_config",{}),trials=result.get("trials",[]))
                             if result.get("text", "").strip():
                                 result["tags"].append("Текст обнаружен")
                         except OcrUnavailableError as exc:
@@ -521,10 +565,13 @@ class ImageEditDialogV04(QDialog):
     def __init__(self, asset: dict[str, Any], parent=None):
         super().__init__(parent)
         self.asset = asset
+        self._history=[];self._redo=[];self._restoring=False;self._proof_worker=None
         with Image.open(asset["path"]) as opened:
+            if opened.width * opened.height > 40_000_000:
+                raise ValueError("Редактор поддерживает изображения до 40 мегапикселей.")
             self.source = ImageOps.exif_transpose(opened).convert("RGBA")
         self.last_action = "Оригинал загружен; исходный файл не изменяется."
-        self.setWindowTitle("Редактор изображения — 0.4.2")
+        self.setWindowTitle("Редактор изображения — 0.4.3")
         self.resize(820, 720)
         root = QVBoxLayout(self)
         form = QFormLayout()
@@ -587,6 +634,8 @@ class ImageEditDialogV04(QDialog):
         self.ocr_button = QPushButton("Распознать текст")
         self.ocr_button.clicked.connect(lambda: self.ocrRequested.emit(self.asset))
         actions.addWidget(self.ocr_button)
+        for title,fn in [("Отменить параметр",self.undo_edit),("Повторить параметр",self.redo_edit),("Сбросить редактор",self.reset_edit),("До / после",self.preview_edit)]:
+            b=QPushButton(title);b.clicked.connect(fn);actions.addWidget(b)
         layers_btn=QPushButton("Слои и ретушь…");layers_btn.clicked.connect(lambda:LayerDialog(self.asset["path"],self).exec());actions.addWidget(layers_btn)
         root.addLayout(actions)
         self.status_line = QLabel(self.last_action)
@@ -599,7 +648,7 @@ class ImageEditDialogV04(QDialog):
         for control in (self.rotate, self.flip_h, self.flip_v, self.width_box, self.height_box,
                         self.crop_left, self.crop_top, self.crop_right, self.crop_bottom,
                         self.brightness, self.contrast, self.saturation, self.sharpness,
-                        self.gamma, self.exposure, self.temperature, self.blur,
+                        self.gamma, self.exposure, self.temperature, self.blur,self.keep_ratio,
                         self.auto_contrast, self.grayscale, self.watermark):
             if hasattr(control, "currentTextChanged"):
                 control.currentTextChanged.connect(self._update_action)
@@ -609,6 +658,50 @@ class ImageEditDialogV04(QDialog):
                 control.valueChanged.connect(self._update_action)
             elif hasattr(control, "toggled"):
                 control.toggled.connect(self._update_action)
+        self._initial_state=self.edit_state();self._history=[self._initial_state]
+
+    def edit_state(self):
+        result={}
+        for k in ("rotate","flip_h","flip_v","width_box","height_box","keep_ratio","crop_left","crop_top","crop_right","crop_bottom","brightness","contrast","saturation","sharpness","gamma","exposure","temperature","blur","auto_contrast","grayscale","watermark"):
+            w=getattr(self,k);result[k]=w.currentText() if isinstance(w,QComboBox) else w.isChecked() if isinstance(w,QCheckBox) else w.value() if isinstance(w,QSpinBox) else w.text()
+        result["filters"]=[self.filter_list.item(i).text() for i in range(self.filter_list.count())];return result
+
+    def restore_edit(self,state):
+        self._restoring=True
+        try:
+            for k,value in state.items():
+                if k=="filters":self.filter_list.clear();self.filter_list.addItems(value);continue
+                w=getattr(self,k);w.blockSignals(True)
+                if isinstance(w,QComboBox):w.setCurrentText(value)
+                elif isinstance(w,QCheckBox):w.setChecked(value)
+                elif isinstance(w,QSpinBox):w.setValue(value)
+                else:w.setText(value)
+                w.blockSignals(False)
+            self._dimensions("w");self._update_action()
+        finally:self._restoring=False
+
+    def undo_edit(self):
+        if len(self._history)>1:self._redo.append(self._history.pop());self.restore_edit(self._history[-1]);log("Редактор","Отмена параметра")
+    def redo_edit(self):
+        if self._redo:state=self._redo.pop();self._history.append(state);self.restore_edit(state);log("Редактор","Повтор параметра")
+    def reset_edit(self):
+        self._history.append(self._initial_state);self._redo.clear();self.restore_edit(self._initial_state);log("Редактор","Сброс параметров")
+    def preview_edit(self):
+        if self._proof_worker and self._proof_worker.isRunning():return
+        state=self.edit_state();src=self.source
+        self._proof_worker=Task(lambda:render_edit(src,state,900),self);self._proof_worker.ready.connect(self.show_edit_preview);self._proof_worker.failed.connect(lambda err:QMessageBox.warning(self,APP_NAME,err));self._proof_worker.start()
+    def show_edit_preview(self,after):
+        dlg=QDialog(self);dlg.setWindowTitle("До / после");row=QHBoxLayout(dlg)
+        before=self.source.copy();before.thumbnail((500,600));after.thumbnail((500,600))
+        for title,img in (("До",before),("После",after)):
+            col=QVBoxLayout();col.addWidget(QLabel(title));label=QLabel();label.setPixmap(pixmap(img));col.addWidget(label);row.addLayout(col)
+        dlg.exec()
+    def reject(self):
+        if self._proof_worker and self._proof_worker.isRunning():return
+        super().reject()
+    def accept(self):
+        if self._proof_worker and self._proof_worker.isRunning():return
+        super().accept()
 
     def _dimensions(self,axis):
         sw=max(1,self.crop_right.value()-self.crop_left.value());sh=max(1,self.crop_bottom.value()-self.crop_top.value())
@@ -642,45 +735,18 @@ class ImageEditDialogV04(QDialog):
         if hasattr(self,"filter_list") and self.filter_list.count(): actions.append("эффекты: "+", ".join(self.filter_list.item(i).text() for i in range(self.filter_list.count())))
         self.last_action = "Последнее действие: " + (", ".join(actions) if actions else "изменения не внесены")
         self.status_line.setText(self.last_action)
+        if self._history and not self._restoring:
+            state=self.edit_state()
+            if state!=self._history[-1]:self._history.append(state);self._history=self._history[-51:];self._redo.clear()
 
     def export_image(self, target: Path, fmt: str = "PNG"):
-        image = self.source.copy()
-        left, top = self.crop_left.value(), self.crop_top.value()
-        right, bottom = self.crop_right.value(), self.crop_bottom.value()
-        if right <= left or bottom <= top:
-            raise ValueError("Правая/нижняя граница обрезки должна быть больше левой/верхней.")
-        if (left, top, right, bottom) != (0, 0, image.width, image.height):
-            image = image.crop((left, top, right, bottom))
-        angle = int(self.rotate.currentText().replace("°", ""))
-        if angle: image = image.rotate(-angle, expand=True)
-        if self.flip_h.isChecked(): image = ImageOps.mirror(image)
-        if self.flip_v.isChecked(): image = ImageOps.flip(image)
-        image = apply_color_adjustments(image, {
-            "brightness": self.brightness.value(), "contrast": self.contrast.value(),
-            "saturation": self.saturation.value(), "sharpness": self.sharpness.value(),
-            "gamma": self.gamma.value(), "exposure": self.exposure.value(),
-            "temperature": self.temperature.value(),
-        }).convert("RGBA")
-        if self.auto_contrast.isChecked(): image = ImageOps.autocontrast(image.convert("RGB")).convert("RGBA")
-        if self.grayscale.isChecked(): image = ImageOps.grayscale(image).convert("RGBA")
-        if self.blur.value(): image = image.filter(ImageFilter.GaussianBlur(self.blur.value()))
-        width, height = self.width_box.value(), self.height_box.value()
-        if width*height>40_000_000:raise ValueError("Максимум 40 Мп для редактирования.")
-        if image.size != (width,height):image=image.resize((width,height),Image.Resampling.LANCZOS)
-        text = self.watermark.text().strip()
-        if text:
-            draw = ImageDraw.Draw(image)
-            margin = max(12, image.width // 50)
-            try: font = ImageFont.truetype("arial.ttf", max(14, image.width // 45))
-            except Exception: font = ImageFont.load_default()
-            box = draw.textbbox((0, 0), text, font=font)
-            x, y = margin, image.height - (box[3] - box[1]) - margin
-            draw.rectangle((x-5, y-4, x+(box[2]-box[0])+5, y+(box[3]-box[1])+4), fill=(0,0,0,120))
-            draw.text((x, y), text, font=font, fill=(255,255,255,220))
-        image = apply_filters(image, [self.filter_list.item(i).text() for i in range(self.filter_list.count())])
+        image=render_edit(self.source,self.edit_state())
         if target.resolve() == Path(self.asset["path"]).resolve(): raise ValueError("Нельзя заменить оригинал.")
         if fmt.upper() in ("JPEG", "JPG"): image = image.convert("RGB")
-        image.save(target, format=fmt.upper(), **({"quality": 93} if fmt.upper() in ("JPEG", "WEBP") else {}))
+        from io import BytesIO
+        from .pro_media import write_new
+        buffer=BytesIO();image.save(buffer,format=fmt.upper(),**({"quality":93} if fmt.upper() in ("JPEG","WEBP") else {}));write_new(target,buffer.getvalue())
+        log("Редактор","Сохранена копия",str(target.name))
         self.last_action = "Изображение обработано и сохранено в новую копию: " + ", ".join(
             part for part in self.last_action.replace("Последнее действие: ", "").split(", ") if part
         )
@@ -696,7 +762,8 @@ class SettingsDialog(QDialog):
         scroll = QScrollArea(); scroll.setWidgetResizable(True)
         page_all = QWidget(); sections = QVBoxLayout(page_all)
         scroll.setWidget(page_all); root.addWidget(scroll, 1)
-        self.controls = {}
+        self.controls = {};self.groups=[]
+        search=QLineEdit();search.setPlaceholderText("Поиск настроек…");root.insertWidget(0,search)
         def add_tab(title, fields):
             page = QGroupBox(title)
             form = QFormLayout(page)
@@ -720,7 +787,7 @@ class SettingsDialog(QDialog):
                 elif isinstance(widget,QCheckBox): widget.setSizePolicy(QSizePolicy.Policy.Fixed,QSizePolicy.Policy.Fixed)
                 self.controls[key] = widget
                 form.addRow(label, widget)
-            sections.addWidget(page)
+            sections.addWidget(page);self.groups.append((page,[label for key,label,*_ in fields]))
         add_tab("Интерфейс", [
             ("language","Язык","combo","ru",[("Русский","ru"),("English","en")],0,0),
             ("theme","Тема","combo","system",[("Системная","system"),("Тёмная","dark"),("Светлая","light")],0,0),
@@ -728,6 +795,7 @@ class SettingsDialog(QDialog):
         ])
         add_tab("Просмотр", [
             ("slideshow_interval","Интервал автопросмотра (сек.)","spin",3,None,1,25),
+            ("slideshow_scope","Область автопросмотра","combo","current",[("Текущая папка","current"),("Выбранные миниатюры","selected"),("Вся библиотека","all")],0,0),
             ("slideshow_loop","Зацикливать автопросмотр","check",True,None,0,0),
             ("slideshow_random","Случайный порядок","check",False,None,0,0),
             ("default_zoom","Начальный масштаб (%)","spin",100,None,10,1000),
@@ -738,6 +806,7 @@ class SettingsDialog(QDialog):
         ])
         add_tab("Производительность", [
             ("preview_cache_size","Кеш предпросмотра (изображений)","spin",12,None,2,100),
+            ("preview_cache_mb","Лимит кеша предпросмотра (МиБ)","spin",128,None,16,1024),
             ("preview_prefetch","Предзагрузка соседних изображений","check",True,None,0,0),
         ])
         add_tab("Распознавание", [
@@ -745,6 +814,7 @@ class SettingsDialog(QDialog):
             ("ocr_psm","Режим страницы Tesseract","combo","6",[("Автоматически","3"),("Единый блок","6"),("Разреженный текст","11"),("Разреженный текст OSD","12")],0,0),
             ("ocr_auto_tune","Автоподбор параметров OCR","check",True,None,0,0),
         ])
+        search.textChanged.connect(lambda term:[page.setVisible(not term or term.casefold() in (page.title()+" "+" ".join(labels)).casefold()) for page,labels in self.groups])
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel | QDialogButtonBox.StandardButton.RestoreDefaults)
         buttons.accepted.connect(self.accept); buttons.rejected.connect(self.reject)
         buttons.button(QDialogButtonBox.StandardButton.RestoreDefaults).clicked.connect(self._defaults)
@@ -753,9 +823,9 @@ class SettingsDialog(QDialog):
     def _defaults(self):
         defaults = {
             "language":"ru","theme":"system","toolbar_mode":"icons_text",
-            "slideshow_interval":3,"slideshow_loop":True,"slideshow_random":False,
+            "slideshow_interval":3,"slideshow_scope":"current","slideshow_loop":True,"slideshow_random":False,
             "default_zoom":100,"auto_scan_on_add":True,"show_missing_roots":True,
-            "preview_cache_size":12,"preview_prefetch":True,"ocr_language":"rus+eng",
+            "preview_cache_size":12,"preview_cache_mb":128,"preview_prefetch":True,"ocr_language":"rus+eng",
             "ocr_psm":"6","ocr_auto_tune":True,
         }
         for key, value in defaults.items():
@@ -786,7 +856,7 @@ class HelpDialog(QDialog):
         root.addWidget(self.search)
         body = QHBoxLayout()
         self.tree = QTreeWidget(); self.tree.setHeaderHidden(True); self.tree.setMinimumWidth(210);self.tree.setMaximumWidth(300)
-        self.browser = QTextBrowser()
+        self.browser = QTextBrowser();nav=QHBoxLayout();back=QPushButton("Назад по справке");forward=QPushButton("Вперёд по справке");self._help_history=[];self._help_index=-1;self._help_nav=False;back.clicked.connect(lambda:self.navigate_help(-1));forward.clicked.connect(lambda:self.navigate_help(1));nav.addWidget(back);nav.addWidget(forward);root.addLayout(nav)
         body.addWidget(self.tree, 1); body.addWidget(self.browser, 3)
         root.addLayout(body, 1)
         topics = HELP_TOPICS_EN if language == "en" else HELP_TOPICS
@@ -833,10 +903,17 @@ class HelpDialog(QDialog):
         if self.tree.topLevelItemCount(): self.tree.setCurrentItem(self.tree.topLevelItem(0))
         close = QPushButton("Close" if language == "en" else "Закрыть"); close.clicked.connect(self.accept); root.addWidget(close)
 
+    def navigate_help(self,delta):
+        index=self._help_index+delta
+        if 0<=index<len(self._help_history):
+            self._help_index=index;self._help_nav=True;self.tree.setCurrentItem(self._help_history[index]);self._help_nav=False
+
     def _show_topic(self):
         selected = self.tree.selectedItems()
         if not selected: return
         item = selected[0]
+        if not self._help_nav and (self._help_index<0 or self._help_history[self._help_index] is not item):
+            self._help_history=self._help_history[:self._help_index+1]+[item];self._help_index=len(self._help_history)-1
         title = item.text(0)
         description = item.data(0, Qt.ItemDataRole.UserRole) or "Выберите подраздел справки."
         footer = "Use the button tooltip for command-specific help. Press F1 to open this guide." if self.language == "en" else "Для конкретной команды используйте контекстную подсказку кнопки. Горячая клавиша F1 открывает эту справку."
@@ -862,8 +939,8 @@ class BatchWorker(QThread):
     finished_result = Signal(dict)
     failed = Signal(str)
 
-    def __init__(self, paths, output_dir, options):
-        super().__init__()
+    def __init__(self, paths, output_dir, options, queue=None):
+        super().__init__();self.queue=queue
         self.paths = list(paths)
         self.output_dir = output_dir
         self.options = dict(options)
@@ -874,6 +951,8 @@ class BatchWorker(QThread):
 
     def run(self):
         try:
+            if self.queue:
+                result=self.queue.run(self.cancel_event,lambda *args:self.progress.emit(*args));self.finished_result.emit(result);return
             result = process_batch(
                 self.paths, self.output_dir, self.options,
                 cancel_event=self.cancel_event,
@@ -891,6 +970,7 @@ class BatchProcessingDialog(QDialog):
         self.paths = list(paths)
         self.settings = settings
         self.worker = None
+        self.queue=BatchQueue(DATA_DIR/"batch_queue.json");self.queue_lock=QLockFile(str(DATA_DIR/"batch_queue.lock"));self.queue_lock.setStaleLockTime(0);self.queue_owned=self.queue_lock.tryLock(0)
         self.setWindowTitle("Пакетная обработка изображений")
         self.resize(720, 640)
         root = QVBoxLayout(self)
@@ -936,6 +1016,7 @@ class BatchProcessingDialog(QDialog):
         form.addRow("Водяной знак", self.watermark)
         self.rename_template = QLineEdit("{name}_{index}")
         form.addRow("Шаблон имени", self.rename_template)
+        self.ocr_after=QCheckBox("OCR после преобразования (TXT)");form.addRow(self.ocr_after)
         root.addLayout(form)
         self.progress_bar = QProgressBar(); self.progress_bar.setRange(0, max(1, len(self.paths)))
         root.addWidget(self.progress_bar)
@@ -953,12 +1034,22 @@ class BatchProcessingDialog(QDialog):
         close.clicked.connect(self.reject)
         buttons.addWidget(close)
         root.addLayout(buttons)
-
+        more=QHBoxLayout()
+        for title,fn in [("Продолжить сохранённую очередь",self.resume_queue),("Сбросить очередь",self.reset_queue),("Сохранить профиль",self.save_profile),("Загрузить профиль",self.load_profile)]:
+            b=QPushButton(title);b.clicked.connect(fn);more.addWidget(b);b.setEnabled(self.queue_owned)
+        root.addLayout(more)
+        self.start_button.setEnabled(self.queue_owned)
+        if not self.queue_owned:self.status.setText("Очередь занята другим экземпляром программы.")
+        else:
+            try:
+                if self.queue.load():self.status.setText("Найдена сохранённая очередь. Продолжите или сбросьте её.")
+            except Exception as exc:self.status.setText("Очередь повреждена: "+str(exc)+". Сбросьте её явно.")
     def _browse_output(self):
         folder = QFileDialog.getExistingDirectory(self, "Папка результата", self.output_edit.text())
         if folder: self.output_edit.setText(folder)
 
     def start_batch(self):
+        if not self.queue_owned or (self.worker and self.worker.isRunning()):return
         if not self.paths:
             QMessageBox.information(self, APP_NAME, "Очередь пуста.")
             return
@@ -966,7 +1057,14 @@ class BatchProcessingDialog(QDialog):
         if not output:
             QMessageBox.warning(self, APP_NAME, "Укажите папку результата.")
             return
-        options = {
+        options=self.batch_options()
+        try:self.queue.create(self.paths,output,options)
+        except Exception as exc:QMessageBox.warning(self,APP_NAME,str(exc));return
+        self.settings.setValue("batch_output_dir",output);self.launch_queue()
+
+    def batch_options(self):
+        return {
+            "ocr_after":self.ocr_after.isChecked(),"ocr_language":self.settings.value("ocr_language","rus+eng"),
             "format": self.format_combo.currentData(),
             "keep_frames":self.keep_frames.isChecked(),"max_kb":self.max_kb.value(),"allow_resize":self.allow_resize.isChecked(),"lossless":self.lossless.isChecked(),
             "quality": self.quality.value(),
@@ -981,20 +1079,43 @@ class BatchProcessingDialog(QDialog):
             "watermark": self.watermark.text(),
             "rename_template": self.rename_template.text().strip() or "{name}_{index}",
         }
-        self.settings.setValue("batch_output_dir", output)
-        self.start_button.setEnabled(False)
-        self.progress_bar.setValue(0)
-        self.worker = BatchWorker(self.paths, output, options)
-        self.worker.progress.connect(self._progress)
-        self.worker.finished_result.connect(self._done)
-        self.worker.failed.connect(self._failed)
-        self.worker.start()
-        self.status.setText("Пакетная обработка выполняется…")
+    def launch_queue(self):
+        if not self.queue_owned or (self.worker and self.worker.isRunning()):return
+        try:data=self.queue.load()
+        except Exception as exc:QMessageBox.warning(self,APP_NAME,str(exc));return
+        if not data:return
+        self.start_button.setEnabled(False);self.progress_bar.setValue(0)
+        self.worker=BatchWorker([],data["output"],data["options"],self.queue)
+        self.worker.progress.connect(self._progress);self.worker.finished_result.connect(self._done);self.worker.failed.connect(self._failed);self.worker.start()
+        self.status.setText("Пакетная очередь выполняется…");log("Пакет","Очередь запущена",f"{len(data['items'])} файлов")
+
+    def resume_queue(self):self.launch_queue()
+    def reset_queue(self):
+        if not self.queue_owned or (self.worker and self.worker.isRunning()):return
+        if QMessageBox.question(self,APP_NAME,"Сбросить сохранённую очередь? Созданные файлы остаются.")==QMessageBox.StandardButton.Yes:
+            self.queue.reset();self.status.setText("Очередь сброшена.")
+    def save_profile(self):
+        self.settings.setValue("batch_profile",json.dumps(self.batch_options(),ensure_ascii=False));self.status.setText("Профиль сохранён.")
+    def load_profile(self):
+        try:o=json.loads(self.settings.value("batch_profile","{}"))
+        except Exception:return
+        for key,w in [("quality",self.quality),("width",self.width_box),("height",self.height_box),("max_kb",self.max_kb),("keep_frames",self.keep_frames),("allow_resize",self.allow_resize),("lossless",self.lossless),("flip_h",self.flip_h),("flip_v",self.flip_v),("autocontrast",self.autocontrast),("grayscale",self.grayscale),("preserve_exif",self.preserve_exif),("ocr_after",self.ocr_after),("watermark",self.watermark),("rename_template",self.rename_template),("format",self.format_combo),("rotate",self.rotate_combo)]:
+            if key not in o:continue
+            if isinstance(w,QCheckBox):w.setChecked(bool(o[key]))
+            elif isinstance(w,QSpinBox):w.setValue(int(o[key]))
+            elif isinstance(w,QComboBox):w.setCurrentIndex(max(0,w.findData(o[key])))
+            elif isinstance(w,QLineEdit):w.setText(str(o[key]))
+        self.status.setText("Профиль загружен.")
+
+    def reject(self):
+        if self.worker and self.worker.isRunning():self.cancel_batch();return
+        if self.queue_owned:self.queue_lock.unlock();self.queue_owned=False
+        super().reject()
 
     def _progress(self, current, total, name, message):
         self.progress_bar.setMaximum(max(1, total))
         self.progress_bar.setValue(current)
-        self.status.setText(f"{current}/{total}: {name} — {message}")
+        self.status.setText(f"{current}/{total}: {name} — {message}");log("Пакет","Файл обработан",f"{name}: {message}")
 
     def _done(self, result):
         self.start_button.setEnabled(True)
@@ -1016,11 +1137,10 @@ class BatchProcessingDialog(QDialog):
 
     def closeEvent(self, event):
         if self.worker and self.worker.isRunning():
-            self.worker.cancel()
-            if not self.worker.wait(10000):
-                self.status.setText("Обработка ещё завершается. Подождите окончания текущего файла.")
-                event.ignore()
-                return
+            self.cancel_batch()
+            event.ignore()
+            return
+        if self.queue_owned:self.queue_lock.unlock();self.queue_owned=False
         event.accept()
 
 
@@ -1059,7 +1179,7 @@ class ContactSheetDialog(QDialog):
         root.addLayout(buttons)
 
     def _browse(self):
-        path, _ = QFileDialog.getSaveFileName(self, "Сохранить контактный лист", self.output_edit.text(), "PNG (*.png);;JPEG (*.jpg)")
+        path, _ = QFileDialog.getSaveFileName(self, "Сохранить контактный лист", self.output_edit.text(), "PNG (*.png);;JPEG (*.jpg);;PDF (*.pdf)")
         if path: self.output_edit.setText(path)
 
     def create(self):
@@ -1154,8 +1274,18 @@ class CompareFourDialog(QDialog):
         for view in self.views:
             view.horizontalScrollBar().valueChanged.connect(lambda value, source=view: self._sync_scroll(source))
             view.verticalScrollBar().valueChanged.connect(lambda value, source=view: self._sync_scroll(source))
+        diff=QPushButton("Карта различий первых двух фото");diff.clicked.connect(self.show_difference);root.addWidget(diff)
         close = QPushButton("Закрыть"); close.clicked.connect(self.accept); root.addWidget(close)
         QTimer.singleShot(0, self._fit_views)
+
+    def show_difference(self):
+        if len(self.assets)<2:return
+        try:
+            im,stats=image_difference(self.assets[0]["path"],self.assets[1]["path"])
+            dlg=QDialog(self);dlg.setWindowTitle("Карта различий");lay=QVBoxLayout(dlg)
+            label=QLabel(f"Изменено: {stats['changed_percent']}% · средняя разница RGB: {stats['mean_difference']} · размеры: {stats['size_a']} / {stats['size_b']} (сравнение масштабированных копий)");label.setWordWrap(True);lay.addWidget(label)
+            im.thumbnail((1050,720));view=QLabel();view.setPixmap(pixmap(im));lay.addWidget(view);dlg.exec()
+        except Exception as exc:QMessageBox.warning(self,APP_NAME,str(exc))
 
     def _fit_views(self):
         for view in self.views:
@@ -1455,6 +1585,7 @@ class DialogHelpFilter(QObject):
 
 class MainWindow(MainWindowV03):
     def __init__(self):
+        self.journal=install_journal()
         self._group_preview_serial=0
         self._extra_panes=[]
         self.current_asset = None
@@ -1465,7 +1596,7 @@ class MainWindow(MainWindowV03):
         self._ocr_worker = None
         self._editor_dialog = None
         self._slideshow_timer = None
-        self._slideshow_active = False
+        self._slideshow_active = False;self._slideshow_sequence=[];self._slideshow_index=-1
         self._context_asset = None
         super().__init__()
         self.setWindowTitle(f"{APP_NAME} — {__version__} Ultimate")
@@ -1509,6 +1640,8 @@ class MainWindow(MainWindowV03):
         super()._build_menus_v03()
         for text,fn in [("Уменьшить размер файла…",self.open_compression),("Слои и ретушь…",self.open_layers),("Разделить рабочую область…",self.split_workspace)]:
             action=QAction(text,self);action.triggered.connect(fn);self.menu_tools.addAction(action)
+        for text,fn in [("Остановить автопросмотр",self.stop_slideshow),("Журнал действий сеанса…",self.open_journal),("Проверить графические форматы…",self.probe_formats),("Хронологическая лента",self.timeline)]:
+            action=QAction(text,self);action.triggered.connect(fn);self.menu_tools.addAction(action)
         self.settings_menu = self.menuBar().addMenu("Настройки")
         self.settings_action = QAction("Открыть настройки…", self)
         self.settings_action.setToolTip("Настройки интерфейса, просмотра, библиотеки, OCR и производительности.")
@@ -1550,6 +1683,7 @@ class MainWindow(MainWindowV03):
         self._update_group_status();self._update_group_thumbnails(True)
 
     def _install_help_shortcut(self):
+        self.journal_shortcut=QShortcut(QKeySequence("Ctrl+Shift+L"),self);self.journal_shortcut.activated.connect(self.open_journal)
         self.help_shortcut = QShortcut(QKeySequence("F1"), self)
         self.help_shortcut.activated.connect(self.show_help)
 
@@ -1661,7 +1795,19 @@ class MainWindow(MainWindowV03):
         self.raise_()
         self.activateWindow()
 
+    def start_scan(self,root):
+        log("Библиотека","Запущено сканирование",str(root))
+        return super().start_scan(root)
+
+    def _analysis_done(self,result,mode):
+        log("Поиск","Анализ завершён",f"{mode}: групп {result.get('group_count',0)}")
+        return super()._analysis_done(result,mode)
+
+    def _analysis_failed(self,message):
+        log("Ошибка","Анализ",str(message));return super()._analysis_failed(message)
+
     def _scan_done(self, result: dict):
+        log("Библиотека","Сканирование завершено",f"Найдено: {result.get('scanned',0)}, обновлено: {result.get('indexed',0)}, ошибок: {result.get('errors',0)}")
         self._set_busy(False)
         self._restore_roots()
         self.current_root = ""
@@ -1696,6 +1842,7 @@ class MainWindow(MainWindowV03):
 
     def _show_asset(self, asset: dict[str, Any]):
         self.current_asset=asset
+        log("Просмотр","Открыто изображение",str(asset.get("name") or Path(asset["path"]).name))
         self._release_movie()
         self._quick_source=QImage(); self._quick_ops={"brightness":100,"contrast":100,"angle":0,"mirror":False}
         super()._show_asset(asset)
@@ -1719,8 +1866,8 @@ class MainWindow(MainWindowV03):
             zoom = max(10, min(1000, int(self.settings.value("default_zoom", 100))))
             self.zoom_slider.setValue(zoom)
             cache_limit = max(2, min(100, int(self.settings.value("preview_cache_size", 12))))
-            while len(self._preview_cache) > cache_limit:
-                self._preview_cache.popitem(last=False)
+            byte_limit=max(16,int(self.settings.value("preview_cache_mb",128)))*1024*1024
+            while self._preview_cache and (len(self._preview_cache)>cache_limit or sum(im.sizeInBytes() for im in self._preview_cache.values())>byte_limit):self._preview_cache.popitem(last=False)
 
     def _gif_frame(self, *_):
         if not self._movie: return
@@ -1790,6 +1937,27 @@ class MainWindow(MainWindowV03):
         assets=(self.selected_assets() or ([self.current_asset] if self.current_asset else [])) if mode.startswith("Выборочная") else DB.get_all_ok(self.current_root if "текущая" in mode else "")
         if not assets: QMessageBox.information(self,APP_NAME,"Нет изображений для конвертации."); return
         BatchProcessingDialog([a["path"] for a in assets],self.settings,self).exec()
+
+    def open_journal(self):
+        log("Сеанс","Просмотр журнала")
+        dialog = JournalDialog(self.journal, self)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+
+    def timeline(self):
+        self.search_edit.setText("sort:date");self.reload_assets(reset=True);log("Библиотека","Хронологическая лента")
+
+    def probe_formats(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            rows=format_probe(tmp)
+        dialog=QDialog(self);dialog.setWindowTitle("Реальная проверка кодеков")
+        layout=QVBoxLayout(dialog);table=QTableWidget(len(rows),4);table.setHorizontalHeaderLabels(["Формат","Запись","Чтение","Ошибка"])
+        for i,r in enumerate(rows):
+            for j,v in enumerate((r["format"],"Да" if r["write"] else "Нет","Да" if r["read"] else "Нет",r.get("error",""))):table.setItem(i,j,QTableWidgetItem(v))
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch);layout.addWidget(table);button=QPushButton("Закрыть");button.clicked.connect(dialog.accept);layout.addWidget(button);dialog.resize(850,550);dialog.exec()
 
     def open_compression(self):
         if self.current_asset:CompressionDialog(self.current_asset["path"],self).exec()
@@ -1916,43 +2084,36 @@ class MainWindow(MainWindowV03):
         try: return max(1, min(25, int(self.settings.value("slideshow_interval", 3))))
         except Exception: return 3
 
+    def stop_slideshow(self):
+        self._slideshow_timer.stop();self._slideshow_active=False;self._slideshow_sequence=[];self._slideshow_index=-1
+        self.slide_btn.setText("▶");self.status_label.setText("Автопросмотр остановлен.");log("Просмотр","Автопросмотр остановлен")
     def toggle_slideshow(self):
         if self._slideshow_active:
-            self._slideshow_timer.stop()
-            self._slideshow_active = False
-            self.slide_btn.setText("▶")
-            self.status_label.setText("Автопросмотр приостановлен.")
-            return
-        if not self.thumb_list.count():
-            QMessageBox.information(self, APP_NAME, "В библиотеке нет изображений для автопросмотра.")
-            return
-        self._slideshow_active = True
-        self.slide_btn.setText("Ⅱ")
-        self._slideshow_timer.start(self._slideshow_interval() * 1000)
-        self.status_label.setText(f"Автопросмотр: интервал {self._slideshow_interval()} сек.")
-
+            self._slideshow_timer.stop();self._slideshow_active=False;self.slide_btn.setText("▶");self.status_label.setText("Автопросмотр приостановлен.");log("Просмотр","Автопросмотр — пауза");return
+        if not self._slideshow_sequence:
+            scope=self.settings.value("slideshow_scope","current")
+            self._slideshow_sequence=self.selected_assets() if scope=="selected" else DB.get_all_ok(self.current_root if scope=="current" else "")
+            if str(self.settings.value("slideshow_random","false")).lower() in ("1","true","yes"):
+                import random;random.shuffle(self._slideshow_sequence)
+            self._slideshow_index=-1
+        if not self._slideshow_sequence:QMessageBox.information(self,APP_NAME,"Нет изображений в выбранной области.");return
+        self._slideshow_active=True;self.slide_btn.setText("Ⅱ");self._slideshow_timer.start(self._slideshow_interval()*1000);log("Просмотр","Автопросмотр запущен",str(len(self._slideshow_sequence)))
+        if self._slideshow_index<0:self._slideshow_advance()
     def _slideshow_advance(self):
-        if not self._slideshow_active: return
-        if str(self.settings.value("slideshow_random", "false")).lower() in ("1", "true", "yes"):
-            import random
-            if self.thumb_list.count():
-                self.thumb_list.setCurrentRow(random.randrange(self.thumb_list.count()))
-                return
-        row = self.thumb_list.currentRow()
-        target = row + 1
-        if target < self.thumb_list.count():
-            self.navigate(1)
-            return
-        if self.load_more_btn.isVisible():
-            self.navigate(1)
-            return
-        if str(self.settings.value("slideshow_loop", "true")).lower() in ("1", "true", "yes"):
-            self.thumb_list.setCurrentRow(0)
-        else:
-            self._slideshow_timer.stop()
-            self._slideshow_active = False
-            self.slide_btn.setText("▶")
-            self.status_label.setText("Автопросмотр завершён.")
+        if not self._slideshow_active:return
+        seq=self._slideshow_sequence
+        for _ in range(len(seq)):
+            self._slideshow_index+=1
+            if self._slideshow_index>=len(seq):
+                if str(self.settings.value("slideshow_loop","true")).lower() not in ("1","true","yes"):self.stop_slideshow();return
+                self._slideshow_index=0
+            asset=seq[self._slideshow_index]
+            if not Path(asset["path"]).is_file():continue
+            item=self.thumb_items.get(asset["id"])
+            if item and self.thumb_list.currentItem()!=item:self.thumb_list.setCurrentItem(item)
+            else:self._show_asset(asset)
+            self.status_label.setText(f"Автопросмотр {self._slideshow_index+1}/{len(seq)}");return
+        self.stop_slideshow()
 
     def compare_selected(self):
         assets = self.selected_assets()
@@ -1996,9 +2157,6 @@ class MainWindow(MainWindowV03):
         assets = self.selected_assets()
         if not assets:
             assets = DB.get_all_ok(self.current_root)
-        if not assets:
-            QMessageBox.information(self, APP_NAME, "Нет изображений для пакетной обработки.")
-            return
         BatchProcessingDialog([item["path"] for item in assets], self.settings, self).exec()
 
     def create_contact_sheet(self):
@@ -2030,7 +2188,7 @@ class MainWindow(MainWindowV03):
     def show_about(self):
         QMessageBox.about(
             self, f"О программе — {APP_NAME}",
-            f"<b>{APP_NAME}</b><br>Версия 0.4.2 Ultimate<br><br>Нативное приложение Windows. Qt Widgets. Локальная обработка без браузера и localhost."
+            f"<b>{APP_NAME}</b><br>Версия 0.4.3 Ultimate<br><br>Нативное приложение Windows. Qt Widgets. Локальная обработка без браузера и localhost."
         )
 
     def edit_selected(self):
@@ -2068,8 +2226,9 @@ class MainWindow(MainWindowV03):
         if self._ocr_worker and self._ocr_worker.isRunning():
             QMessageBox.information(self, APP_NAME, "OCR уже выполняется.")
             return
+        log("OCR","Распознавание запущено",f"Файлов: {len(assets)}")
         self._set_busy(True, "Распознавание текста OCR…");self.progress.setRange(0,1000);self.progress.setValue(0);self.ocr_cancel.show()
-        self._ocr_worker = OCRWorker(assets, options)
+        self._ocr_worker = OCRWorker(assets, {**options,"ocr_cache_version":2})
         self._ocr_worker.progress.connect(self._ocr_progress)
         self._ocr_worker.result.connect(self._ocr_done)
         self._ocr_worker.failed.connect(self._ocr_failed)
@@ -2152,10 +2311,11 @@ class MainWindow(MainWindowV03):
 
     def _ocr_done(self, results):
         self._set_busy(False);self.ocr_cancel.hide()
+        log("OCR","Распознавание завершено",f"Результатов: {len(results)}")
         cancelled=bool(self._ocr_worker and self._ocr_worker.cancel_event.is_set())
         valid = []
         for result in results:
-            if result.get("asset_id") and result.get("engine") and not result.get("error") and not result.get("cancelled") and hasattr(DB, "save_recognition_result"):
+            if result.get("asset_id") and result.get("engine") and not result.get("error") and not result.get("cancelled") and not result.get("cached") and hasattr(DB, "save_recognition_result"):
                 DB.save_recognition_result(
                     int(result["asset_id"]), int(result.get("mtime_ns",0)),
                     result.get("engine","Tesseract"), result.get("language",""),
@@ -2170,6 +2330,7 @@ class MainWindow(MainWindowV03):
             QMessageBox.information(self, APP_NAME, "Текст не обнаружен. Проверьте язык OCR, качество изображения и установку Tesseract.")
 
     def _ocr_failed(self, message):
+        log("Ошибка","OCR",str(message))
         self._set_busy(False);self.ocr_cancel.hide()
         QMessageBox.critical(self, APP_NAME, message)
 
@@ -2482,6 +2643,7 @@ def main() -> int:
     register_formats()
     app = QApplication(qt_args)
     app.setApplicationName(APP_NAME)
+    install_journal(app)
     help_filter=DialogHelpFilter(app);app.installEventFilter(help_filter)
     icon_path = Path(__file__).resolve().parent.parent / "app.ico"
     if icon_path.is_file(): app.setWindowIcon(QIcon(str(icon_path)))
@@ -2499,6 +2661,16 @@ def main() -> int:
                 font=ImageFont.truetype(str(Path(os.environ.get("WINDIR","C:/Windows"))/"Fonts"/"arial.ttf"),48)
                 ImageDraw.Draw(image).text((20,50),"Тест 12345",fill="black",font=font); image.save(sample)
                 if "12345" not in recognize_image(sample,language="rus+eng",psm=6)["text"]: raise RuntimeError("Bundled OCR failed on text")
+                from .workflow_tools import preview_document
+                pdf = sample.with_suffix(".pdf")
+                image.save(pdf)
+                if preview_document(pdf)[2] != 1:
+                    raise RuntimeError("Bundled PDF preview failed")
+                svg = sample.with_suffix(".svg")
+                svg.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20"/></svg>', encoding="utf-8")
+                if preview_document(svg)[1] != (20, 20):
+                    raise RuntimeError("Bundled SVG preview failed")
+
         window = MainWindow()
         geometry = window.settings.value("geometry")
         if geometry: window.restoreGeometry(geometry)
