@@ -6,7 +6,7 @@
     "displayName": "Windows x64 / MSVC 2022 / Release",
     "generator": "Visual Studio 17 2022",
     "architecture": "x64",
-    "binaryDir": "\${sourceDir}/../build/native-release",
+    "binaryDir": "${sourceDir}/../build/native-release",
     "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
     "cacheVariables": {
       "CMAKE_CONFIGURATION_TYPES": "Release",
