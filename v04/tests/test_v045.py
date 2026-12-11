@@ -60,6 +60,9 @@ class SearchAndIndexV045Tests(unittest.TestCase):
             db = Database(Path(tmp) / "catalog.sqlite3")
             asset_id = self._asset(db, str(Path(tmp) / "document.jpg"))
             self.assertTrue(db._fts_available)
+            with db.connection() as conn:
+                marker = conn.execute("SELECT value FROM app_settings WHERE key='ocr_fts_built'").fetchone()
+            self.assertEqual(marker[0], "1")
             db.save_recognition_result(asset_id, 100, "Tesseract", "rus", {"psm": 6}, "Документ подписан Ивановым", {}, [])
             self.assertEqual(len(db.search_ocr("подпис")), 1)
             db.save_recognition_result(asset_id, 100, "Tesseract", "rus", {"psm": 6}, "Новый текст без нужного слова", {}, [])
@@ -68,6 +71,32 @@ class SearchAndIndexV045Tests(unittest.TestCase):
             with db.connection() as conn:
                 conn.execute("DELETE FROM recognition_results WHERE asset_id=?", (asset_id,))
             self.assertEqual(len(db.search_ocr("новый")), 0)
+
+    def test_fts_index_rebuilds_existing_ocr_after_interrupted_initialization(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "catalog.sqlite3"
+            db = Database(db_path)
+            asset_id = self._asset(db, str(Path(tmp) / "existing.jpg"))
+            db.save_recognition_result(asset_id, 100, "Tesseract", "rus", {"psm": 6}, "Архивный документ 7654321", {}, [])
+            with db.connection() as conn:
+                for trigger in ("recognition_results_fts_ai", "recognition_results_fts_ad", "recognition_results_fts_au"):
+                    conn.execute(f"DROP TRIGGER IF EXISTS {trigger}")
+                conn.execute("DROP TABLE IF EXISTS recognition_fts")
+                conn.execute("DELETE FROM app_settings WHERE key='ocr_fts_built'")
+            reopened = Database(db_path)
+            self.assertTrue(reopened._fts_available)
+            self.assertEqual(len(reopened.search_ocr("7654321")), 1)
+            with reopened.connection() as conn:
+                marker = conn.execute("SELECT value FROM app_settings WHERE key='ocr_fts_built'").fetchone()
+            self.assertEqual(marker[0], "1")
+
+    def test_ocr_search_keeps_like_fallback_when_fts_is_disabled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "catalog.sqlite3")
+            asset_id = self._asset(db, str(Path(tmp) / "legacy.jpg"))
+            db.save_recognition_result(asset_id, 100, "Tesseract", "eng", {"psm": 6}, "Legacy invoice number 4455", {}, [])
+            db._fts_available = False
+            self.assertEqual([row["id"] for row in db.search_ocr("invoice")], [asset_id])
 
     def test_metadata_filters_camera_lens_iso_aperture_focal_and_gps(self):
         with tempfile.TemporaryDirectory() as tmp:
