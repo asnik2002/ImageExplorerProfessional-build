@@ -45,6 +45,8 @@ from .ultimate_tools import FORMATS, FILTERS, apply_filters, reference_matches, 
 from .analysis_tools import find_similar_images, find_exact_duplicates
 from .p1_tools import (create_contact_sheet, process_batch, apply_color_adjustments,
                       read_exif_fields, write_exif_copy, histogram_channels)
+from .album_workspace import AlbumWorkspaceMixin
+from .album_tools import categories_from_recognition
 
 
 HELP_TOPICS = [
@@ -93,6 +95,9 @@ HELP_TOPICS = [
     ("Резервное копирование", "Перед обновлением схемы базы программа создаёт резервную копию SQLite. Для дополнительной защиты можно копировать каталог данных из %LOCALAPPDATA%\\ImageExplorerProfessional."),
     ("Горячие клавиши", "← / → — предыдущее/следующее изображение; F11 — полноэкранный режим; Esc — выход из полноэкранного режима; F1 — справка; Ctrl+O — добавить папку; Ctrl+Q — выход."),
     ("Устранение неисправностей", "Если OCR недоступен, проверьте установку Tesseract и языковые пакеты. Если файл не открывается, проверьте его доступность и декодер. Для отчёта об ошибке сохраните журнал и точный текст сообщения."),
+    ("Папки фотоальбомов", "В левой панели откройте вкладку «Альбомы». Выберите корневую папку, затем нужную подпапку. «Новая папка» создаёт каталог внутри выбранной папки. «Копировать фото сюда» оставляет исходник на месте и регистрирует копию в библиотеке. «Переместить фото сюда» просит подтверждение, переносит файл и обновляет его путь в каталоге. При совпадении имён файл не перезаписывается — подбирается свободное имя."),
+    ("Поиск по категориям", "Во вкладке «Поиск» можно сочетать обычный текст, категорию, формат, рейтинг и область поиска. Дополнительно поддерживаются date:2026-03, month:03, size>1mb, width>=2000, ocr:текст и tag:тег. «Похожие на текущее фото» сравнивает pHash выбранного изображения с файлами библиотеки и сортирует результаты по сходству."),
+    ("Категории изображений", "Документы, портреты, люди и таблицы могут автоматически добавляться после локального распознавания OCR/OpenCV. Животные, транспорт, пейзажи, интерьеры, еда и другие категории пока назначаются вручную: выберите категорию и нажмите «Назначить категорию текущему фото». Программа не выдаёт неподтверждённую AI-классификацию за факт; автоматическое распознавание этих классов требует локальной модели."),
 ]
 
 HELP_TOPICS_EN = [
@@ -134,6 +139,9 @@ HELP_TOPICS_EN = [
     ("Database backup", "A SQLite backup is created before a schema migration. For extra protection, copy the data folder under %LOCALAPPDATA%\\ImageExplorerProfessional."),
     ("Keyboard shortcuts", "Left/Right navigate; F11 toggles full-screen; Esc exits full-screen; F1 opens help; Ctrl+O adds a folder; Ctrl+Q exits."),
     ("Troubleshooting", "If OCR is unavailable, check Tesseract and language packs. If an image cannot be opened, check file access and decoder availability."),
+    ("Photo album folders", "Open the Albums tab in the lower-left workspace. Choose a root folder and then a destination subfolder. New folder creates a directory inside the selected folder. Copy photo here preserves the original and registers a copy in the library. Move photo here asks for confirmation, moves the file and updates its catalog path. Existing files are never overwritten; a free name is generated."),
+    ("Category search", "The Search tab combines free text, category, format, rating and search scope. It also supports date:2026-03, month:03, size>1mb, width>=2000, ocr:text and tag:tag. Similar to current photo compares the selected image pHash with the library and sorts matches by similarity."),
+    ("Image categories", "Documents, portraits, people and tables can be populated after local OCR/OpenCV analysis. Animals, vehicles, landscapes, interiors, food and other categories are currently assigned manually: choose a category and click Assign category to current photo. Automatic recognition of these classes requires an optional local model; the application does not pretend an unverified classification is a fact."),
 ]
 
 ACTION_HELP_EN = {
@@ -162,6 +170,11 @@ ACTION_HELP_EN = {
     "Contact sheet": "Creates a labelled thumbnail sheet from selected images or the current library.",
     "Histogram": "Displays the RGB channel histogram for the selected image.",
     "Edit EXIF metadata": "Edits basic EXIF fields and saves copies without overwriting originals.",
+    "Copy photo here": "Copies the current image into the selected album folder. The original remains unchanged.",
+    "Move photo here": "Moves the current image into the selected album folder after confirmation and updates the library path.",
+    "New folder": "Creates a subfolder inside the selected album directory.",
+    "Similar to current photo": "Finds images whose perceptual hash is within the selected similarity threshold.",
+    "Assign category to current photo": "Adds the selected category tag to the current image for later category searches.",
 }
 
 ACTION_HELP = {
@@ -187,6 +200,11 @@ ACTION_HELP = {
     "Создать контактный лист": "Создаёт лист миниатюр с подписями из выбранных изображений или всей библиотеки.",
     "Гистограмма": "Показывает гистограмму каналов RGB выбранного изображения.",
     "Редактировать EXIF": "Изменяет базовые EXIF-поля и сохраняет копии, не перезаписывая оригиналы.",
+    "Копировать фото сюда": "Копирует текущее изображение в выбранную папку альбома, не изменяя оригинал.",
+    "Переместить фото сюда": "После подтверждения перемещает текущее изображение и обновляет путь в библиотеке.",
+    "Новая папка": "Создаёт подпапку внутри выбранной папки альбома.",
+    "Похожие на текущее фото": "Ищет изображения в пределах заданного порога pHash-сходства.",
+    "Назначить категорию текущему фото": "Добавляет выбранную категорию к текущему изображению для последующего поиска.",
 }
 
 
@@ -1594,7 +1612,7 @@ class DialogHelpFilter(QObject):
                 if btn.text():btn.setWhatsThis(describe(btn.text(),btn.toolTip()))
         return False
 
-class MainWindow(MainWindowV03):
+class MainWindow(AlbumWorkspaceMixin, MainWindowV03):
     def __init__(self):
         self.journal=install_journal()
         self._group_preview_serial=0
@@ -1609,7 +1627,10 @@ class MainWindow(MainWindowV03):
         self._slideshow_timer = None
         self._slideshow_active = False;self._slideshow_sequence=[];self._slideshow_index=-1
         self._context_asset = None
+        self._custom_search_results = None
+        self._preserve_custom_search = False
         super().__init__()
+        self._install_album_workspace()
         self.setWindowTitle(f"{APP_NAME} — {__version__} Ultimate")
         self.toolbar.setObjectName("IEPMainToolbar")
         self._slideshow_timer = QTimer(self)
@@ -1754,6 +1775,7 @@ class MainWindow(MainWindowV03):
             self.search_edit.setPlaceholderText("Search… fav:1 rating:4+ tag:invoice album:2026 ext:png ocr:1" if language == "en" else "Поиск… fav:1 rating:4+ tag:invoice album:2026 ext:png ocr:1")
         if hasattr(self, "thumb_position_btn"):
             self._update_thumb_position_button()
+        self._update_album_language(language)
 
     def _update_thumb_position_button(self, *_):
         if not hasattr(self, "thumb_position_btn"): return
@@ -2334,6 +2356,17 @@ class MainWindow(MainWindowV03):
                     result.get("options",{}), result.get("text",""),
                     result.get("metrics",{}), result.get("regions",[])
                 )
+            if result.get("asset_id") and not result.get("error"):
+                categories = categories_from_recognition(result)
+                if categories:
+                    annotation = DB.get_annotation(int(result["asset_id"]))
+                    tags = list(annotation.get("tags", []))
+                    for category in categories:
+                        tag = "category:" + category
+                        if tag not in tags:
+                            tags.append(tag)
+                    DB.set_annotation(int(result["asset_id"]), tags=tags)
+                    log("Категории", "Автоматически добавлены категории", f"{result.get('name','')}: {', '.join(categories)}")
             valid.append(result)
         self.status_label.setText(f"OCR {'отменён' if cancelled else 'завершён'}. Файлов с результатами: {len(valid)}")
         if valid:

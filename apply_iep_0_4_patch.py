@@ -11,7 +11,7 @@ from apply_db_patch import apply as apply_database_patch
 
 apply_database_patch(project)
 
-for relative in ("bench_catalog.py", "REVIEW_0.4.3_RU.md", "app.ico", "iep/native_ui_v04.py", "iep/ocr.py", "iep/p1_tools.py", "iep/ultimate_tools.py", "iep/pro_media.py", "iep/pro_dialogs.py", "iep/help_catalog.py", "iep/session_log.py", "iep/fast_hash.py", "iep/workflow_tools.py", "tests/test_v04.py", "tests/test_v041.py", "tests/test_v042.py", "tests/test_v043.py"):
+for relative in ("bench_catalog.py", "REVIEW_0.4.4_RU.md", "app.ico", "iep/native_ui_v04.py", "iep/album_tools.py", "iep/album_workspace.py", "iep/ocr.py", "iep/p1_tools.py", "iep/ultimate_tools.py", "iep/pro_media.py", "iep/pro_dialogs.py", "iep/help_catalog.py", "iep/session_log.py", "iep/fast_hash.py", "iep/workflow_tools.py", "tests/test_v04.py", "tests/test_v041.py", "tests/test_v042.py", "tests/test_v043.py", "tests/test_v044.py"):
     source = repo / "v04" / relative
     target = project / relative
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -56,7 +56,7 @@ replace_once(
 
 test_entry = project / "tests" / "test_native_entry.py"
 replace_once(test_entry, 'self.assertIn("iep.native_ui_v03", source)', 'self.assertIn("iep.native_ui_v04", source)', "native v04 entry test")
-replace_once(test_entry, 'self.assertIn(\'"0.3.0"\', source)', 'self.assertIn(\'"0.4.3"\', source)', "native v04 version test")
+replace_once(test_entry, 'self.assertIn(\'"0.3.0"\', source)', 'self.assertIn(\'"0.4.4"\', source)', "native v04 version test")
 
 (project / "requirements-build.txt").write_text(
     "pyinstaller==6.22.3\nPillow>=11.0.0\nPySide6-Essentials>=6.8,<7\n"
@@ -94,7 +94,7 @@ engine.write_text(engine_text,encoding="utf-8")
 
 for relative in ("iep/__init__.py", "iep/config.py"):
     version_file = project / relative
-    version_file.write_text(version_file.read_text(encoding="utf-8").replace('"0.4.0"', '"0.4.3"'), encoding="utf-8")
+    version_file.write_text(version_file.read_text(encoding="utf-8").replace('"0.4.0"', '"0.4.4"'), encoding="utf-8")
 
 
 (project / "CHANGELOG_RU.md").write_text("""# Изменения Image Explorer Professional 0.4.0 Ultimate
@@ -362,15 +362,15 @@ for pyc in project.rglob("*.pyc"):
     except OSError:
         pass
 
-print("IEP 0.4.0 patch applied to", project)
+print("IEP 0.4.4 patch applied to", project)
 
-(project / "CHANGELOG_RU.md").write_text((project / "CHANGELOG_RU.md").read_text(encoding="utf-8")+"\n## 0.4.3 candidate\n"+(repo / "v04" / "HOTFIX_RU.md").read_text(encoding="utf-8"),encoding="utf-8")
+(project / "CHANGELOG_RU.md").write_text((project / "CHANGELOG_RU.md").read_text(encoding="utf-8")+"\n## 0.4.4 candidate\n"+(repo / "v04" / "HOTFIX_RU.md").read_text(encoding="utf-8"),encoding="utf-8")
 
-(project / "QA_REPORT_RU.md").write_text((repo / "v04" / "REVIEW_0.4.3_RU.md").read_text(encoding="utf-8"), encoding="utf-8")
+(project / "QA_REPORT_RU.md").write_text((repo / "v04" / "REVIEW_0.4.4_RU.md").read_text(encoding="utf-8"), encoding="utf-8")
 version_file = project / "VERSION.txt"
 version_lines = version_file.read_text(encoding="utf-8").splitlines()
-version_file.write_text("\n".join("Version: 0.4.3" if line.startswith("Version:") else line for line in version_lines) + "\n", encoding="utf-8")
-(project / "RELEASE_NOTES_RU.md").write_text("# Image Explorer Professional 0.4.3\n\n" + (repo / "v04/HOTFIX_RU.md").read_text(encoding="utf-8").split("## 0.4.3\n")[-1], encoding="utf-8")
+version_file.write_text("\n".join("Version: 0.4.4" if line.startswith("Version:") else line for line in version_lines) + "\n", encoding="utf-8")
+(project / "RELEASE_NOTES_RU.md").write_text("# Image Explorer Professional 0.4.4\n\n" + (repo / "v04/HOTFIX_RU.md").read_text(encoding="utf-8").split("## 0.4.4\n")[-1], encoding="utf-8")
 
 replace_once(engine, "return min(_phash_single(variant) for variant in variants)",
              "from .fast_hash import fingerprint\n    return min(fingerprint(variant) for variant in variants)",
@@ -388,3 +388,16 @@ replace_once(engine, render_entry, render_entry + """
         image.save(buffer, format="JPEG" if output.upper() == "JPG" else output.upper())
         return buffer.getvalue()
 """, "document thumbnail and viewer entry point")
+
+
+state_file = project / "PROJECT_STATE_0.4.0.md"
+state_file.write_text(state_file.read_text(encoding="utf-8") + """
+
+## 0.4.4 — рабочая область альбомов и категорийный поиск
+- Левая панель разделена вертикальным splitter на библиотеку и рабочую область альбомов/поиска.
+- Добавлены дерево папок назначения, выбор корневой папки, создание подпапок, копирование и подтверждаемое перемещение текущего фото.
+- Файловые операции проверяют размер, избегают перезаписи и пытаются откатить перенос при ошибке каталога.
+- Добавлены фильтры по категориям, формату, рейтингу, области, OCR-тексту и параметрам изображения; прямой pHash-поиск похожих на текущее фото.
+- Документы и портреты могут получать категории из локального OCR/OpenCV; прочие классы доступны для ручного назначения без ложных обещаний автоматического AI.
+- Новые действия записываются в существующий временный журнал сеанса; схема SQLite не меняется.
+""", encoding="utf-8")
