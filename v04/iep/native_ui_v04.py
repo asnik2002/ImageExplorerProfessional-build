@@ -1068,6 +1068,122 @@ class CompareFourDialog(QDialog):
             self.overlay_item.setOpacity(max(0, min(100, int(value))) / 100.0)
 
 
+
+
+class HistogramWidget(QWidget):
+    def __init__(self, image: Image.Image, parent=None):
+        super().__init__(parent)
+        self.channels = histogram_channels(image)
+        self.setMinimumSize(520, 300)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor("#111827"))
+        plot = self.rect().adjusted(36, 16, -16, -30)
+        painter.setPen(QPen(QColor("#64748b"), 1))
+        painter.drawRect(plot)
+        colors = {
+            "red": QColor("#ef4444"),
+            "green": QColor("#22c55e"),
+            "blue": QColor("#3b82f6"),
+        }
+        max_value = max(max(values) for values in self.channels.values()) or 1
+        for name, values in self.channels.items():
+            path = QPainterPath()
+            for index, value in enumerate(values):
+                x = plot.left() + index / 255.0 * plot.width()
+                y = plot.bottom() - (value / max_value) * plot.height()
+                if index == 0: path.moveTo(x, y)
+                else: path.lineTo(x, y)
+            painter.setPen(QPen(colors[name], 1.4))
+            painter.drawPath(path)
+        painter.setPen(QPen(QColor("#cbd5e1"), 1))
+        painter.drawText(8, 18, "RGB")
+        painter.drawText(plot.left(), self.height() - 8, "0")
+        painter.drawText(plot.right() - 12, self.height() - 8, "255")
+        painter.end()
+
+
+class HistogramDialog(QDialog):
+    def __init__(self, asset: dict[str, Any], parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"Гистограмма — {asset.get('name', '')}")
+        self.resize(720, 420)
+        root = QVBoxLayout(self)
+        with Image.open(asset["path"]) as opened:
+            image = ImageOps.exif_transpose(opened).convert("RGB")
+        root.addWidget(HistogramWidget(image, self), 1)
+        stats = image.resize((1, 1)).getpixel((0, 0))
+        root.addWidget(QLabel(f"RGB средний цвет-проба: R={stats[0]}  G={stats[1]}  B={stats[2]}"))
+        close = QPushButton("Закрыть"); close.clicked.connect(self.accept); root.addWidget(close)
+
+
+class MetadataEditorDialog(QDialog):
+    def __init__(self, assets: list[dict[str, Any]], parent=None):
+        super().__init__(parent)
+        self.assets = list(assets)
+        self.setWindowTitle("Редактор EXIF-метаданных")
+        self.resize(700, 500)
+        root = QVBoxLayout(self)
+        root.addWidget(QLabel(
+            f"Изображений: {len(self.assets)}. Изменения будут записаны в копии; исходные файлы останутся без изменений."
+        ))
+        initial = {}
+        try:
+            initial = read_exif_fields(self.assets[0]["path"]) if self.assets else {}
+        except Exception:
+            initial = {}
+        form = QFormLayout()
+        self.fields = {}
+        labels = {
+            "description": "Описание",
+            "artist": "Автор",
+            "copyright": "Авторские права",
+            "datetime": "Дата/время EXIF",
+            "software": "Программа",
+        }
+        for key, label in labels.items():
+            edit = QLineEdit(initial.get(key, ""))
+            self.fields[key] = edit
+            form.addRow(label, edit)
+        root.addLayout(form)
+        self.output_edit = QLineEdit(str(EXPORT_DIR / "metadata"))
+        browse = QPushButton("Обзор…"); browse.clicked.connect(self._browse)
+        row = QHBoxLayout(); row.addWidget(self.output_edit, 1); row.addWidget(browse)
+        widget = QWidget(); widget.setLayout(row)
+        root.addWidget(QLabel("Папка для копий"))
+        root.addWidget(widget)
+        note = QLabel("Поддерживаются базовые EXIF-поля Description, Artist, Copyright, DateTime и Software. IPTC/XMP/GPS/ICC требуют отдельного ExifTool-интегратора.")
+        note.setWordWrap(True); root.addWidget(note)
+        buttons = QHBoxLayout()
+        save = QPushButton("Сохранить копии"); save.clicked.connect(self.save_copies); buttons.addWidget(save)
+        close = QPushButton("Закрыть"); close.clicked.connect(self.reject); buttons.addWidget(close)
+        root.addLayout(buttons)
+
+    def _browse(self):
+        folder = QFileDialog.getExistingDirectory(self, "Папка для копий", self.output_edit.text())
+        if folder: self.output_edit.setText(folder)
+
+    def save_copies(self):
+        output = Path(self.output_edit.text().strip())
+        if not str(output):
+            QMessageBox.warning(self, APP_NAME, "Укажите папку для копий.")
+            return
+        fields = {key: widget.text() for key, widget in self.fields.items()}
+        successes, errors = [], []
+        for asset in self.assets:
+            source = Path(asset["path"])
+            target = output / f"{source.stem}_metadata{source.suffix}"
+            try:
+                successes.append(write_exif_copy(source, target, fields))
+            except Exception as exc:
+                errors.append(f"{source.name}: {exc}")
+        message = f"Создано копий: {len(successes)}. Ошибок: {len(errors)}."
+        if errors: message += "\n" + "\n".join(errors[:10])
+        QMessageBox.information(self, APP_NAME, message)
+        if successes: self.accept()
+
+
 class MainWindow(MainWindowV03):
     def __init__(self):
         self._fullscreen_window = None
