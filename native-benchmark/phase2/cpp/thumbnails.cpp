@@ -21,7 +21,7 @@ extern "C" int benchmark_thumbnails(const char *list_file, const char *out_dir, 
         std::vector<std::string> paths;
         std::string line;
         while (std::getline(input, line)) {
-            if (!line.empty() && line.back() == '\\r') line.pop_back();
+            if (!line.empty() && line.back() == '\r') line.pop_back();
             if (!line.empty()) paths.emplace_back(std::move(line));
         }
         if (paths.empty()) { std::snprintf(out, cap, "language=C++;status=FAIL;error=empty-list"); return 1; }
