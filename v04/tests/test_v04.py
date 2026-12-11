@@ -284,6 +284,46 @@ class IEP040ArchitectureTests(unittest.TestCase):
             self.assertGreater(dialog._zoom, 100)
             dialog.close()
 
+
+    def test_color_adjustments_change_pixels_and_preserve_dimensions(self):
+        from iep.p1_tools import apply_color_adjustments
+        source = Image.new("RGB", (32, 24), (100, 120, 140))
+        adjusted = apply_color_adjustments(source, {
+            "brightness": 130, "contrast": 120, "saturation": 80,
+            "sharpness": 100, "gamma": 120, "exposure": 25, "temperature": 20,
+        })
+        self.assertEqual(adjusted.size, source.size)
+        self.assertNotEqual(adjusted.getpixel((0, 0)), source.getpixel((0, 0)))
+
+    def test_exif_editor_writes_metadata_copy_and_preserves_source(self):
+        import hashlib
+        from iep.p1_tools import read_exif_fields, write_exif_copy
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "original.jpg"
+            Image.new("RGB", (60, 40), "white").save(source, quality=95)
+            before = hashlib.sha256(source.read_bytes()).hexdigest()
+            output = Path(tmp) / "metadata" / "edited.jpg"
+            result = Path(write_exif_copy(source, output, {
+                "description": "Test description", "artist": "QA",
+                "copyright": "Copyright 2026", "datetime": "2026:12:11 10:00:00",
+                "software": "IEP QA",
+            }))
+            self.assertTrue(result.exists())
+            self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), before)
+            fields = read_exif_fields(result)
+            self.assertEqual(fields["description"], "Test description")
+            self.assertEqual(fields["artist"], "QA")
+            self.assertEqual(fields["software"], "IEP QA")
+
+    def test_histogram_returns_three_256_value_channels(self):
+        from iep.p1_tools import histogram_channels
+        data = histogram_channels(Image.new("RGB", (10, 10), (20, 40, 60)))
+        self.assertEqual(set(data), {"red", "green", "blue"})
+        self.assertTrue(all(len(values) == 256 for values in data.values()))
+        self.assertEqual(data["red"][20], 100)
+        self.assertEqual(data["green"][40], 100)
+        self.assertEqual(data["blue"][60], 100)
+
     def test_editor_initializes_using_pillow_width_height_properties(self):
         from PySide6.QtWidgets import QApplication
         from iep.native_ui_v04 import ImageEditDialogV04
