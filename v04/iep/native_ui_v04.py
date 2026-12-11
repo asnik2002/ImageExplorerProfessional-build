@@ -1761,7 +1761,7 @@ class MainWindow(MainWindowV03):
         asset_id = int(asset["id"])
         if asset_id not in queue:
             queue.append(asset_id)
-        queue = queue[-2:]
+        queue = queue[-4:]
         self.settings.setValue("compare_queue", json.dumps(queue))
         if len(queue) < 2:
             self.status_label.setText("Добавлено в сравнение. Выберите ещё одно изображение.")
