@@ -185,6 +185,49 @@ class IEP040ArchitectureTests(unittest.TestCase):
         self.assertTrue(viewer.windowFlags() & Qt.WindowType.FramelessWindowHint)
         viewer.close()
 
+
+    def test_fullscreen_ignores_close_until_escape(self):
+        from PySide6.QtGui import QImage
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication
+        from iep.native_ui_v04 import FullscreenViewer
+        app = QApplication.instance() or QApplication([])
+        viewer = FullscreenViewer(QImage(20, 20, QImage.Format.Format_RGB32))
+        closed = []
+        viewer.closed.connect(lambda: closed.append(True))
+        viewer.show()
+        viewer.close()
+        self.assertEqual(closed, [])
+        self.assertTrue(viewer.isVisible())
+        viewer.setFocus()
+        QTest.keyClick(viewer, Qt.Key.Key_Escape)
+        QTest.qWait(30)
+        self.assertEqual(closed, [True])
+
+    def test_main_window_restores_saved_duplicate_groups_safely(self):
+        import json
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication
+        from iep.native_ui_v04 import MainWindow
+        app = QApplication.instance() or QApplication([])
+        settings = QSettings("IEP", "ImageExplorerProfessional")
+        settings.clear()
+        settings.setValue("last_duplicate_groups", json.dumps({
+            "group_count": 1,
+            "groups": [{"count": 1, "similarity": 100, "items": [
+                {"id": 987654, "name": "saved.png", "path": "C:/saved.png"}
+            ]}],
+        }))
+        window = MainWindow()
+        try:
+            self.assertEqual(window.groups_tree.topLevelItemCount(), 1)
+            self.assertTrue(hasattr(window, "groups_status"))
+            self.assertIn("Групп:", window.groups_status.text())
+        finally:
+            window.close()
+            settings.clear()
+
     def test_editor_initializes_using_pillow_width_height_properties(self):
         from PySide6.QtWidgets import QApplication
         from iep.native_ui_v04 import ImageEditDialogV04
