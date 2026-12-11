@@ -228,6 +228,60 @@ class IEP040ArchitectureTests(unittest.TestCase):
             window.close()
             settings.clear()
 
+
+    def test_contact_sheet_creates_labeled_output(self):
+        from iep.p1_tools import create_contact_sheet
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = []
+            for index, color in enumerate(("red", "green", "blue")):
+                path = Path(tmp) / f"image_{index}.png"
+                Image.new("RGB", (80, 60), color).save(path)
+                paths.append(path)
+            output = Path(tmp) / "contact.png"
+            result = create_contact_sheet(paths, output, columns=2, thumb_width=100, thumb_height=80)
+            self.assertTrue(output.exists())
+            self.assertEqual(result["created"], 3)
+            with Image.open(output) as sheet:
+                self.assertEqual(sheet.size, (2 * 100 + 3 * 16, 2 * (80 + 24) + 3 * 16))
+
+    def test_batch_processing_converts_copies_without_touching_original(self):
+        from iep.p1_tools import process_batch
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "source.png"
+            Image.new("RGB", (200, 100), "orange").save(source)
+            output = Path(tmp) / "out"
+            result = process_batch(
+                [source], output,
+                {"format": "JPEG", "width": 50, "height": 50, "quality": 85,
+                 "rename_template": "{name}_processed", "preserve_exif": True},
+            )
+            self.assertEqual(result["processed"], 1)
+            self.assertTrue(source.exists())
+            created = Path(result["results"][0]["output"])
+            self.assertTrue(created.exists())
+            self.assertEqual(created.suffix, ".jpg")
+            with Image.open(created) as image:
+                self.assertLessEqual(max(image.size), 50)
+
+    def test_compare_four_dialog_loads_images_and_overlay(self):
+        from PySide6.QtWidgets import QApplication
+        from iep.native_ui_v04 import CompareFourDialog
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = []
+            for index, color in enumerate(("red", "blue", "green", "yellow")):
+                path = Path(tmp) / f"compare_{index}.png"
+                Image.new("RGB", (100 + index * 10, 80 + index * 5), color).save(path)
+                assets.append({"path": str(path), "name": path.name})
+            dialog = CompareFourDialog(assets, None)
+            self.assertEqual(len(dialog.views), 4)
+            self.assertIsNotNone(dialog.overlay_item)
+            dialog._toggle_overlay(True)
+            self.assertTrue(dialog.overlay_item.isVisible())
+            dialog.zoom_by(1.1)
+            self.assertGreater(dialog._zoom, 100)
+            dialog.close()
+
     def test_editor_initializes_using_pillow_width_height_properties(self):
         from PySide6.QtWidgets import QApplication
         from iep.native_ui_v04 import ImageEditDialogV04
