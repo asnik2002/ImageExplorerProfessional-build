@@ -64,6 +64,31 @@ jobs:
       - name: Build C++20 Release
         run: cmake --build build/native --parallel
 
+      - name: Download pinned offline OCR language data
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tessdataDir = Join-Path $env:GITHUB_WORKSPACE 'build/native/tessdata'
+          New-Item -ItemType Directory -Force $tessdataDir | Out-Null
+          $tessdataCommit = '87416418657359cb625c412a48b6e1d6d41c29bd'
+          $fileHashes = @{}
+          foreach ($language in @('eng', 'rus')) {
+            $url = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/$tessdataCommit/$language.traineddata"
+            $output = Join-Path $tessdataDir "$language.traineddata"
+            Invoke-WebRequest -Uri $url -OutFile $output
+            if ((Get-Item $output).Length -lt 1000000) { throw "OCR traineddata download is incomplete: $language" }
+            $fileHashes[$language] = (Get-FileHash -Path $output -Algorithm SHA256).Hash.ToLowerInvariant()
+          }
+          $tessdataManifest = @{
+            source = 'tesseract-ocr/tessdata_fast'
+            commit = $tessdataCommit
+            languages = @('eng', 'rus')
+            sha256 = $fileHashes
+          }
+          $tessdataManifest | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $tessdataDir 'tessdata_manifest.json') -Encoding utf8
+          "IEP_TEST_TESSDATA=$tessdataDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "IEP_TESSDATA_COMMIT=$tessdataCommit" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       - name: Run native regression tests with captured QtTest report
         shell: pwsh
         run: |
@@ -119,6 +144,11 @@ jobs:
           if (!(Test-Path $deploy)) { throw "windeployqt not found: $deploy" }
           & $deploy --release --no-translations --compiler-runtime --no-system-d3d-compiler --no-opengl-sw --dir $stage (Join-Path $stage 'ImageExplorerProfessional.exe')
           if ($LASTEXITCODE -ne 0) { throw 'windeployqt deployment failed.' }
+          $tessdataSource = Join-Path $env:GITHUB_WORKSPACE 'build/native/tessdata'
+          if (!(Test-Path (Join-Path $tessdataSource 'eng.traineddata')) -or !(Test-Path (Join-Path $tessdataSource 'rus.traineddata'))) {
+            throw 'Offline OCR traineddata files are missing from the build output.'
+          }
+          Copy-Item -Path $tessdataSource -Destination (Join-Path $stage 'tessdata') -Recurse -Force
           $imagePluginDir = Join-Path $stage 'imageformats'
           $sourceImagePluginDir = Join-Path $env:QT_ROOT_DIR 'plugins/imageformats'
           if (!(Test-Path $sourceImagePluginDir)) { throw "Qt imageformats plugin directory is missing: $sourceImagePluginDir" }
@@ -165,7 +195,7 @@ jobs:
               throw 'Native EXE did not create the smoke marker.'
             }
             $marker = (Get-Content $env:IEP_SMOKE_MARKER -Raw).Trim()
-            if ($marker -ne 'ok|0.4.6|cpp20-native-qt|no-http-server') {
+            if ($marker -ne 'ok|0.4.6|cpp20-native-qt|no-http-server|ocr=ready') {
               throw "Unexpected smoke marker: $marker"
             }
             Write-Host "Native C++20 smoke test passed: $marker"
@@ -202,12 +232,20 @@ jobs:
           if ($ctestNames -notcontains 'iep_catalog_100k') { throw 'The 100k catalogue benchmark is missing from CTest results.' }
 
           $exeSize = (Get-Item $exe).Length
+          $tessdataHashes = @{}
+          foreach ($file in (Get-ChildItem -Path (Join-Path $stage 'tessdata') -Filter '*.traineddata')) {
+            $tessdataHashes[$file.BaseName] = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          }
           $manifest = [ordered]@{
             product = 'Image Explorer Professional'
             version = '0.4.6'
             language = 'C++20'
             compiler = $compilerVersion
             qt = '6.8.3'
+            ocrEngine = 'Tesseract 5.5.5'
+            ocrLanguages = @('eng', 'rus')
+            tessdataCommit = $env:IEP_TESSDATA_COMMIT
+            tessdataSha256 = $tessdataHashes
             vcpkgBaseline = 'dc0f219e397cea305777b0f86782fbcdb7ac8850'
             triplet = 'x64-windows-static-md'
             sourceCommit = '${{ github.sha }}'
@@ -216,6 +254,7 @@ jobs:
             ctestTestCaseCount = $ctestCases.Count
             catalogBenchmark = 'PASS'
             exeSmokeTest = 'PASS'
+            ocrEngineSmokeTest = 'PASS'
             exeSizeBytes = $exeSize
             exeSha256 = $exeHash
           }
@@ -235,6 +274,8 @@ jobs:
               ctestTestCases = $ctestCases.Count
               ctestFailures = $ctestFailures
               catalog100kBenchmark = 'PASS'
+              ocrEngine = 'PASS'
+              ocrLanguages = @('eng', 'rus')
             }
             exe = [ordered]@{
               sizeBytes = $exeSize

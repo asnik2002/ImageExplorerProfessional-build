@@ -3,12 +3,16 @@
 #include "iep/core/FileScanner.h"
 #include "iep/core/ImageDecoder.h"
 #include "iep/core/PreviewCache.h"
+#include "iep/core/OcrEngine.h"
 #include "iep/core/SafeFileOps.h"
 #include "iep/core/SessionJournal.h"
 
 #include <QDir>
 #include <QFile>
 #include <QImage>
+#include <QPainter>
+#include <QFont>
+#include <QRegularExpression>
 #include <QIcon>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -36,9 +40,12 @@ private slots:
     void databaseCreatesAndPersistsAssets();
     void databaseOpenFailureClosesConnectionAndCanRetry();
     void databaseBatchUpsertIsAtomic();
+    void recognitionResultsPersistAndSearch();
+    void databaseV2MigrationRebuildsRecognitionFts();
     void databaseMigratesLegacyRowsWithoutDroppingData();
     void assetModelLoadsCatalogByKeysetPages();
     void assetModelLoadsThumbnailsAsynchronously();
+    void ocrEngineRecognizesEnglishAndRussianText();
     void previewCacheEvictsLeastRecentlyUsedEntry();
     void verifiedCopyPreservesOriginalAndRejectsOverwrite();
     void atomicWriteCreatesNewFile();
@@ -190,7 +197,7 @@ void NativeCoreTests::databaseOpenFailureClosesConnectionAndCanRetry() {
     QVERIFY(QFile::remove(databaseFile));
     QVERIFY2(database.open(), database.lastError().c_str());
     QVERIFY(database.isOpen());
-    QCOMPARE(database.userVersion(), 2);
+    QCOMPARE(database.userVersion(), 3);
 }
 
 void NativeCoreTests::databaseCreatesAndPersistsAssets() {
@@ -200,7 +207,7 @@ void NativeCoreTests::databaseCreatesAndPersistsAssets() {
         QDir(temporary.path()).filePath(QStringLiteral("catalog.sqlite3")).toStdWString());
     Database database(dbPath);
     QVERIFY2(database.open(), database.lastError().c_str());
-    QCOMPARE(database.userVersion(), 2);
+    QCOMPARE(database.userVersion(), 3);
 
     AssetRecord asset;
     asset.pathUtf8 = "C:/Images/пример.png";
@@ -266,6 +273,101 @@ void NativeCoreTests::databaseBatchUpsertIsAtomic() {
     QCOMPARE(database.assetCount(), std::int64_t(2));
 }
 
+void NativeCoreTests::recognitionResultsPersistAndSearch() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString dbFile = QDir(temporary.path()).filePath(QStringLiteral("recognition.sqlite3"));
+    Database database(std::filesystem::path(dbFile.toStdWString()));
+    QVERIFY2(database.open(), database.lastError().c_str());
+
+    AssetRecord asset;
+    asset.pathUtf8 = "C:/OCR/recognition.png";
+    asset.rootUtf8 = "C:/OCR";
+    asset.nameUtf8 = "recognition.png";
+    asset.extension = ".png";
+    asset.format = "png";
+    QVERIFY2(database.upsertAsset(asset), database.lastError().c_str());
+    const auto stored = database.listAssetsAfterId(0, 10);
+    QCOMPARE(stored.size(), std::size_t(1));
+
+    RecognitionRegionRecord region;
+    region.ordinal = 0;
+    region.text = "professional";
+    region.confidence = 98.5;
+    region.leftPx = 10;
+    region.topPx = 20;
+    region.widthPx = 120;
+    region.heightPx = 30;
+    QVERIFY2(database.saveRecognition(stored.front().id, 1234, "Tesseract 5.5.5",
+        "eng+rus", "{}", "Image Explorer professional search token", "{}", {region}),
+        database.lastError().c_str());
+
+    auto results = database.searchRecognition("professional");
+    QCOMPARE(results.size(), std::size_t(1));
+    QCOMPARE(results.front().assetId, stored.front().id);
+    QVERIFY(results.front().snippet.contains("[professional]"));
+
+    region.text = "replacement";
+    QVERIFY2(database.saveRecognition(stored.front().id, 1234, "Tesseract 5.5.5",
+        "eng+rus", "{}", "Replacement OCR content", "{}", {region}),
+        database.lastError().c_str());
+    QVERIFY(database.searchRecognition("professional").empty());
+    results = database.searchRecognition("replacement");
+    QCOMPARE(results.size(), std::size_t(1));
+    QCOMPARE(results.front().nameUtf8, std::string("recognition.png"));
+}
+
+void NativeCoreTests::databaseV2MigrationRebuildsRecognitionFts() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString dbFile = QDir(temporary.path()).filePath(QStringLiteral("legacy-v2.sqlite3"));
+    const std::filesystem::path dbPath(dbFile.toStdWString());
+
+    {
+        Database database(dbPath);
+        QVERIFY2(database.open(), database.lastError().c_str());
+        AssetRecord asset;
+        asset.pathUtf8 = "C:/OCR/legacy.png";
+        asset.rootUtf8 = "C:/OCR";
+        asset.nameUtf8 = "legacy.png";
+        asset.extension = ".png";
+        asset.format = "png";
+        QVERIFY(database.upsertAsset(asset));
+        const auto stored = database.listAssetsAfterId(0, 10);
+        QCOMPARE(stored.size(), std::size_t(1));
+        QVERIFY(database.saveRecognition(stored.front().id, 4567, "Tesseract", "eng",
+            "{}", "legacy migration sentinel phrase", "{}", {}));
+        database.close();
+    }
+
+    const QByteArray dbUtf8 = dbFile.toUtf8();
+    sqlite3* raw = nullptr;
+    QCOMPARE(sqlite3_open(dbUtf8.constData(), &raw), SQLITE_OK);
+    char* error = nullptr;
+    const char* downgradeSql =
+        "DROP TRIGGER IF EXISTS recognition_results_ai;"
+        "DROP TRIGGER IF EXISTS recognition_results_ad;"
+        "DROP TRIGGER IF EXISTS recognition_results_au;"
+        "DROP TABLE IF EXISTS recognition_fts;"
+        "PRAGMA user_version=2;";
+    const int downgradeResult = sqlite3_exec(raw, downgradeSql, nullptr, nullptr, &error);
+    if (error != nullptr) sqlite3_free(error);
+    QCOMPARE(downgradeResult, SQLITE_OK);
+    sqlite3_close(raw);
+
+    Database migrated(dbPath);
+    QVERIFY2(migrated.open(), migrated.lastError().c_str());
+    QCOMPARE(migrated.userVersion(), 3);
+    const auto results = migrated.searchRecognition("sentinel");
+    QCOMPARE(results.size(), std::size_t(1));
+    QCOMPARE(results.front().nameUtf8, std::string("legacy.png"));
+
+    const auto backups = QDir(temporary.path()).entryList(
+        {QStringLiteral("legacy-v2.sqlite3.pre_cpp20_*.bak")}, QDir::Files);
+    QVERIFY2(!backups.isEmpty(), "Schema v2 migration must create a backup before FTS rebuild.");
+}
+
+
 void NativeCoreTests::databaseMigratesLegacyRowsWithoutDroppingData() {
     QTemporaryDir temporary;
     QVERIFY(temporary.isValid());
@@ -285,7 +387,7 @@ void NativeCoreTests::databaseMigratesLegacyRowsWithoutDroppingData() {
 
     Database database(std::filesystem::path(dbPath.toStdWString()));
     QVERIFY2(database.open(), database.lastError().c_str());
-    QCOMPARE(database.userVersion(), 2);
+    QCOMPARE(database.userVersion(), 3);
     QCOMPARE(database.assetCount(), std::int64_t(1));
     const auto rows = database.listAssets();
     QCOMPARE(rows.size(), std::size_t(1));
@@ -383,6 +485,57 @@ void NativeCoreTests::assetModelLoadsThumbnailsAsynchronously() {
     QVERIFY(!model.data(item, Qt::DecorationRole).isValid());
     QTRY_VERIFY_WITH_TIMEOUT(model.data(item, Qt::DecorationRole).canConvert<QIcon>(), 5000);
     QCOMPARE(cache->entryCount(), std::size_t(1));
+}
+
+void NativeCoreTests::ocrEngineRecognizesEnglishAndRussianText() {
+    const QString tessdata = qEnvironmentVariable("IEP_TEST_TESSDATA");
+    if (tessdata.isEmpty()) QSKIP("IEP_TEST_TESSDATA is not configured for this local run.");
+
+    OcrEngine engine;
+    QVERIFY2(engine.initialize(std::filesystem::path(tessdata.toStdWString()), "eng+rus"),
+             engine.lastError().c_str());
+    QCOMPARE(engine.languages(), std::string("eng+rus"));
+
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    OcrOptions options;
+    options.dpi = 300;
+    options.pageSegMode = 7;
+
+    QImage english(1200, 180, QImage::Format_RGB32);
+    english.fill(Qt::white);
+    {
+        QPainter painter(&english);
+        painter.setRenderHint(QPainter::TextAntialiasing, false);
+        painter.setPen(Qt::black);
+        painter.setFont(QFont(QStringLiteral("Arial"), 48, QFont::Bold));
+        painter.drawText(english.rect(), Qt::AlignCenter, QStringLiteral("IMAGE EXPLORER 12345"));
+    }
+    const QString englishPath = QDir(temporary.path()).filePath(QStringLiteral("iep_ocr_english_test.png"));
+    QVERIFY(english.save(englishPath, "PNG"));
+    const auto englishResult = engine.recognizeFile(std::filesystem::path(englishPath.toStdWString()), options);
+    QVERIFY2(englishResult.ok, englishResult.error.c_str());
+    const QString englishText = QString::fromUtf8(englishResult.text.c_str());
+    QVERIFY(englishText.contains(QStringLiteral("IMAGE")));
+    QVERIFY(englishText.contains(QStringLiteral("12345")));
+    QVERIFY(!englishResult.regions.empty());
+
+    QImage russian(1200, 180, QImage::Format_RGB32);
+    russian.fill(Qt::white);
+    {
+        QPainter painter(&russian);
+        painter.setRenderHint(QPainter::TextAntialiasing, false);
+        painter.setPen(Qt::black);
+        painter.setFont(QFont(QStringLiteral("Arial"), 48, QFont::Bold));
+        painter.drawText(russian.rect(), Qt::AlignCenter, QStringLiteral("ПРИВЕТ МИР 67890"));
+    }
+    const auto russianResult = engine.recognize(russian, options);
+    QVERIFY2(russianResult.ok, russianResult.error.c_str());
+    const QString russianText = QString::fromUtf8(russianResult.text.c_str());
+    QVERIFY(russianText.contains(QStringLiteral("ПРИВЕТ")) ||
+            russianText.contains(QStringLiteral("МИР")));
+    QVERIFY(russianResult.meanConfidence > 40);
 }
 
 void NativeCoreTests::previewCacheEvictsLeastRecentlyUsedEntry() {

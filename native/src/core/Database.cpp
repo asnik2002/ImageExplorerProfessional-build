@@ -42,6 +42,16 @@ std::string columnText(sqlite3_stmt* statement, int column) {
     const auto* value = sqlite3_column_text(statement, column);
     return value ? reinterpret_cast<const char*>(value) : "";
 }
+std::string escapeFtsPhrase(const std::string& query) {
+    std::string phrase = "\"";
+    phrase.reserve(query.size() + 2);
+    for (const char value : query) {
+        if (value == '\"') phrase += "\"\"";
+        else phrase += value;
+    }
+    phrase += "\"";
+    return phrase;
+}
 } // namespace
 
 Database::Database(std::filesystem::path databasePath) : databasePath_(std::move(databasePath)) {}
@@ -130,7 +140,7 @@ int Database::userVersion() {
 }
 
 bool Database::backupBeforeMigration(int currentVersion) {
-    if (currentVersion >= 2) return true;
+    if (currentVersion >= 3) return true;
     std::error_code error;
     const bool databaseExists = std::filesystem::exists(databasePath_, error);
     if (error) {
@@ -214,6 +224,20 @@ bool Database::ensureColumn(const char* table, const char* column, const char* d
 }
 
 bool Database::initializeSchema() {
+    bool recognitionFtsExists = false;
+    sqlite3_stmt* ftsCheck = nullptr;
+    if (sqlite3_prepare_v2(db_,
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='recognition_fts';",
+        -1, &ftsCheck, nullptr) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_));
+        return false;
+    }
+    const int ftsStep = sqlite3_step(ftsCheck);
+    if (ftsStep == SQLITE_ROW) recognitionFtsExists = true;
+    else if (ftsStep != SQLITE_DONE) setError(sqlite3_errmsg(db_));
+    sqlite3_finalize(ftsCheck);
+    if (!lastError_.empty()) return false;
+
     if (!execute("BEGIN IMMEDIATE;")) return false;
     const char* schema = R"SQL(
         CREATE TABLE IF NOT EXISTS assets (
@@ -258,6 +282,21 @@ bool Database::initializeSchema() {
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY(asset_id) REFERENCES assets(id) ON DELETE CASCADE
         );
+        CREATE VIRTUAL TABLE IF NOT EXISTS recognition_fts USING fts5(
+            text, content='recognition_results', content_rowid='id', tokenize='unicode61'
+        );
+        CREATE TRIGGER IF NOT EXISTS recognition_results_ai AFTER INSERT ON recognition_results BEGIN
+            INSERT INTO recognition_fts(rowid, text) VALUES (new.id, new.text);
+        END;
+        CREATE TRIGGER IF NOT EXISTS recognition_results_ad AFTER DELETE ON recognition_results BEGIN
+            INSERT INTO recognition_fts(recognition_fts, rowid, text)
+            VALUES ('delete', old.id, old.text);
+        END;
+        CREATE TRIGGER IF NOT EXISTS recognition_results_au AFTER UPDATE ON recognition_results BEGIN
+            INSERT INTO recognition_fts(recognition_fts, rowid, text)
+            VALUES ('delete', old.id, old.text);
+            INSERT INTO recognition_fts(rowid, text) VALUES (new.id, new.text);
+        END;
     )SQL";
     if (!execute(schema)) { (void)execute("ROLLBACK;"); return false; }
 
@@ -278,6 +317,12 @@ bool Database::initializeSchema() {
         }
     }
 
+    if (!recognitionFtsExists &&
+        !execute("INSERT INTO recognition_fts(recognition_fts) VALUES('rebuild');")) {
+        (void)execute("ROLLBACK;");
+        return false;
+    }
+
     const char* indexes = R"SQL(
         CREATE UNIQUE INDEX IF NOT EXISTS idx_assets_path_unique ON assets(path);
         CREATE INDEX IF NOT EXISTS idx_assets_sha256 ON assets(sha256);
@@ -288,7 +333,7 @@ bool Database::initializeSchema() {
         CREATE INDEX IF NOT EXISTS idx_recognition_regions_result
             ON recognition_regions(result_id, ordinal);
     )SQL";
-    if (!execute(indexes) || !execute("PRAGMA user_version=2;") || !execute("COMMIT;")) {
+    if (!execute(indexes) || !execute("PRAGMA user_version=3;") || !execute("COMMIT;")) {
         (void)execute("ROLLBACK;");
         return false;
     }
@@ -372,6 +417,173 @@ bool Database::upsertAssets(const std::vector<AssetRecord>& assets) {
     }
     lastError_.clear();
     return true;
+}
+
+bool Database::saveRecognition(
+    std::int64_t assetId,
+    std::int64_t sourceMtimeNs,
+    const std::string& engine,
+    const std::string& language,
+    const std::string& optionsJson,
+    const std::string& text,
+    const std::string& metricsJson,
+    const std::vector<RecognitionRegionRecord>& regions
+) {
+    std::scoped_lock lock(mutex_);
+    if (db_ == nullptr) { setError("Database is not open."); return false; }
+    if (assetId <= 0 || language.empty()) {
+        setError("Recognition result requires a valid asset id and language.");
+        return false;
+    }
+    if (!execute("BEGIN IMMEDIATE;")) return false;
+
+    sqlite3_stmt* statement = nullptr;
+    const char* deleteSql =
+        "DELETE FROM recognition_results WHERE asset_id=? AND source_mtime_ns=? AND language=?;";
+    if (sqlite3_prepare_v2(db_, deleteSql, -1, &statement, nullptr) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_));
+        (void)execute("ROLLBACK;");
+        return false;
+    }
+    bool ok =
+        sqlite3_bind_int64(statement, 1, assetId) == SQLITE_OK &&
+        sqlite3_bind_int64(statement, 2, sourceMtimeNs) == SQLITE_OK &&
+        sqlite3_bind_text(statement, 3, language.c_str(), static_cast<int>(language.size()),
+                          SQLITE_TRANSIENT) == SQLITE_OK;
+    if (ok && sqlite3_step(statement) != SQLITE_DONE) ok = false;
+    if (!ok) setError(sqlite3_errmsg(db_));
+    sqlite3_finalize(statement);
+    if (!ok) {
+        (void)execute("ROLLBACK;");
+        return false;
+    }
+
+    const char* insertSql =
+        "INSERT INTO recognition_results(asset_id,source_mtime_ns,engine,language,options_json,text,metrics_json) "
+        "VALUES(?,?,?,?,?,?,?);";
+    statement = nullptr;
+    if (sqlite3_prepare_v2(db_, insertSql, -1, &statement, nullptr) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_));
+        (void)execute("ROLLBACK;");
+        return false;
+    }
+    ok =
+        sqlite3_bind_int64(statement, 1, assetId) == SQLITE_OK &&
+        sqlite3_bind_int64(statement, 2, sourceMtimeNs) == SQLITE_OK &&
+        sqlite3_bind_text(statement, 3, engine.c_str(), static_cast<int>(engine.size()), SQLITE_TRANSIENT) == SQLITE_OK &&
+        sqlite3_bind_text(statement, 4, language.c_str(), static_cast<int>(language.size()), SQLITE_TRANSIENT) == SQLITE_OK &&
+        sqlite3_bind_text(statement, 5, optionsJson.c_str(), static_cast<int>(optionsJson.size()), SQLITE_TRANSIENT) == SQLITE_OK &&
+        sqlite3_bind_text(statement, 6, text.c_str(), static_cast<int>(text.size()), SQLITE_TRANSIENT) == SQLITE_OK &&
+        sqlite3_bind_text(statement, 7, metricsJson.c_str(), static_cast<int>(metricsJson.size()), SQLITE_TRANSIENT) == SQLITE_OK;
+    if (ok && sqlite3_step(statement) != SQLITE_DONE) ok = false;
+    if (!ok) setError(sqlite3_errmsg(db_));
+    sqlite3_finalize(statement);
+    if (!ok) {
+        (void)execute("ROLLBACK;");
+        return false;
+    }
+
+    const std::int64_t resultId = sqlite3_last_insert_rowid(db_);
+    const char* regionSql =
+        "INSERT INTO recognition_regions(result_id,ordinal,text,confidence,left_px,top_px,width_px,height_px,"
+        "block_num,par_num,line_num,word_num) VALUES(?,?,?,?,?,?,?,?,?,?,?,?);";
+    statement = nullptr;
+    if (!regions.empty() &&
+        sqlite3_prepare_v2(db_, regionSql, -1, &statement, nullptr) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_));
+        (void)execute("ROLLBACK;");
+        return false;
+    }
+
+    for (const auto& region : regions) {
+        if (sqlite3_reset(statement) != SQLITE_OK || sqlite3_clear_bindings(statement) != SQLITE_OK) {
+            setError(sqlite3_errmsg(db_));
+            ok = false;
+            break;
+        }
+        ok =
+            sqlite3_bind_int64(statement, 1, resultId) == SQLITE_OK &&
+            sqlite3_bind_int(statement, 2, region.ordinal) == SQLITE_OK &&
+            sqlite3_bind_text(statement, 3, region.text.c_str(), static_cast<int>(region.text.size()), SQLITE_TRANSIENT) == SQLITE_OK &&
+            sqlite3_bind_double(statement, 4, region.confidence) == SQLITE_OK &&
+            sqlite3_bind_int(statement, 5, region.leftPx) == SQLITE_OK &&
+            sqlite3_bind_int(statement, 6, region.topPx) == SQLITE_OK &&
+            sqlite3_bind_int(statement, 7, region.widthPx) == SQLITE_OK &&
+            sqlite3_bind_int(statement, 8, region.heightPx) == SQLITE_OK &&
+            sqlite3_bind_int(statement, 9, region.blockNum) == SQLITE_OK &&
+            sqlite3_bind_int(statement, 10, region.parNum) == SQLITE_OK &&
+            sqlite3_bind_int(statement, 11, region.lineNum) == SQLITE_OK &&
+            sqlite3_bind_int(statement, 12, region.wordNum) == SQLITE_OK;
+        if (ok && sqlite3_step(statement) != SQLITE_DONE) ok = false;
+        if (!ok) {
+            setError(sqlite3_errmsg(db_));
+            break;
+        }
+    }
+    if (statement != nullptr) sqlite3_finalize(statement);
+    if (!ok) {
+        (void)execute("ROLLBACK;");
+        return false;
+    }
+    if (!execute("COMMIT;")) {
+        (void)execute("ROLLBACK;");
+        return false;
+    }
+    lastError_.clear();
+    return true;
+}
+
+std::vector<RecognitionSearchResult> Database::searchRecognition(
+    const std::string& query, int limit
+) {
+    std::scoped_lock lock(mutex_);
+    std::vector<RecognitionSearchResult> results;
+    if (db_ == nullptr) { setError("Database is not open."); return results; }
+    if (query.empty()) return results;
+    if (query.size() > 4096) {
+        setError("OCR search query exceeds the 4096-byte limit.");
+        return results;
+    }
+
+    const std::string phrase = escapeFtsPhrase(query);
+    sqlite3_stmt* statement = nullptr;
+    const char* sql = R"SQL(
+        SELECT rr.id, rr.asset_id, a.path, a.name,
+               snippet(recognition_fts, 0, '[', ']', ' … ', 12), bm25(recognition_fts)
+        FROM recognition_fts
+        JOIN recognition_results rr ON rr.id=recognition_fts.rowid
+        JOIN assets a ON a.id=rr.asset_id
+        WHERE recognition_fts MATCH ?
+        ORDER BY bm25(recognition_fts) ASC
+        LIMIT ?;
+    )SQL";
+    if (sqlite3_prepare_v2(db_, sql, -1, &statement, nullptr) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_));
+        return results;
+    }
+    const int bindQuery = sqlite3_bind_text(statement, 1, phrase.c_str(),
+                                             static_cast<int>(phrase.size()), SQLITE_TRANSIENT);
+    const int bindLimit = sqlite3_bind_int(statement, 2, std::clamp(limit, 1, 500));
+    if (bindQuery != SQLITE_OK || bindLimit != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_));
+        sqlite3_finalize(statement);
+        return results;
+    }
+
+    int stepResult = SQLITE_OK;
+    while ((stepResult = sqlite3_step(statement)) == SQLITE_ROW) {
+        RecognitionSearchResult result;
+        result.resultId = sqlite3_column_int64(statement, 0);
+        result.assetId = sqlite3_column_int64(statement, 1);
+        result.pathUtf8 = columnText(statement, 2);
+        result.nameUtf8 = columnText(statement, 3);
+        result.snippet = columnText(statement, 4);
+        result.rank = sqlite3_column_double(statement, 5);
+        results.push_back(std::move(result));
+    }
+    if (stepResult != SQLITE_DONE) setError(sqlite3_errmsg(db_));
+    sqlite3_finalize(statement);
+    return results;
 }
 
 std::vector<AssetRecord> Database::listAssets(int offset, int limit) {

@@ -1,4 +1,5 @@
 #include "iep/app/MainWindow.h"
+#include "iep/core/OcrEngine.h"
 #include <QApplication>
 #include <QDir>
 #include <QFile>
@@ -57,11 +58,27 @@ int main(int argc, char* argv[]) {
         std::filesystem::path(QDir(dataDir).filePath(QStringLiteral("iep.sqlite3")).toStdWString());
 
     try {
+        if (smokeTest) {
+            iep::core::OcrEngine ocr;
+            const std::filesystem::path tessdataPath =
+                std::filesystem::path(QCoreApplication::applicationDirPath().toStdWString()) /
+                "tessdata";
+            if (!ocr.initialize(tessdataPath, "eng+rus")) {
+                const QString message = QString::fromStdString(ocr.lastError());
+                const QString errorPath = qEnvironmentVariable("IEP_SMOKE_ERROR");
+                if (!errorPath.isEmpty()) {
+                    QFile errorFile(errorPath);
+                    if (errorFile.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                        errorFile.write(message.toUtf8());
+                }
+                return 5;
+            }
+        }
         iep::app::MainWindow window(databasePath);
         window.show();
         if (smokeTest) {
             QTimer::singleShot(250, &application, [&application]() {
-                if (!writeSmokeMarker(QStringLiteral("ok|0.4.6|cpp20-native-qt|no-http-server"))) {
+                if (!writeSmokeMarker(QStringLiteral("ok|0.4.6|cpp20-native-qt|no-http-server|ocr=ready"))) {
                     application.exit(3);
                     return;
                 }

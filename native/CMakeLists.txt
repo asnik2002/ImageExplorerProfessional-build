@@ -12,6 +12,8 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 option(IEP_BUILD_TESTS "Build the native regression tests" ON)
 find_package(Qt6 6.8.3 REQUIRED COMPONENTS Core Gui Widgets Concurrent)
 find_package(unofficial-sqlite3 CONFIG REQUIRED)
+find_package(Tesseract REQUIRED)
+find_package(Leptonica REQUIRED)
 
 add_library(iep_core
     src/core/FileScanner.cpp
@@ -20,9 +22,10 @@ add_library(iep_core
     src/core/SafeFileOps.cpp
     src/core/SessionJournal.cpp
     src/core/PreviewCache.cpp
+    src/core/OcrEngine.cpp
 )
-target_include_directories(iep_core PUBLIC include)
-target_link_libraries(iep_core PUBLIC Qt6::Core Qt6::Gui unofficial::sqlite3::sqlite3)
+target_include_directories(iep_core PUBLIC include ${Tesseract_INCLUDE_DIRS} ${Leptonica_INCLUDE_DIRS})
+target_link_libraries(iep_core PUBLIC Qt6::Core Qt6::Gui unofficial::sqlite3::sqlite3 Tesseract::libtesseract ${Leptonica_LIBRARIES})
 target_compile_definitions(iep_core PUBLIC IEP_VERSION="0.4.6" QT_NO_CAST_FROM_ASCII QT_NO_CAST_TO_ASCII)
 
 if(MSVC)
