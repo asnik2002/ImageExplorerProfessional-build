@@ -134,12 +134,16 @@ void NativeCoreTests::scannerFindsNestedImages() {
 void NativeCoreTests::scannerHonorsCancellation() {
     QTemporaryDir temporary;
     QVERIFY(temporary.isValid());
+
+    // Cancellation must be observed before iterator traversal, including an empty folder.
     std::atomic_bool cancel{true};
     FileScanner scanner;
+    std::uint64_t handled = 0;
     const auto summary = scanner.scan(std::filesystem::path(temporary.path().toStdWString()),
-        [](const std::filesystem::path&) { return true; }, &cancel);
+        [&handled](const std::filesystem::path&) { ++handled; return true; }, &cancel);
     QVERIFY(summary.cancelled);
     QCOMPARE(summary.candidateImages, std::uint64_t(0));
+    QCOMPARE(handled, std::uint64_t(0));
 }
 
 void NativeCoreTests::sqliteFts5FeatureIsAvailable() {

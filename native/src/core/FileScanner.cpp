@@ -61,6 +61,13 @@ ScanSummary FileScanner::scan(
         return summary;
     }
 
+    // Honour cancellation even when the selected directory is empty and the iterator
+    // would otherwise be equal to end before the traversal loop gets its first turn.
+    if (cancel != nullptr && cancel->load(std::memory_order_relaxed)) {
+        summary.cancelled = true;
+        return summary;
+    }
+
     std::filesystem::recursive_directory_iterator iterator(
         root, std::filesystem::directory_options::skip_permission_denied, error);
     const std::filesystem::recursive_directory_iterator end;
