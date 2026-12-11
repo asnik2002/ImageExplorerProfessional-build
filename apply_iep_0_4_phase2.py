@@ -782,7 +782,7 @@ db=replace_once(db,"""    def initialize(self) -> None:
 marker='''            conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS assets'''
-if marker not in s: throw new Error("schema marker missing");
+if marker not in db: raise SystemExit("db schema marker missing")
 # Indent the original schema block one additional level after nesting.
 marker='''            conn.executescript(
                 """
