@@ -22,11 +22,11 @@ _CATEGORY_TERMS = {
     "лицо": "portraits", "лица": "portraits", "лиц": "portraits",
     "человек": "people", "люди": "people", "людей": "people", "человека": "people",
     "животное": "animals", "животные": "animals", "животных": "animals", "животными": "animals",
-    "собака": "animals", "собаки": "animals", "собак": "animals", "собаками": "animals",
-    "кошка": "animals", "кошки": "animals", "кошек": "animals", "кошками": "animals",
+    "собака": "animals", "собаки": "animals", "собак": "animals", "собаками": "animals", "dog": "animals", "dogs": "animals",
+    "кошка": "animals", "кошки": "animals", "кошек": "animals", "кошками": "animals", "cat": "animals", "cats": "animals",
     "питомец": "animals", "питомцы": "animals", "питомцев": "animals", "питомцами": "animals",
     "машина": "vehicles", "машины": "vehicles", "автомобиль": "vehicles",
-    "автомобили": "vehicles", "транспорт": "vehicles", "машин": "vehicles",
+    "автомобили": "vehicles", "транспорт": "vehicles", "машин": "vehicles", "car": "vehicles", "cars": "vehicles",
     "пейзаж": "landscapes", "пейзажи": "landscapes", "природа": "landscapes",
     "горы": "landscapes", "море": "landscapes",
     "интерьер": "interiors", "интерьеры": "interiors", "комната": "interiors", "комнаты": "interiors",
@@ -64,8 +64,8 @@ def translate_local_query(query: str) -> str:
     skip = {
         "все", "мне", "с", "со", "по", "на", "за", "в", "фотографии",
         "фотография", "фото", "снимки", "снимок", "года", "году",
-        "изображения", "изображение", "найди", "покажи", "ищи",
-        "and", "the", "with", "for",
+        "изображения", "изображение", "найди", "покажи", "ищи", "photo", "photos", "image", "images", "picture", "pictures",
+        "and", "the", "with", "for", "in", "during",
     }
     aliases = {
         "ошибкой": "ocr:ошиб", "ошибка": "ocr:ошиб", "ошибки": "ocr:ошиб",
@@ -83,7 +83,7 @@ def translate_local_query(query: str) -> str:
             continue
         month = _MONTH_NUMBER.get(token)
         previous = tokens[index - 1].strip('"') if index else ""
-        if month and previous in {"в", "за", "during", "in"}:
+        if month and previous in {"в", "за", "during", "in", "for"}:
             year = tokens[index + 1].strip('"') if index + 1 < len(tokens) else ""
             if re.fullmatch(r"[12]\d{3}", year):
                 result.append(f"date:{year}-{month:02}")
