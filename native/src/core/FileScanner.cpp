@@ -4,6 +4,9 @@
 #include <algorithm>
 #include <cctype>
 #include <set>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace iep::core {
 bool FileScanner::isSupportedImage(const std::filesystem::path& path) {
@@ -19,10 +22,20 @@ bool FileScanner::isSupportedImage(const std::filesystem::path& path) {
     if (extension.front() == '.') extension.erase(extension.begin());
     std::transform(extension.begin(), extension.end(), extension.begin(),
                    [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-    return formats.contains(extension);
+    if (formats.contains(extension)) return true;
+    if (extension == "jpg" || extension == "jpe" || extension == "jfif") return formats.contains("jpeg");
+    if (extension == "tif") return formats.contains("tiff");
+    return false;
 }
 
 bool FileScanner::isSymlink(const std::filesystem::directory_entry& entry) {
+#ifdef _WIN32
+    const DWORD attributes = GetFileAttributesW(entry.path().c_str());
+    if (attributes != INVALID_FILE_ATTRIBUTES &&
+        (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+        return true;
+    }
+#endif
     std::error_code error;
     const auto status = entry.symlink_status(error);
     return !error && std::filesystem::is_symlink(status);
@@ -36,8 +49,14 @@ ScanSummary FileScanner::scan(
     ScanSummary summary;
     std::error_code error;
     const auto rootStatus = std::filesystem::symlink_status(root, error);
-    if (error || std::filesystem::is_symlink(rootStatus) ||
-        !std::filesystem::is_directory(rootStatus)) {
+#ifdef _WIN32
+    const DWORD rootAttributes = GetFileAttributesW(root.c_str());
+    const bool rootIsReparsePoint = rootAttributes != INVALID_FILE_ATTRIBUTES &&
+        (rootAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+#else
+    const bool rootIsReparsePoint = std::filesystem::is_symlink(rootStatus);
+#endif
+    if (error || rootIsReparsePoint || !std::filesystem::is_directory(rootStatus)) {
         summary.fatalError = "The selected root is not an accessible, non-symbolic-link directory.";
         return summary;
     }
