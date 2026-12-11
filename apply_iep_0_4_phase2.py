@@ -312,7 +312,7 @@ help_system=r'''HELP_TOPICS=[
 ("formats","Реестр форматов","Format registry","Реестр показывает известные форматы и сведения о декодерах. Поддержка зависит от установленных библиотек и должна подтверждаться тестовыми файлами.","The registry lists known formats and decoder information. Support depends on installed libraries and must be verified with test files."),
 ("conversion","Конвертация","Conversion","Выберите несколько изображений, целевой формат и папку. При ошибке конкретного файла она отображается отдельно; исходные изображения не меняются.","Select images, an output format and a destination folder. Per-file failures are reported separately; source images remain unchanged."),
 ("metadata","Метаданные","Metadata","Панель свойств показывает размеры, формат и извлечённые метаданные. Наличие GPS или EXIF зависит от исходного файла.","The properties panel shows dimensions, format and extracted metadata. GPS and EXIF are only present when stored in the source file."),
-("ocr","Распознавание текста OCR","OCR text recognition","OCR выполняется локально через Tesseract. Требуются pytesseract, исполняемый файл Tesseract и соответствующие языковые пакеты. QR-коды и штрихкоды декодируются локально через доступные модули OpenCV.","OCR runs locally through Tesseract. pytesseract, the Tesseract executable and language packs are required. QR codes and barcodes are decoded locally through available OpenCV modules."),
+("ocr","Распознавание текста OCR","OCR text recognition","OCR выполняется локально через Tesseract. Требуются pytesseract, исполняемый файл Tesseract и соответствующие языковые пакеты. QR-коды и штрихкоды декодируются локально через доступные модули OpenCV; табличные сетки ищутся морфологическим анализом линий.","OCR runs locally through Tesseract. pytesseract, the Tesseract executable and language packs are required. QR codes and barcodes are decoded locally through available OpenCV modules; table grids are detected by morphological line analysis."),
 ("ocr_results","Результаты распознавания","Recognition results","Окно результатов показывает текст, число слов, среднюю уверенность и координаты слов. Доступны копирование, экспорт и поиск текста в библиотеке.","The results window shows text, word count, mean confidence and word coordinates. Copy, export and library text search are available."),
 ("ocr_editor","OCR из редактора","OCR from the editor","Кнопка распознавания в редакторе запускает тот же движок, что и основное распознавание. Задача выполняется в фоновом потоке.","The editor OCR button uses the same engine as the main recognition workflow. Processing runs in a worker thread."),
 ("faces","Обнаружение лиц и людей","Face and people detection","Обнаружение объектов выполняется локально через OpenCV, если модуль установлен. Результат является подсказкой, а не биометрической идентификацией.","Local object detection uses OpenCV when installed. Results are suggestions, not biometric identification."),
@@ -1454,7 +1454,7 @@ class Phase6P0Tests(unittest.TestCase):
    self.assertIn(token,UI)
  def test_table_regions_persist_and_export(self):
   self.assertIn('"tables":result.get("tables",[])',UI)
-  self.assertIn("result.get('tables',[])",REC)
+  self.assertIn('result.get("tables",[])',REC)
   self.assertIn("Таблицы",REC)
  def test_recognition_dialog_has_code_and_table_columns(self):
   self.assertIn("QTableWidget(len(results),6)",REC)
@@ -1806,6 +1806,26 @@ Added tests for the 33-command thumbnail context menu, Windows recycle-bin API, 
 Added tests for word-level OCR normalization and coordinates, OCR exports, 30 bilingual help topics, editor OCR hook/status, settings categories/persistence, slideshow modes, SQLite OCR persistence/search, backup-before-migration, library-root merging, and unique-hash file relinking.
 
 Manual/target checks still required: Tesseract installation and language packs; real RU/EN OCR corpus metrics; OCR overlay on high-resolution images; slideshow edge cases; full-screen restoration on multiple monitors; settings persistence after restart; real Windows shell actions.
+"""
+write("QA_REPORT_RU.md",qa)
+ch=read("CHANGELOG_RU.md")
+ch += """
+## 0.4.0 Ultimate — Phase 6 P0
+- Добавлено локальное обнаружение табличных сеток по горизонтальным и вертикальным линиям изображения.
+- Области таблиц сохраняются в результатах, показываются в окне распознавания и экспортируются.
+- Для таблиц используются координаты, пересчитанные к исходному размеру изображения.
+"""
+write("CHANGELOG_RU.md",ch)
+state=read("PROJECT_STATE_0.4.0.md")
+state += """
+## Phase 6 P0 candidate
+Added local table-grid detection using OpenCV adaptive thresholding and horizontal/vertical morphology. Detected table regions are converted back to source-image coordinates, retained in result JSON, displayed in recognition results and exported.
+"""
+write("PROJECT_STATE_0.4.0.md",state)
+qa=read("QA_REPORT_RU.md")
+qa += """
+## Phase 6 P0 tests
+Added source-level checks for local table-grid detection, result persistence, recognition table columns and export wiring. Detection accuracy on a labelled set of scanned tables still needs measurement.
 """
 write("QA_REPORT_RU.md",qa)
 ch=read("CHANGELOG_RU.md")
