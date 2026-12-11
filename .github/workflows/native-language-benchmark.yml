@@ -3,7 +3,7 @@ name: Native language benchmark — IEP
 on:
   push:
     branches:
-      - native-benchmark-rust-cpp-zig-c
+      - native-benchmark-simple-2026-12
     paths:
       - 'native-benchmark/**'
       - '.github/workflows/native-language-benchmark.yml'
@@ -98,31 +98,45 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $PWD 'build/dataset'
-          New-Item -ItemType Directory -Force $root | Out-Null
+          $templates = Join-Path $PWD 'build/image-templates'
+          New-Item -ItemType Directory -Force $root,$templates | Out-Null
+
+          # Create 1,000 unique 64x64 24-bit BMP images once, then copy each ten times.
+          for ($unique = 0; $unique -lt 1000; $unique++) {
+            [byte[]]$bmp = [byte[]]::new(12342)
+            $bmp[0] = 0x42; $bmp[1] = 0x4D
+            [BitConverter]::GetBytes([int]12342).CopyTo($bmp, 2)
+            [BitConverter]::GetBytes([int]54).CopyTo($bmp, 10)
+            [BitConverter]::GetBytes([int]40).CopyTo($bmp, 14)
+            [BitConverter]::GetBytes([int]64).CopyTo($bmp, 18)
+            [BitConverter]::GetBytes([int]64).CopyTo($bmp, 22)
+            [BitConverter]::GetBytes([short]1).CopyTo($bmp, 26)
+            [BitConverter]::GetBytes([short]24).CopyTo($bmp, 28)
+            [BitConverter]::GetBytes([int]12288).CopyTo($bmp, 34)
+            for ($y = 0; $y -lt 64; $y++) {
+              for ($x = 0; $x -lt 64; $x++) {
+                $offset = 54 + (($y * 64 + $x) * 3)
+                $bmp[$offset] = [byte](($unique * 13 + $x * 3 + $y * 5) -band 255)
+                $bmp[$offset + 1] = [byte](($unique * 7 + $x * 11 + $y * 2) -band 255)
+                $bmp[$offset + 2] = [byte](($unique * 17 + $x * 5 + $y * 13) -band 255)
+              }
+            }
+            [IO.File]::WriteAllBytes((Join-Path $templates ('source_{0:D4}.bmp' -f $unique)), $bmp)
+          }
+
+          # Build 100 folders and 10,000 paths; every source image occurs exactly ten times.
           for ($i = 0; $i -lt 10000; $i++) {
             $folder = Join-Path $root ('set_{0:D3}' -f ($i % 100))
             if (!(Test-Path $folder)) { New-Item -ItemType Directory -Path $folder | Out-Null }
-            $unique = $i % 1000
-            [byte[]]$bmp = [byte[]]::new(70)
-            $bmp[0] = 0x42; $bmp[1] = 0x4D
-            [BitConverter]::GetBytes([int]70).CopyTo($bmp, 2)
-            [BitConverter]::GetBytes([int]54).CopyTo($bmp, 10)
-            [BitConverter]::GetBytes([int]40).CopyTo($bmp, 14)
-            [BitConverter]::GetBytes([int]2).CopyTo($bmp, 18)
-            [BitConverter]::GetBytes([int]2).CopyTo($bmp, 22)
-            [BitConverter]::GetBytes([short]1).CopyTo($bmp, 26)
-            [BitConverter]::GetBytes([short]24).CopyTo($bmp, 28)
-            [BitConverter]::GetBytes([int]16).CopyTo($bmp, 34)
-            $bmp[54] = [byte]($unique -band 255)
-            $bmp[55] = [byte](($unique -shr 8) -band 255)
-            for ($j = 56; $j -lt 70; $j++) { $bmp[$j] = [byte](($unique * 13 + $j * 19) -band 255) }
+            $source = Join-Path $templates ('source_{0:D4}.bmp' -f ($i % 1000))
             if (($i % 2) -eq 0) { $name = 'Изображение_{0:D5}.bmp' -f $i }
             else { $name = 'Image_{0:D5}.bmp' -f $i }
-            [IO.File]::WriteAllBytes((Join-Path $folder $name), $bmp)
+            Copy-Item -LiteralPath $source -Destination (Join-Path $folder $name)
           }
+
           $actual = (Get-ChildItem $root -Filter '*.bmp' -Recurse -File).Count
           if ($actual -ne 10000) { throw "Dataset count mismatch: $actual" }
-          "Generated $actual BMP files (1,000 unique images, 10 copies each)." | Write-Host
+          "Generated $actual 64x64 BMP files (1,000 unique images, 10 copies each; ~120 MB)." | Write-Host
 
       - name: Run three measured trials and select a provisional winner
         shell: pwsh
@@ -153,7 +167,7 @@ jobs:
               if (!$mFiles.Success -or [int]$mFiles.Groups[1].Value -ne 10000) { throw "$language file count mismatch: $line" }
               if (!$mRows.Success -or [int]$mRows.Groups[1].Value -ne 10000) { throw "$language SQLite row count mismatch: $line" }
               if (!$mDup.Success -or [int]$mDup.Groups[1].Value -ne 1000) { throw "$language duplicate grouping mismatch: $line" }
-              if (!$mPixels.Success -or [int]$mPixels.Groups[1].Value -ne 40000) { throw "$language WIC decode mismatch: $line" }
+              if (!$mPixels.Success -or [int]$mPixels.Groups[1].Value -ne 40960000) { throw "$language WIC thumbnail/source-pixel mismatch: $line" }
               if (!$mElapsed.Success) { throw "$language timing missing: $line" }
               $times[$language] += [int]$mElapsed.Groups[1].Value
               Write-Host "trial=$($trial+1) $line wall_ms=$($sw.ElapsedMilliseconds)"
@@ -186,7 +200,7 @@ jobs:
             source_commit = $env:GITHUB_SHA
             environment = 'GitHub Actions windows-latest x64; MSVC; Release'
             sqlite_version = '3.46.1'
-            workload = [pscustomobject]@{ image_files = 10000; unique_images = 1000; copies_per_image = 10; expected_duplicate_groups = 1000; expected_pixels = 40000; trials = 3 }
+            workload = [pscustomobject]@{ image_files = 10000; unique_images = 1000; copies_per_image = 10; expected_duplicate_groups = 1000; expected_source_pixels = 40960000; trials = 3 }
             selection_rule = 'Correctness PASS; median core time within 15% of fastest; smallest GUI EXE wins among eligible.'
             fastest_core_ms = $fastest
             provisional_winner = $winner.language
