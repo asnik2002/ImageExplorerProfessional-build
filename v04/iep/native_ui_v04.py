@@ -156,9 +156,18 @@ class FullscreenViewer(QWidget):
         self._image = image.copy()
         self.setStyleSheet("background:black;")
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._esc_requested = False
         self._escape = QShortcut(QKeySequence("Esc"), self)
         self._escape.setContext(Qt.ShortcutContext.ApplicationShortcut)
-        self._escape.activated.connect(self.close)
+        self._escape.activated.connect(self._close_from_escape)
+
+    def _close_from_escape(self):
+        self._esc_requested = True
+        self.close()
+
+    def close_from_parent(self):
+        self._esc_requested = True
+        self.close()
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -171,6 +180,9 @@ class FullscreenViewer(QWidget):
         painter.drawImage(x, y, scaled)
 
     def closeEvent(self, event):
+        if not self._esc_requested:
+            event.ignore()
+            return
         self.closed.emit()
         event.accept()
 
@@ -651,10 +663,10 @@ class HelpDialog(QDialog):
     def __init__(self, language="ru", parent=None):
         super().__init__(parent)
         self.language = language
-        self.setWindowTitle("Справка — Image Explorer Professional")
+        self.setWindowTitle("Help — Image Explorer Professional" if language == "en" else "Справка — Image Explorer Professional")
         self.resize(1000, 700)
         root = QVBoxLayout(self)
-        self.search = QLineEdit(); self.search.setPlaceholderText("Поиск по справке…")
+        self.search = QLineEdit(); self.search.setPlaceholderText("Search help topics…" if language == "en" else "Поиск по справке…")
         root.addWidget(self.search)
         body = QHBoxLayout()
         self.tree = QTreeWidget(); self.tree.setHeaderHidden(True); self.tree.setMinimumWidth(260)
@@ -672,7 +684,7 @@ class HelpDialog(QDialog):
         self.tree.itemSelectionChanged.connect(self._show_topic)
         self.search.textChanged.connect(self._filter)
         if self.tree.topLevelItemCount(): self.tree.setCurrentItem(self.tree.topLevelItem(0))
-        close = QPushButton("Закрыть"); close.clicked.connect(self.accept); root.addWidget(close)
+        close = QPushButton("Close" if language == "en" else "Закрыть"); close.clicked.connect(self.accept); root.addWidget(close)
 
     def _show_topic(self):
         selected = self.tree.selectedItems()
@@ -680,7 +692,8 @@ class HelpDialog(QDialog):
         item = selected[0]
         title = item.text(0)
         description = item.data(0, Qt.ItemDataRole.UserRole) or "Выберите подраздел справки."
-        self.browser.setHtml(f"<h2>{title}</h2><p>{description}</p><hr><p>Для конкретной команды используйте контекстную подсказку кнопки. Горячая клавиша F1 открывает эту справку.</p>")
+        footer = "Use the button tooltip for command-specific help. Press F1 to open this guide." if self.language == "en" else "Для конкретной команды используйте контекстную подсказку кнопки. Горячая клавиша F1 открывает эту справку."
+        self.browser.setHtml(f"<h2>{title}</h2><p>{description}</p><hr><p>{footer}</p>")
 
     def _filter(self, text):
         needle = text.casefold().strip()
@@ -707,6 +720,7 @@ class MainWindow(MainWindowV03):
         self._slideshow_timer = QTimer(self)
         self._slideshow_timer.timeout.connect(self._slideshow_advance)
         self.thumb_dock.dockLocationChanged.connect(self._update_thumb_position_button)
+        self.groups_tree.itemSelectionChanged.connect(self._update_group_status)
         self.thumb_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.thumb_list.customContextMenuRequested.connect(self._thumbnail_context_menu)
         self._install_group_controls()
@@ -740,6 +754,7 @@ class MainWindow(MainWindowV03):
         row = QHBoxLayout()
         self.groups_status = QLabel("Фильтр: нет · Выбрано: 0")
         row.addWidget(self.groups_status, 1)
+        self.groups_tree.itemSelectionChanged.connect(self._update_group_status)
         self._group_buttons = []
         for title, callback in [
             ("Показать всё", self.show_all_images),
@@ -800,18 +815,22 @@ class MainWindow(MainWindowV03):
             self.settings_action.setText("Open settings…" if language == "en" else "Открыть настройки…")
         if hasattr(self, "slide_btn"):
             self.slide_btn.setToolTip("Start / pause slideshow" if language == "en" else "Автопросмотр: запуск / пауза")
+        if hasattr(self, "thumb_position_btn"):
+            self._update_thumb_position_button()
 
     def _update_thumb_position_button(self, *_):
         if not hasattr(self, "thumb_position_btn"): return
         area = self.dockWidgetArea(self.thumb_dock)
+        english = self.settings.value("language", "ru") == "en"
         if area == Qt.DockWidgetArea.RightDockWidgetArea:
-            self.thumb_position_btn.setText("Снизу ▾")
-            self.thumb_position_btn.setToolTip("Переместить миниатюры вниз")
-            self.thumb_position_btn.clicked.disconnect()
+            self.thumb_position_btn.setText("Bottom ▾" if english else "Снизу ▾")
+            self.thumb_position_btn.setToolTip("Move thumbnails to the bottom" if english else "Переместить миниатюры вниз")
+            try: self.thumb_position_btn.clicked.disconnect()
+            except Exception: pass
             self.thumb_position_btn.clicked.connect(self.move_thumbnails_bottom)
         else:
-            self.thumb_position_btn.setText("Справа ▸")
-            self.thumb_position_btn.setToolTip("Переместить миниатюры вправо")
+            self.thumb_position_btn.setText("Right ▸" if english else "Справа ▸")
+            self.thumb_position_btn.setToolTip("Move thumbnails to the right" if english else "Переместить миниатюры вправо")
             try: self.thumb_position_btn.clicked.disconnect()
             except Exception: pass
             self.thumb_position_btn.clicked.connect(self.move_thumbnails_right)
@@ -914,7 +933,16 @@ class MainWindow(MainWindowV03):
     def _populate_groups(self, result: dict, show: bool = True):
         super()._populate_groups(result, show)
         if hasattr(self, "groups_status"):
-            self.groups_status.setText(f"Групп: {result.get('group_count', len(result.get('groups', [])))} · Фильтр миниатюр не изменён")
+            self._update_group_status(result)
+
+    def _update_group_status(self, result=None):
+        if not hasattr(self, "groups_status"):
+            return
+        selected = len(self.groups_tree.selectedItems()) if hasattr(self, "groups_tree") else 0
+        filter_text = self.search_edit.text().strip() if hasattr(self, "search_edit") else ""
+        group_count = result.get("group_count", len(result.get("groups", []))) if isinstance(result, dict) else self.groups_tree.topLevelItemCount()
+        filter_label = filter_text if filter_text else "нет"
+        self.groups_status.setText(f"Групп: {group_count} · Фильтр: {filter_label} · Выбрано: {selected}")
 
     def _select_asset_from_result(self, asset: dict):
         asset_id = int(asset.get("id", 0))
@@ -1145,7 +1173,7 @@ class MainWindow(MainWindowV03):
         menu.addSeparator()
         add("Полноэкранный просмотр", self._toggle_fullscreen)
         add("Редактировать", self.edit_selected)
-        add("Сравнить", self.compare_selected)
+        add("Сравнить", lambda: self._compare_context_asset(asset))
         add("Копировать изображение в буфер обмена", lambda: self._copy_image(asset))
         add("Копировать путь", lambda: QApplication.clipboard().setText(asset["path"]))
         add("Копировать файл", lambda: self._put_file_clipboard(asset, False))
@@ -1339,10 +1367,30 @@ class MainWindow(MainWindowV03):
         except Exception as exc:
             QMessageBox.warning(self, APP_NAME, f"Не удалось открыть новое окно: {exc}")
 
-    def _add_to_compare_group(self, asset):
+    def _compare_context_asset(self, asset):
+        queue = self._compare_queue()
+        asset_id = int(asset["id"])
+        if asset_id not in queue:
+            queue.append(asset_id)
+        queue = queue[-2:]
+        self.settings.setValue("compare_queue", json.dumps(queue))
+        if len(queue) < 2:
+            self.status_label.setText("Добавлено в сравнение. Выберите ещё одно изображение.")
+            return
+        assets = [DB.get_asset(value) for value in queue]
+        assets = [item for item in assets if item and item.get("status") == "ok"]
+        if len(assets) == 2:
+            from .native_app import CompareDialog
+            CompareDialog(assets[0], assets[1], self).exec()
+            self.settings.setValue("compare_queue", "[]")
+
+    def _compare_queue(self):
         raw = self.settings.value("compare_queue", "[]")
-        try: queue = json.loads(raw) if isinstance(raw, str) else list(raw)
-        except Exception: queue = []
+        try: return json.loads(raw) if isinstance(raw, str) else list(raw)
+        except Exception: return []
+
+    def _add_to_compare_group(self, asset):
+        queue = self._compare_queue()
         asset_id = int(asset["id"])
         if asset_id not in queue: queue.append(asset_id)
         self.settings.setValue("compare_queue", json.dumps(queue))
@@ -1391,7 +1439,7 @@ class MainWindow(MainWindowV03):
             self._ocr_worker.wait(3000)
         if self._fullscreen_window is not None:
             self._fullscreen_window.closed.disconnect(self._restore_main_after_fullscreen)
-            self._fullscreen_window.close()
+            self._fullscreen_window.close_from_parent()
             self._fullscreen_window = None
         super().closeEvent(event)
 
