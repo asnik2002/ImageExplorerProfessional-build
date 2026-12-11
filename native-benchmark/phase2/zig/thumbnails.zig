@@ -61,7 +61,8 @@ export fn benchmark_thumbnails(list_file: [*:0]const u8, out_dir: [*:0]const u8,
     defer path_list.deinit();
     var iter = std.mem.splitScalar(u8, content, '\n');
     while (iter.next()) |raw| {
-        const line = std.mem.trimEnd(u8, raw, "\r");
+        var line = raw;
+        if (line.len > 0 and line[line.len - 1] == '\r') line = line[0 .. line.len - 1];
         if (line.len > 0) path_list.append(line) catch return 1;
     }
     if (path_list.items.len == 0) {
