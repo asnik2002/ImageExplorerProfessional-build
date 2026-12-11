@@ -757,8 +757,6 @@ write("iep/native_ui_v03.py",ui)
 db=read("iep/db.py")
 db=replace_once(db,"import json\nimport sqlite3\n","import json\nimport sqlite3\nfrom datetime import datetime\n", "db imports")
 db=replace_once(db,"""    def initialize(self) -> None:
-        with self._init_lock:
-            self._backup_before_ocr_migration()
         with self._init_lock, self.connection() as conn:
 ""","""    def _backup_before_ocr_migration(self) -> str | None:
         if not self.db_path.exists() or self.db_path.stat().st_size == 0:
@@ -778,8 +776,13 @@ db=replace_once(db,"""    def initialize(self) -> None:
     def initialize(self) -> None:
         with self._init_lock:
             self._backup_before_ocr_migration()
-            with self.connection() as conn:
+        with self._init_lock, self.connection() as conn:
 ""","backup migration")
+# Confirm the original schema remains at its original indentation.
+marker='''            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS assets'''
+if marker not in s: throw new Error("schema marker missing");
 # Indent the original schema block one additional level after nesting.
 marker='''            conn.executescript(
                 """
