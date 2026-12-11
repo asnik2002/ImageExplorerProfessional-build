@@ -260,7 +260,7 @@ bool Database::initializeSchema() {
     };
     for (const auto& column : columns) {
         if (!ensureColumn("assets", column.name, column.declaration)) {
-            execute("ROLLBACK;");
+            (void)execute("ROLLBACK;");
             return false;
         }
     }
@@ -276,7 +276,7 @@ bool Database::initializeSchema() {
             ON recognition_regions(result_id, ordinal);
     )SQL";
     if (!execute(indexes) || !execute("PRAGMA user_version=2;") || !execute("COMMIT;")) {
-        execute("ROLLBACK;");
+        (void)execute("ROLLBACK;");
         return false;
     }
     return true;
