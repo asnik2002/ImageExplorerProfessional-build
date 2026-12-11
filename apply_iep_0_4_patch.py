@@ -11,7 +11,7 @@ from apply_db_patch import apply as apply_database_patch
 
 apply_database_patch(project)
 
-for relative in ("iep/native_ui_v04.py", "iep/ocr.py", "tests/test_v04.py"):
+for relative in ("iep/native_ui_v04.py", "iep/ocr.py", "iep/p1_tools.py", "tests/test_v04.py"):
     source = repo / "v04" / relative
     target = project / relative
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -97,6 +97,12 @@ spec.write_text(spec_text, encoding="utf-8")
 - Добавлено повторное связывание перемещённого/переименованного файла по SHA-256, если прежний путь больше не существует.
 - Исправлено сравнение корневых путей, чтобы каталог photos не захватывал соседний photos_extra.
 
+## P1 — добавленные функции
+- Добавлен менеджер пакетной обработки: конвертация, ограничение размера, поворот, отражение, автоконтраст, grayscale, водяной знак, шаблон имени, сохранение EXIF при поддерживаемом формате; оригиналы остаются неизменными.
+- Добавлено создание контактных листов с настраиваемой сеткой, размерами миниатюр, интервалом и подписями.
+- Добавлено сравнение до четырёх изображений с синхронным масштабом/перемещением и наложением первых двух изображений с регулировкой прозрачности.
+- Расширен поиск по библиотеке: fav:1, rating:4+, tag:..., album:..., ext:... и ocr:1.
+
 ## Ограничения, требующие отдельной проверки
 - Для OCR нужен внешний исполняемый файл Tesseract и соответствующие языковые данные; pytesseract сам по себе не содержит движок.
 - Vosk-модель речи остаётся отдельной загрузкой пользователя.
@@ -121,6 +127,7 @@ spec.write_text(spec_text, encoding="utf-8")
 - Full-screen: separate frameless image-only window, Esc exit.
 - Slideshow: configurable 1–25 seconds.
 - Help: searchable RU/EN guide with 30+ topics and command reference.
+- P1: batch processing, contact sheets, 2–4 image compare, synchronized zoom/pan/overlay, advanced annotation search.
 - Build: PyInstaller one-file Windows x64.
 
 Only tests and CI steps explicitly recorded in QA_REPORT_RU.md may be considered verified. Clean Windows 11 interactive acceptance is separate from CI smoke testing.
@@ -128,7 +135,7 @@ Only tests and CI steps explicitly recorded in QA_REPORT_RU.md may be considered
 
 (project / "RELEASE_NOTES_RU.md").write_text("""# Image Explorer Professional 0.4.0 Ultimate — Release Candidate
 
-Нативная редакция Windows x64 расширяет 0.3.0: исправляет ошибку открытия редактора, добавляет полноэкранный просмотр только изображения, объединённую библиотеку, команды возврата из групп совпадений, автоматический просмотр, настройки, справку, контекстное меню и общий OCR с координатами распознанных слов.
+Нативная редакция Windows x64 расширяет 0.3.0: исправляет ошибку открытия редактора, добавляет полноэкранный просмотр только изображения, объединённую библиотеку, команды возврата из групп совпадений, автоматический просмотр, настройки, справку, контекстное меню и общий OCR с координатами распознанных слов. Дополнительно реализованы пакетная обработка, контактные листы, сравнение до четырёх изображений и фильтры библиотеки по аннотациям.
 
 Оригинальные изображения не перезаписываются редактором. Перед миграцией SQLite создаётся резервная копия. OCR выполняется локально при наличии Tesseract и языковых данных.
 
