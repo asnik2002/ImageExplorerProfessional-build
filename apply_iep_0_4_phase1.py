@@ -54,6 +54,15 @@ s=s.replace("""        self._slideshow_timer = QTimer(self)
         self._restore_duplicate_groups()
 """)
 
+s=s.replace("""        super().__init__()
+        self._restore_duplicate_groups()
+""","""        super().__init__()
+        self._slideshow_timer = QTimer(self)
+        self._slideshow_timer.timeout.connect(lambda: self.navigate(1))
+        self._fullscreen_dialog = None
+        self._restore_duplicate_groups()
+""")
+
 s=s.replace('self.setWindowTitle(f"{APP_NAME} — 0.3.0 Professional")','self.setWindowTitle(f"{APP_NAME} — 0.4.0 Ultimate")')
 s=s.replace('        self.prev_btn.clicked.connect(lambda: self.navigate(-1)); header.addWidget(self.prev_btn)\n        self.next_btn = QToolButton();',
 '''        self.prev_btn.clicked.connect(lambda: self.navigate(-1)); header.addWidget(self.prev_btn)
