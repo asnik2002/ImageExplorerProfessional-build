@@ -1,0 +1,1 @@
+Benchmark revision 3: include synchronization.lib for Rust std synchronization imports. The previous run identified these exact unresolved symbols; this marker triggers a fresh Windows x64 build against the corrected workflow.
