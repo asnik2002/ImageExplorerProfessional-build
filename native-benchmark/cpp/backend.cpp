@@ -110,8 +110,8 @@ extern "C" int benchmark_scan(const wchar_t *root, char *out, size_t out_cap) {
         "language=C++;files=%llu;rows=%lld;duplicate_groups=%lld;source_pixels=%llu;elapsed_ms=%llu;errors=%llu;status=%s",
         ctx.files, static_cast<long long>(rows), static_cast<long long>(duplicate_groups),
         ctx.pixels, elapsed, ctx.errors,
-        (ctx.files == 10000 && rows == 10000 && duplicate_groups == 1000 && ctx.pixels == 40000 && ctx.errors == 0) ? "PASS" : "FAIL");
-    result = (ctx.files == 10000 && rows == 10000 && duplicate_groups == 1000 && ctx.pixels == 40000 && ctx.errors == 0) ? 0 : 1;
+        (ctx.files == 10000 && rows == 10000 && duplicate_groups == 1000 && ctx.pixels == 40960000 && ctx.errors == 0) ? "PASS" : "FAIL");
+    result = (ctx.files == 10000 && rows == 10000 && duplicate_groups == 1000 && ctx.pixels == 40960000 && ctx.errors == 0) ? 0 : 1;
 
 cleanup:
     if (query) sqlite3_finalize(query);
