@@ -181,6 +181,9 @@ jobs:
             source/ImageExplorerProfessional/RELEASE_NOTES_RU.md
             source/ImageExplorerProfessional/SUPPORTED_FORMATS_RU.md
             source/ImageExplorerProfessional/DEPENDENCIES_AND_LICENSES.md
+            source/ImageExplorerProfessional/PHASE0_INVENTORY_RU.md
+            source/ImageExplorerProfessional/PHASE1_P0_REPORT_RU.md
+            source/ImageExplorerProfessional/PHASE2_P1_REPORT_RU.md
             source/ImageExplorerProfessional/PROJECT_STATE_0.4.0.md
           if-no-files-found: error
           retention-days: 30
