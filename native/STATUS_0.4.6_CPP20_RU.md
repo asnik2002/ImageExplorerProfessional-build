@@ -13,35 +13,42 @@
 
 | Пакет | Состояние | Что реально реализовано в ветке | Что остаётся до закрытия |
 |---|---|---|---|
-| P0-01 | Частично | C++20, CMake, Qt 6.8.3, pinned vcpkg baseline, Windows Server 2022 runner, compiler provenance и SHA-256 workflow | Успешная чистая сборка на последнем commit и повторяемость полного deployment |
-| P0-02 | Частично / native foundation PASS | 20 QtTest: 20 passed, 0 failed; CTest 2/2; отдельный 100k catalogue benchmark PASS; legacy 0.4.5 CI PASS на том же commit | Полная parity-матрица функций 0.4.5 и acceptance на чистой Windows 11 |
-| P0-03 | Частично | Проверяемое копирование, SHA-256, atomic no-replace commit, транзакционный batch upsert с rollback, конкурентный тест 8 writers | Fault injection, symlink/path traversal, source mutation and crash-recovery tests |
-| P0-04 | Частично | Qt decoder, content probing, dimension/pixel guards, corrupt-file test, runtime format registry, PNG/JPEG/TIFF/WebP, deployed imageformats plugins | Все codec fixtures, multi-frame, full-read integrity и decoder isolation |
+| P0-01 | PASS на контрольном native commit b477; текущая OCR-ветка проверяется | C++20, CMake, Qt 6.8.3, pinned vcpkg, MSVC 2022, deployment, smoke и SHA-256 pipeline | Полный повторный gate для OCR/UI commit bf007b8 и reproducibility package |
+| P0-02 | Частично / контрольная база PASS | На b477: 20 QtTest passed, CTest 2/2 и 100k benchmark PASS. В OCR-пакете добавлены проверки stale-index, FTS query escaping, invalid OCR options и timestamp roles; новый CI ожидается | Полная parity-матрица 0.4.5 и acceptance на чистой Windows 11 |
+| P0-03 | Частично | Проверяемое копирование, SHA-256, atomic no-replace, транзакционный batch upsert, 8-writer race test; OCR save/search сверяет индексированный mtime с фактическим временем файла | Fault injection, symlink/path traversal, source mutation and crash-recovery tests |
+| P0-04 | Частично | Qt decoder, content probing, dimension/pixel guards, corrupt-file test, PNG/JPEG/TIFF/WebP; OCR дополнительно ограничивает 12M пикселей и отказывает, если decoder не умеет предварительное масштабирование | Все codec fixtures, multi-frame, full-read integrity и decoder isolation |
 | P0-05 | Не закрыт | Release linker options и smoke-test pipeline | Сравнительные EXE/package size и cold-start benchmark |
 | P0-06 | Частично / benchmark PASS | Keyset paging, background scan, SQLite batch indexing (256 rows/transaction), async preview, thumbnail grid (2 workers / 64 queued), shared 128 MiB RAM LRU cache; 100k CTest PASS (2.15 s) | RSS/memory budget, scan throughput and UI responsiveness gate on large real folders |
 | P0-07 | Частично | Local-only base flow, RAM-only timestamped journal | Network audit, archive/path hardening, explicit diagnostic export |
-| P1-01—P1-12 | Не начаты | Архитектурная дорожная карта | Полный перенос функций 0.4.5 и новые редакторские возможности |
-| P2-01—P2-09 | Не начаты | Архитектурная дорожная карта | Локальный AI/OCR, видео, workflow, облачные адаптеры, SDK и comparative native benchmarks |
+| P1-01—P1-12 | Частично | Реализован первый OCR vertical slice: локальное распознавание выбранного изображения, русский/английский, отображение текста, word regions, SQLite/FTS5 поиск и открытие результата | Batch OCR, язык/PSM settings, полный перенос 0.4.5, редактор, сравнение, дубликаты, альбомы и расширенный поиск |
+| P2-01—P2-09 | Не начаты | Архитектурная дорожная карта | AI-анализ, видео, workflow, облачные адаптеры, SDK и comparative native benchmarks; базовый OCR не считать AI-функцией |
 
 ## Подтверждённые результаты CI — 2026-12-11
 
-Один и тот же HEAD: `b477b6ffcc037df056b25b2201557f9cd3fe9245`.
+### Нативная контрольная база b477b6f
 
-- C++20 workflow #48850643706: SUCCESS; Windows Server 2022, MSVC 2022 x64, Qt 6.8.3, CMake configure/build, test, windeployqt deployment, EXE smoke test, SHA-256 и upload.
-- Legacy 0.4.5 workflow #48850643624: SUCCESS; unit/migration/OCR/Qt tests, OCR search benchmark, single-file Windows EXE, Qt startup smoke test, SHA-256 и upload.
-- Native QtTest: 20 passed, 0 failed, 0 skipped (874 ms).
-- CTest: 2/2 passed; `iep_native_core` 0.96 s; `iep_catalog_100k` 2.15 s.
-- 100k fixture: полный обход 100 000 записей через keyset pagination, начальная модель ограничена 500 строками.
+- C++20 workflow #48850643706: SUCCESS; Windows Server 2022, MSVC 2022 x64, Qt 6.8.3, CMake configure/build, CTest, windeployqt, EXE smoke, SHA-256 и upload.
+- Native QtTest: 20 passed, 0 failed, 0 skipped; CTest 2/2, 100k benchmark 2.15 s.
 - Native smoke marker: `ok|0.4.6|cpp20-native-qt|no-http-server`.
-- Native EXE SHA-256: `60f6d8213639f0f5747182059552e82a1232f85e67efd33ed85dfbd18e63d10b`.
-- Native ZIP SHA-256: `65794a6c42f0e2f465638f68f9480f74d391411d095f45bc4fdc7a009189f226`.
-- Native EXE size: 1,601,536 bytes; uploaded deployment artifact: 90,777,159 bytes.
-- Legacy 0.4.5 EXE SHA-256: `0d4bb3664fe373ca9eb029c3031a2304f675f1ed6f16546169acf2deeeae93f8`.
-- Legacy 0.4.5 uploaded artifact: 181,175,623 bytes.
-- C++20 artifact digest: `sha256:1b74ff1a8ea5ca5384a9d149ceb24cd35363c8ac262caf1e4c0f37b8d679b3f5`.
-- Native diagnostics artifact: `IEP-0.4.6-native-test-diagnostics`.
+- EXE SHA-256: `60f6d8213639f0f5747182059552e82a1232f85e67efd33ed85dfbd18e63d10b`.
+- ZIP SHA-256: `65794a6c42f0e2f465638f68f9480f74d391411d095f45bc4fdc7a009189f226`.
+- Эти контрольные суммы относятся только к commit b477b6f, не к текущему OCR кандидату.
 
-CI PASS is limited to automated build/test/smoke contract. It does not prove feature parity or interactive acceptance on the user's Windows 11 desktop.
+### OCR-core commit 5db07c3
+
+- Legacy 0.4.5 workflow #48853606832: SUCCESS.
+- C++20 build дошёл до компиляции тестов, но остановился на C++23-only `std::string::contains` в тестовом assertion; C++20 engine и UI файлы скомпилировались.
+- Несовместимое assertion заменено на C++20-compatible `find` в следующем development commit.
+
+### OCR/UI candidate bf007b8
+
+- Legacy 0.4.5 workflow #48856315383: SUCCESS; 77 тестов за 21.458 s, OCR tests/benchmark, single-file EXE, Qt startup smoke и upload.
+- Legacy smoke marker: `ok|0.4.5|native-qt-window|no-http-server`.
+- Legacy EXE SHA-256: `68d20404b7bbad2f1c213db30ed7f92b8d34c0b823e5dc7cfb60aa9882aa2d57`.
+- Legacy artifact digest: `sha256:32c09b671c301744e17170f7c0353f30c12840a5c2c8dc100e558341faa6a3c8`.
+- Native C++20 workflow #48856315417 для commit bf007b8: CMake configure и C++20 Release build прошли; pinned OCR data скачаны. QtTest: 22 passed, 1 failed — OCR fixture зависел от Arial/Qt font directory, отсутствовавшего на runner. Исправлено в development PR #4 детерминированным bitmap fixture без системных шрифтов; повторный полный gate ожидается.
+
+CI PASS относится только к указанному commit и пройденным gate. Это не доказывает feature parity или интерактивную приёмку на Windows 11.
 
 ## CI и Release Gate
 
@@ -63,4 +70,5 @@ CI PASS is limited to automated build/test/smoke contract. It does not prove fea
 2. Добавить RSS, p50/p95 каталога и throughput scanner в benchmark JSON.
 3. Завершить fault-injection, symlink/path traversal, source mutation and crash-recovery tests P0-03.
 4. Добавить codec fixture matrix, multi-frame и full-read integrity tests P0-04.
-5. Начать функциональные вертикальные срезы parity: OCR, поиск, сравнение, альбомы и редактор.
+5. Завершить native CI для OCR/UI, затем добавить пакетное OCR с отменой и прогрессом.
+6. Закрыть fault-injection и codec fixture matrix до следующего release candidate.

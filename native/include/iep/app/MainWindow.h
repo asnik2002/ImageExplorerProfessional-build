@@ -42,6 +42,7 @@ private:
         iep::core::OcrResult result;
         std::int64_t assetId{0};
         QString error;
+        QString persistenceError;
         bool persisted{false};
     };
 
@@ -64,6 +65,9 @@ private:
     std::shared_ptr<iep::core::SessionJournal> journal_;
     std::shared_ptr<iep::core::PreviewCache> previewCache_;
     std::shared_ptr<iep::core::OcrEngine> ocrEngine_;
+    std::filesystem::path currentAssetPath_;
+    std::int64_t currentAssetId_{0};
+    std::int64_t currentAssetMtimeNs_{0};
     std::shared_ptr<std::atomic_bool> activePreviewCancel_;
     QFutureWatcher<iep::core::ScanSummary> scanWatcher_;
     QFutureWatcher<OcrTaskResult> ocrWatcher_;

@@ -181,10 +181,7 @@ void MainWindow::buildUi() {
     connect(ocrSearchButton_, &QPushButton::clicked, this, [this]() { searchOcr(); });
     connect(ocrSearchInput_, &QLineEdit::returnPressed, this, [this]() { searchOcr(); });
     connect(assetList_->selectionModel(), &QItemSelectionModel::currentChanged,
-            this, [this](const QModelIndex&, const QModelIndex&) {
-                showSelectedPreview();
-                ocrButton_->setEnabled(assetList_->currentIndex().isValid() && !ocrWatcher_.isRunning());
-            });
+            this, [this](const QModelIndex&, const QModelIndex&) { showSelectedPreview(); });
 }
 
 void MainWindow::chooseFolderAndScan() {
@@ -292,26 +289,23 @@ void MainWindow::chooseAndOpenImage() {
         this, tr("Открыть изображение"), QString(), tr("Изображения (*.*)"));
     if (!file.isEmpty()) {
         journal_->log(QStringLiteral("image.open.requested"), file);
-        showImage(std::filesystem::path(file.toStdWString()));
+        currentAssetPath_ = std::filesystem::path(file.toStdWString());
+        currentAssetId_ = 0;
+        currentAssetMtimeNs_ = 0;
+        ocrButton_->setEnabled(false);
+        showImage(currentAssetPath_);
     }
 }
 
 void MainWindow::recognizeSelected() {
     if (ocrWatcher_.isRunning()) return;
-    const QModelIndex current = assetList_->currentIndex();
-    if (!current.isValid()) {
-        statusBar()->showMessage(tr("Сначала выберите изображение в каталоге."));
+    const std::int64_t assetId = currentAssetId_;
+    const std::int64_t indexedMtime = currentAssetMtimeNs_;
+    const auto path = currentAssetPath_;
+    if (assetId <= 0 || path.empty()) {
+        statusBar()->showMessage(tr("Выберите изображение из каталога или результата OCR-поиска."));
         return;
     }
-
-    const QString pathText = current.data(Qt::UserRole).toString();
-    const std::int64_t assetId = current.data(Qt::UserRole + 1).toLongLong();
-    const std::int64_t indexedMtime = current.data(Qt::UserRole + 2).toLongLong();
-    if (assetId <= 0) {
-        statusBar()->showMessage(tr("Не удалось определить запись изображения в каталоге."));
-        return;
-    }
-    const auto path = pathFromQString(pathText);
     std::int64_t currentMtime = 0;
     if (!readModifiedNs(path, currentMtime) || currentMtime != indexedMtime) {
         statusBar()->showMessage(tr("Файл изменился после индексации. Сначала обновите каталог."));
@@ -380,13 +374,15 @@ void MainWindow::recognizeSelected() {
             ",\"regionCount\":" + std::to_string(regions.size()) + "}";
         iep::core::Database writer(databasePath);
         if (!writer.open()) {
-            task.error = QString::fromStdString(writer.lastError());
+            task.persistenceError = QString::fromStdString(writer.lastError());
+            journal->log(QStringLiteral("ocr.persistence.failed"), task.persistenceError,
+                         iep::core::SessionLogLevel::Error);
             return task;
         }
         if (!writer.saveRecognition(assetId, indexedMtime, "Tesseract 5.5.5", "eng+rus",
                                      optionsJson, task.result.text, metricsJson, regions)) {
-            task.error = QString::fromStdString(writer.lastError());
-            journal->log(QStringLiteral("ocr.persistence.failed"), task.error,
+            task.persistenceError = QString::fromStdString(writer.lastError());
+            journal->log(QStringLiteral("ocr.persistence.failed"), task.persistenceError,
                          iep::core::SessionLogLevel::Error);
             return task;
         }
@@ -399,10 +395,8 @@ void MainWindow::recognizeSelected() {
 }
 
 void MainWindow::applyOcrResult(const OcrTaskResult& result) {
-    ocrButton_->setEnabled(assetList_->currentIndex().isValid());
-    const QModelIndex selected = assetList_->currentIndex();
-    if (result.assetId > 0 &&
-        (!selected.isValid() || selected.data(Qt::UserRole + 1).toLongLong() != result.assetId)) {
+    ocrButton_->setEnabled(currentAssetId_ > 0 && !ocrWatcher_.isRunning());
+    if (result.assetId > 0 && result.assetId != currentAssetId_) {
         statusBar()->showMessage(tr("OCR завершён для ранее выбранного изображения; результат сохранён в каталоге."), 10000);
         journal_->log(QStringLiteral("ocr.ui.result_for_previous_selection"),
                       QStringLiteral("asset=%1 persisted=%2").arg(result.assetId).arg(result.persisted));
@@ -419,12 +413,17 @@ void MainWindow::applyOcrResult(const OcrTaskResult& result) {
         result.result.text.data(), static_cast<qsizetype>(result.result.text.size()));
     ocrText_->setPlainText(recognized.trimmed().isEmpty()
         ? tr("Текст не обнаружен.") : recognized);
+    const QString indexStatus = result.persisted
+        ? tr("сохранено в поисковый индекс")
+        : (result.persistenceError.isEmpty()
+            ? tr("не сохранено")
+            : tr("индекс не обновлён: %1").arg(result.persistenceError));
     statusBar()->showMessage(
         tr("OCR завершён · уверенность %1% · слов: %2 · %3")
             .arg(result.result.meanConfidence)
             .arg(result.result.regions.size())
-            .arg(result.persisted ? tr("сохранено в поисковый индекс") : tr("не сохранено")),
-        12000);
+            .arg(indexStatus),
+        15000);
     journal_->log(QStringLiteral("ocr.ui.displayed"),
         QStringLiteral("confidence=%1 persisted=%2")
             .arg(result.result.meanConfidence).arg(result.persisted));
@@ -468,6 +467,8 @@ void MainWindow::searchOcr() {
         }
         auto* item = new QListWidgetItem(name + QStringLiteral("\n") + snippet, list);
         item->setData(Qt::UserRole, path);
+        item->setData(Qt::UserRole + 1, QVariant::fromValue<qlonglong>(result.assetId));
+        item->setData(Qt::UserRole + 2, QVariant::fromValue<qlonglong>(result.sourceMtimeNs));
         item->setToolTip(path);
         ++displayedResults;
     }
@@ -485,8 +486,12 @@ void MainWindow::searchOcr() {
     connect(list, &QListWidget::itemDoubleClicked, &dialog,
             [this, &dialog](QListWidgetItem* item) {
                 const QString path = item->data(Qt::UserRole).toString();
+                currentAssetPath_ = pathFromQString(path);
+                currentAssetId_ = item->data(Qt::UserRole + 1).toLongLong();
+                currentAssetMtimeNs_ = item->data(Qt::UserRole + 2).toLongLong();
                 dialog.accept();
-                showImage(pathFromQString(path));
+                showImage(currentAssetPath_);
+                ocrButton_->setEnabled(currentAssetId_ > 0 && !ocrWatcher_.isRunning());
             });
     connect(closeButton, &QPushButton::clicked, &dialog, &QDialog::accept);
     journal_->log(QStringLiteral("ocr.search.completed"),
@@ -495,18 +500,33 @@ void MainWindow::searchOcr() {
 }
 
 void MainWindow::loadLibrary() {
+    currentAssetPath_.clear();
+    currentAssetId_ = 0;
+    currentAssetMtimeNs_ = 0;
+    ocrButton_->setEnabled(false);
     assetModel_->reload();
     statusBar()->showMessage(tr("В каталоге: %1 изображений").arg(database_->assetCount()));
 }
 
 void MainWindow::showSelectedPreview() {
     const QModelIndex current = assetList_->currentIndex();
-    if (!current.isValid()) return;
+    if (!current.isValid()) {
+        currentAssetPath_.clear();
+        currentAssetId_ = 0;
+        currentAssetMtimeNs_ = 0;
+        ocrButton_->setEnabled(false);
+        return;
+    }
     const QString path = current.data(Qt::UserRole).toString();
-    showImage(pathFromQString(path));
+    currentAssetPath_ = pathFromQString(path);
+    currentAssetId_ = current.data(Qt::UserRole + 1).toLongLong();
+    currentAssetMtimeNs_ = current.data(Qt::UserRole + 2).toLongLong();
+    showImage(currentAssetPath_);
+    ocrButton_->setEnabled(currentAssetId_ > 0 && !ocrWatcher_.isRunning());
 }
 
 void MainWindow::showImage(const std::filesystem::path& path) {
+    if (ocrText_) ocrText_->clear();
     if (activePreviewCancel_) activePreviewCancel_->store(true, std::memory_order_relaxed);
     const auto cancel = std::make_shared<std::atomic_bool>(false);
     activePreviewCancel_ = cancel;
