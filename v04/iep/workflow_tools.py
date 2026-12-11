@@ -4,6 +4,7 @@ import json, os, re, tempfile, time, uuid, threading
 from pathlib import Path
 from PIL import Image, ImageOps, ImageChops, ImageStat
 from .p1_tools import process_batch
+from .advanced_search import fts_match_expression, translate_local_query as _translate_local_query
 
 def atomic_json(path,value):
     path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
@@ -89,32 +90,8 @@ _SHOOT_DATE = """replace(substr(coalesce(nullif(json_extract(
 
 
 def translate_local_query(query):
-    """Interpret a small, explicit Russian query grammar over the local index."""
-    match = re.match(r"^\s*(?:найди|покажи)\s+(.+)$", query, re.I)
-    if not match:
-        return query
-    phrase = match.group(1).casefold().strip()
-    # Keep quoted phrases and explicit operators unmodified.
-    tokens = re.findall(r'(?:[^\s"]+|"[^"]*")+', phrase)
-    result = []
-    aliases = {"чеки":"чек", "документы":"документ", "скриншоты":"скриншот",
-               "ошибкой":"ошиб", "подписью":"подпис", "избранные":"fav:1", "избранное":"fav:1"}
-    skip = {"все","мне","с","со","по","на","за","в","фотографии","фото","года","году"}
-    i = 0
-    while i < len(tokens):
-        token = tokens[i]
-        month = _MONTH_NUMBER.get(token)
-        if month and i and tokens[i-1] in {"в","за"}:
-            if i+1 < len(tokens) and re.fullmatch(r"[12]\d{3}", tokens[i+1]):
-                i += 1
-                result.append(f"date:{tokens[i]}-{month:02}")
-            else:
-                result.append(f"month:{month:02}")
-        elif token not in skip:
-            result.append(aliases.get(token,token))
-        i += 1
-    return " ".join(result)
-
+    """Delegate natural-language interpretation to the deterministic offline parser."""
+    return _translate_local_query(query)
 
 def format_probe(directory):
     """Test codec round-trip against generated real fixtures, not extension claims."""
@@ -131,7 +108,7 @@ def format_probe(directory):
         result.append(record)
     return result
 
-def build_search(query):
+def build_search(query, *, fts_available=False):
     """Return parameterized WHERE clauses, bound values and fixed SQL ordering."""
     tokens=re.findall(r'(?:[^\s"]+|"[^"]*")+',translate_local_query(query))
     where=[];params=[];sort="name COLLATE NOCASE"
@@ -148,7 +125,30 @@ def build_search(query):
             where.append("extension=?");params.append("."+low[4:].lstrip("."))
         elif low in ("ocr:1","has_ocr:1"):where.append("EXISTS (SELECT 1 FROM recognition_results rr WHERE rr.asset_id=assets.id AND rr.source_mtime_ns=assets.mtime_ns AND length(trim(rr.text))>0)")
         elif low.startswith("ocr:"):
-            where.append("EXISTS (SELECT 1 FROM recognition_results rr WHERE rr.asset_id=assets.id AND rr.source_mtime_ns=assets.mtime_ns AND casefold(rr.text) LIKE ? ESCAPE '\\')");params.append(like(token[4:]))
+            fts = fts_match_expression(token[4:]) if fts_available else None
+            if fts:
+                where.append("EXISTS (SELECT 1 FROM recognition_results rr JOIN recognition_fts rf ON rf.rowid=rr.id WHERE rr.asset_id=assets.id AND rr.source_mtime_ns=assets.mtime_ns AND recognition_fts MATCH ?)")
+                params.append(fts)
+            else:
+                where.append("EXISTS (SELECT 1 FROM recognition_results rr WHERE rr.asset_id=assets.id AND rr.source_mtime_ns=assets.mtime_ns AND casefold(rr.text) LIKE ? ESCAPE '\\')")
+                params.append(like(token[4:]))
+        elif low.startswith("camera:"):
+            where.append("EXISTS (SELECT 1 FROM json_tree(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END) mt WHERE lower(CAST(mt.key AS TEXT)) IN ('model','make','cameramodelname','camera') AND casefold(CAST(mt.value AS TEXT)) LIKE ? ESCAPE '\\')")
+            params.append(like(token[7:]))
+        elif low.startswith("lens:"):
+            where.append("EXISTS (SELECT 1 FROM json_tree(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END) mt WHERE lower(CAST(mt.key AS TEXT)) IN ('lensmodel','lens','lensid','lensmake') AND casefold(CAST(mt.value AS TEXT)) LIKE ? ESCAPE '\\')")
+            params.append(like(token[5:]))
+        elif low.startswith("gps:") and low[4:] in ("1","true","yes","0","false","no"):
+            where.append("json_extract(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END,'$.GPS.LatitudeDecimal') " + ("IS NOT NULL" if low[4:] in ("1","true","yes") else "IS NULL"))
+        elif (m:=re.fullmatch(r"(iso|aperture|focal)(>=|<=|>|<|=|:)(\d+(?:\.\d+)?)",low)):
+            field,op,value=m.groups()
+            keys={"iso":("isospeedratings","photographicsensitivity","iso","isospeed"),"aperture":("fnumber","aperturevalue","aperture"),"focal":("focallength","focallengthin35mmformat","focallength35efl")}[field]
+            placeholders=",".join("?" for _ in keys)
+            where.append("EXISTS (SELECT 1 FROM json_tree(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END) mt WHERE lower(CAST(mt.key AS TEXT)) IN ("+placeholders+") AND CAST(mt.value AS REAL) "+("=" if op==":" else op)+" ?)")
+            params.extend([*keys,float(value)])
+        elif low.startswith("category:"):
+            where.append("EXISTS (SELECT 1 FROM asset_annotations aa WHERE aa.asset_id=assets.id AND casefold(aa.tags_json) LIKE ? ESCAPE '\\')")
+            params.append(like('"category:'+token.split(":",1)[1]+'"'))
         elif low.startswith("meta:"):
             where.append("casefold(metadata_json) LIKE ? ESCAPE '\\'");params.append(like(token[5:]))
         elif low.startswith("date:") and re.fullmatch(r"\d{4}(?:-\d{2})?(?:-\d{2})?",low[5:]):
@@ -160,12 +160,23 @@ def build_search(query):
         elif low=="sort:size":sort="size DESC,id DESC"
         elif (m:=re.fullmatch(r"(size|width|height)(>=|<=|>|<|=)(\d+)(kb|mb)?",low)):
             col,op,val,unit=m.groups();where.append(f"{col}{op}?");params.append(int(val)*({"kb":1024,"mb":1048576}.get(unit,1) if col=="size" else 1))
+        elif low in ("sort:date-asc",):
+            sort = _SHOOT_DATE + " ASC, mtime_ns ASC, id ASC"
+        elif low=="sort:size-asc":
+            sort="size ASC,id ASC"
         else:
             direct = [f"casefold({column}) LIKE ? ESCAPE '\\'" for column in ("name", "path", "format", "metadata_json")]
-            ocr = "EXISTS (SELECT 1 FROM recognition_results rr WHERE rr.asset_id=assets.id AND rr.source_mtime_ns=assets.mtime_ns AND casefold(rr.text) LIKE ? ESCAPE '\\')"
+            fts = fts_match_expression(token) if fts_available else None
+            if fts:
+                ocr = "EXISTS (SELECT 1 FROM recognition_results rr JOIN recognition_fts rf ON rf.rowid=rr.id WHERE rr.asset_id=assets.id AND rr.source_mtime_ns=assets.mtime_ns AND recognition_fts MATCH ?)"
+                params.extend([like(token)]*4)
+                params.append(fts)
+            else:
+                ocr = "EXISTS (SELECT 1 FROM recognition_results rr WHERE rr.asset_id=assets.id AND rr.source_mtime_ns=assets.mtime_ns AND casefold(rr.text) LIKE ? ESCAPE '\\')"
+                params.extend([like(token)]*5)
             tags = "EXISTS (SELECT 1 FROM asset_annotations aa WHERE aa.asset_id=assets.id AND casefold(aa.tags_json) LIKE ? ESCAPE '\\')"
             where.append("(" + " OR ".join([*direct, ocr, tags]) + ")")
-            params.extend([like(token)]*6)
+            params.append(like(token))
     return where,params,sort
 
 _PDF_LOCK = threading.RLock()
