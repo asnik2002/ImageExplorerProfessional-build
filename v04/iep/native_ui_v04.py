@@ -1587,10 +1587,16 @@ class MainWindow(MainWindowV03):
         else:
             self.status_label.setText("Папка добавлена в библиотеку. Сканирование можно запустить вручную.")
 
+    def _release_movie(self):
+        if self._movie:
+            movie=self._movie; self._movie=None
+            movie.stop()
+            movie.setFileName("")  # release Windows file handle immediately, not at next event loop
+            movie.deleteLater()
+
     def _show_asset(self, asset: dict[str, Any]):
         self.current_asset=asset
-        if self._movie:
-            self._movie.stop(); self._movie.deleteLater(); self._movie=None
+        self._release_movie()
         self._quick_source=QImage(); self._quick_ops={"brightness":100,"contrast":100,"angle":0,"mirror":False}
         super()._show_asset(asset)
         if Path(asset["path"]).suffix.lower()==".gif":
@@ -2110,6 +2116,7 @@ class MainWindow(MainWindowV03):
         if QMessageBox.question(self, APP_NAME, f"Вы действительно хотите {mode} файл «{path.name}»?") != QMessageBox.StandardButton.Yes:
             return
         try:
+            if self._movie and self.current_asset and Path(self.current_asset["path"]).resolve()==path.resolve(): self._release_movie()
             if permanent:
                 path.unlink()
             else:
@@ -2268,7 +2275,7 @@ class MainWindow(MainWindowV03):
             event.ignore(); return
         if self.analysis_worker and self.analysis_worker.isRunning():
             event.ignore(); return
-        if self._movie: self._movie.stop()
+        self._release_movie()
         if self._fullscreen_window is not None:
             self._fullscreen_window.closed.disconnect(self._restore_main_after_fullscreen)
             self._fullscreen_window.close_from_parent()
