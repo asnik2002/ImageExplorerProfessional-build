@@ -246,7 +246,7 @@ bool Database::initializeSchema() {
             FOREIGN KEY(asset_id) REFERENCES assets(id) ON DELETE CASCADE
         );
     )SQL";
-    if (!execute(schema)) { execute("ROLLBACK;"); return false; }
+    if (!execute(schema)) { (void)execute("ROLLBACK;"); return false; }
 
     const struct { const char* name; const char* declaration; } columns[] = {
         {"root", "TEXT NOT NULL DEFAULT ''"}, {"name", "TEXT NOT NULL DEFAULT ''"},
