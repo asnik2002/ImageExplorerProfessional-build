@@ -269,6 +269,7 @@ bool Database::initializeSchema() {
         CREATE UNIQUE INDEX IF NOT EXISTS idx_assets_path_unique ON assets(path);
         CREATE INDEX IF NOT EXISTS idx_assets_sha256 ON assets(sha256);
         CREATE INDEX IF NOT EXISTS idx_assets_mtime ON assets(mtime_ns);
+        CREATE INDEX IF NOT EXISTS idx_assets_status_id ON assets(status,id);
         CREATE INDEX IF NOT EXISTS idx_recognition_asset_mtime
             ON recognition_results(asset_id, source_mtime_ns, language);
         CREATE INDEX IF NOT EXISTS idx_recognition_regions_result
@@ -329,7 +330,7 @@ std::vector<AssetRecord> Database::listAssets(int offset, int limit) {
     if (db_ == nullptr) { setError("Database is not open."); return assets; }
     sqlite3_stmt* statement = nullptr;
     const char* sql = R"SQL(
-        SELECT path,root,name,extension,size,mtime_ns,width,height,format,mode,frames,bit_depth,
+        SELECT id,path,root,name,extension,size,mtime_ns,width,height,format,mode,frames,bit_depth,
                COALESCE(sha256,''),metadata_json,status,COALESCE(error,'')
         FROM assets WHERE status='ok' ORDER BY name COLLATE NOCASE,path LIMIT ? OFFSET ?;
     )SQL";
@@ -341,22 +342,64 @@ std::vector<AssetRecord> Database::listAssets(int offset, int limit) {
     sqlite3_bind_int(statement, 2, std::max(0, offset));
     while (sqlite3_step(statement) == SQLITE_ROW) {
         AssetRecord record;
-        record.pathUtf8 = columnText(statement, 0);
-        record.rootUtf8 = columnText(statement, 1);
-        record.nameUtf8 = columnText(statement, 2);
-        record.extension = columnText(statement, 3);
-        record.size = sqlite3_column_int64(statement, 4);
-        record.mtimeNs = sqlite3_column_int64(statement, 5);
-        record.width = sqlite3_column_int(statement, 6);
-        record.height = sqlite3_column_int(statement, 7);
-        record.format = columnText(statement, 8);
-        record.mode = columnText(statement, 9);
-        record.frames = sqlite3_column_int(statement, 10);
-        record.bitDepth = sqlite3_column_int(statement, 11);
-        record.sha256 = columnText(statement, 12);
-        record.metadataJson = columnText(statement, 13);
-        record.status = columnText(statement, 14);
-        record.error = columnText(statement, 15);
+        record.id = sqlite3_column_int64(statement, 0);
+        record.pathUtf8 = columnText(statement, 1);
+        record.rootUtf8 = columnText(statement, 2);
+        record.nameUtf8 = columnText(statement, 3);
+        record.extension = columnText(statement, 4);
+        record.size = sqlite3_column_int64(statement, 5);
+        record.mtimeNs = sqlite3_column_int64(statement, 6);
+        record.width = sqlite3_column_int(statement, 7);
+        record.height = sqlite3_column_int(statement, 8);
+        record.format = columnText(statement, 9);
+        record.mode = columnText(statement, 10);
+        record.frames = sqlite3_column_int(statement, 11);
+        record.bitDepth = sqlite3_column_int(statement, 12);
+        record.sha256 = columnText(statement, 13);
+        record.metadataJson = columnText(statement, 14);
+        record.status = columnText(statement, 15);
+        record.error = columnText(statement, 16);
+        assets.push_back(std::move(record));
+    }
+    sqlite3_finalize(statement);
+    return assets;
+}
+
+std::vector<AssetRecord> Database::listAssetsAfterId(std::int64_t lastId, int limit) {
+    std::scoped_lock lock(mutex_);
+    std::vector<AssetRecord> assets;
+    if (db_ == nullptr) { setError("Database is not open."); return assets; }
+    sqlite3_stmt* statement = nullptr;
+    const char* sql = R"SQL(
+        SELECT id,path,root,name,extension,size,mtime_ns,width,height,format,mode,frames,bit_depth,
+               COALESCE(sha256,''),metadata_json,status,COALESCE(error,'')
+        FROM assets WHERE status='ok' AND id>? ORDER BY id LIMIT ?;
+    )SQL";
+    if (sqlite3_prepare_v2(db_, sql, -1, &statement, nullptr) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_));
+        return assets;
+    }
+    sqlite3_bind_int64(statement, 1, std::max<std::int64_t>(0, lastId));
+    sqlite3_bind_int(statement, 2, std::max(1, limit));
+    while (sqlite3_step(statement) == SQLITE_ROW) {
+        AssetRecord record;
+        record.id = sqlite3_column_int64(statement, 0);
+        record.pathUtf8 = columnText(statement, 1);
+        record.rootUtf8 = columnText(statement, 2);
+        record.nameUtf8 = columnText(statement, 3);
+        record.extension = columnText(statement, 4);
+        record.size = sqlite3_column_int64(statement, 5);
+        record.mtimeNs = sqlite3_column_int64(statement, 6);
+        record.width = sqlite3_column_int(statement, 7);
+        record.height = sqlite3_column_int(statement, 8);
+        record.format = columnText(statement, 9);
+        record.mode = columnText(statement, 10);
+        record.frames = sqlite3_column_int(statement, 11);
+        record.bitDepth = sqlite3_column_int(statement, 12);
+        record.sha256 = columnText(statement, 13);
+        record.metadataJson = columnText(statement, 14);
+        record.status = columnText(statement, 15);
+        record.error = columnText(statement, 16);
         assets.push_back(std::move(record));
     }
     sqlite3_finalize(statement);
