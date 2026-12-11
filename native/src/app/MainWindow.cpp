@@ -6,6 +6,9 @@
 #endif
 
 #include <QFileDialog>
+#include <QDialog>
+#include <QPlainTextEdit>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
 #include <QListWidgetItem>
@@ -49,10 +52,16 @@ std::int64_t modifiedNs(const std::filesystem::path& path) {
 
 MainWindow::MainWindow(std::filesystem::path databasePath, QWidget* parent)
     : QMainWindow(parent), databasePath_(std::move(databasePath)),
-      database_(std::make_unique<iep::core::Database>(databasePath_)) {
+      database_(std::make_unique<iep::core::Database>(databasePath_)),
+      journal_(std::make_shared<iep::core::SessionJournal>()) {
+    journal_->log(QStringLiteral("app.start"), QStringLiteral("C++20 0.4.6 native preview"));
     if (!database_->open()) {
+        journal_->log(QStringLiteral("database.open.failed"),
+                      QString::fromStdString(database_->lastError()),
+                      iep::core::SessionLogLevel::Error);
         throw std::runtime_error("Cannot initialize local database: " + database_->lastError());
     }
+    journal_->log(QStringLiteral("database.open"), QStringLiteral("Local catalog ready"));
     buildUi();
     loadLibrary();
 
@@ -78,8 +87,10 @@ void MainWindow::buildUi() {
     toolbar->setMovable(false);
     scanButton_ = new QPushButton(tr("Добавить папку"));
     auto* openButton = new QPushButton(tr("Открыть изображение"));
+    auto* journalButton = new QPushButton(tr("Журнал сеанса"));
     toolbar->addWidget(scanButton_);
     toolbar->addWidget(openButton);
+    toolbar->addWidget(journalButton);
 
     auto* splitter = new QSplitter(Qt::Horizontal, this);
     assetList_ = new QListWidget(splitter);
@@ -99,8 +110,9 @@ void MainWindow::buildUi() {
     splitter->addWidget(previewPanel);
     splitter->setStretchFactor(1, 1);
     setCentralWidget(splitter);
-    statusBar()->showMessage(tr("Локальный режим. Сетевые запросы не используются."));
+    statusBar()->showMessage(tr("Локальная обработка. Облачная передача отключена."));
 
+    connect(journalButton, &QPushButton::clicked, this, [this]() { showJournal(); });
     connect(scanButton_, &QPushButton::clicked, this, [this]() { chooseFolderAndScan(); });
     connect(openButton, &QPushButton::clicked, this, [this]() { chooseAndOpenImage(); });
     connect(assetList_, &QListWidget::currentRowChanged, this, [this](int) { showSelectedPreview(); });
@@ -113,17 +125,22 @@ void MainWindow::chooseFolderAndScan() {
 
     const std::filesystem::path root(folder.toStdWString());
     const auto databasePath = databasePath_;
+    const auto journal = journal_;
+    journal_->log(QStringLiteral("scan.start"), QString::fromStdWString(root.native()));
     scanButton_->setEnabled(false);
     statusBar()->showMessage(tr("Сканирование выполняется в фоновом потоке..."));
 
-    scanWatcher_.setFuture(QtConcurrent::run([root, databasePath]() {
+    scanWatcher_.setFuture(QtConcurrent::run([root, databasePath, journal]() {
         iep::core::ScanSummary summary;
         iep::core::Database workerDatabase(databasePath);
         if (!workerDatabase.open()) {
             summary.fatalError = workerDatabase.lastError();
+            journal->log(QStringLiteral("scan.database.failed"),
+                         QString::fromStdString(summary.fatalError),
+                         iep::core::SessionLogLevel::Error);
             return summary;
         }
-
+        journal->log(QStringLiteral("scan.worker.started"));
         iep::core::FileScanner scanner;
         summary = scanner.scan(root, [&workerDatabase, &root](const std::filesystem::path& path) {
             const auto info = iep::core::ImageDecoder::probe(path);
@@ -145,6 +162,9 @@ void MainWindow::chooseFolderAndScan() {
             asset.height = info.height;
             return workerDatabase.upsertAsset(asset);
         });
+        journal->log(QStringLiteral("scan.worker.completed"),
+            QStringLiteral("candidates=%1 indexed=%2 errors=%3")
+                .arg(summary.candidateImages).arg(summary.indexedImages).arg(summary.errors));
         return summary;
     }));
 }
@@ -152,7 +172,10 @@ void MainWindow::chooseFolderAndScan() {
 void MainWindow::chooseAndOpenImage() {
     const QString file = QFileDialog::getOpenFileName(
         this, tr("Открыть изображение"), QString(), tr("Изображения (*.*)"));
-    if (!file.isEmpty()) showImage(std::filesystem::path(file.toStdWString()));
+    if (!file.isEmpty()) {
+        journal_->log(QStringLiteral("image.open.requested"), file);
+        showImage(std::filesystem::path(file.toStdWString()));
+    }
 }
 
 void MainWindow::loadLibrary() {
@@ -175,16 +198,21 @@ void MainWindow::showSelectedPreview() {
 }
 
 void MainWindow::showImage(const std::filesystem::path& path) {
+    journal_->log(QStringLiteral("image.preview.requested"), QString::fromStdWString(path.native()));
     const auto result = iep::core::ImageDecoder::decodePreview(path, QSize(2400, 1600));
     if (!result.ok()) {
         currentPreview_ = QImage();
         previewLabel_->setPixmap(QPixmap());
         previewLabel_->setText(tr("Не удалось декодировать изображение: %1").arg(result.error));
         detailLabel_->clear();
+        journal_->log(QStringLiteral("image.preview.failed"), result.error,
+                      iep::core::SessionLogLevel::Warning);
         return;
     }
 
     currentPreview_ = result.image;
+    journal_->log(QStringLiteral("image.preview.ready"),
+        QStringLiteral("%1x%2").arg(currentPreview_.width()).arg(currentPreview_.height()));
     previewLabel_->setPixmap(QPixmap::fromImage(currentPreview_).scaled(
         previewLabel_->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
     detailLabel_->setText(tr("%1 × %2 px · %3")
@@ -193,10 +221,43 @@ void MainWindow::showImage(const std::filesystem::path& path) {
 }
 
 void MainWindow::updateStatus(const iep::core::ScanSummary& summary) {
+    journal_->log(QStringLiteral("scan.finished"),
+        QStringLiteral("candidates=%1 indexed=%2 errors=%3 cancelled=%4")
+            .arg(summary.candidateImages).arg(summary.indexedImages)
+            .arg(summary.errors).arg(summary.cancelled));
     statusBar()->showMessage(
         tr("Кандидатов: %1 · добавлено/обновлено: %2 · ошибок: %3 · папок: %4")
             .arg(summary.candidateImages).arg(summary.indexedImages)
             .arg(summary.errors).arg(summary.directoriesVisited), 12000);
+}
+
+void MainWindow::showJournal() {
+    journal_->log(QStringLiteral("journal.opened"));
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Журнал текущего сеанса"));
+    dialog.resize(900, 560);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* output = new QPlainTextEdit(&dialog);
+    output->setReadOnly(true);
+    output->setLineWrapMode(QPlainTextEdit::NoWrap);
+    output->setPlainText(journal_->formattedEntries().join(QStringLiteral("\n")));
+    layout->addWidget(output, 1);
+
+    auto* buttons = new QHBoxLayout;
+    auto* clearButton = new QPushButton(tr("Очистить журнал"), &dialog);
+    auto* closeButton = new QPushButton(tr("Закрыть"), &dialog);
+    buttons->addWidget(clearButton);
+    buttons->addStretch();
+    buttons->addWidget(closeButton);
+    layout->addLayout(buttons);
+    connect(clearButton, &QPushButton::clicked, &dialog, [this, output]() {
+        journal_->clear();
+        output->clear();
+        journal_->log(QStringLiteral("journal.cleared"));
+        output->setPlainText(journal_->formattedEntries().join(QStringLiteral("\n")));
+    });
+    connect(closeButton, &QPushButton::clicked, &dialog, &QDialog::accept);
+    dialog.exec();
 }
 
 void MainWindow::resizeEvent(QResizeEvent* event) {
