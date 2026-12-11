@@ -1086,6 +1086,15 @@ class MainWindow(MainWindowV03):
         self.settings_action.setToolTip("Настройки интерфейса, просмотра, библиотеки, OCR и производительности.")
         self.settings_action.triggered.connect(self.open_settings)
         self.settings_menu.addAction(self.settings_action)
+        self.menu_tools.addSeparator()
+        self.batch_action = QAction("Пакетная обработка", self)
+        self.batch_action.setToolTip("Пакетно конвертирует, изменяет размер, поворачивает, отражает и маркирует копии изображений.")
+        self.batch_action.triggered.connect(self.open_batch_processing)
+        self.menu_tools.addAction(self.batch_action)
+        self.contact_sheet_action = QAction("Создать контактный лист…", self)
+        self.contact_sheet_action.setToolTip("Создаёт лист миниатюр с подписями файлов.")
+        self.contact_sheet_action.triggered.connect(self.create_contact_sheet)
+        self.menu_tools.addAction(self.contact_sheet_action)
 
     def _install_group_controls(self):
         container = QWidget()
@@ -1153,6 +1162,9 @@ class MainWindow(MainWindowV03):
         if hasattr(self, "settings_menu"):
             self.settings_menu.setTitle("Settings" if language == "en" else "Настройки")
             self.settings_action.setText("Open settings…" if language == "en" else "Открыть настройки…")
+        if hasattr(self, "batch_action"):
+            self.batch_action.setText("Batch processing…" if language == "en" else "Пакетная обработка")
+            self.contact_sheet_action.setText("Create contact sheet…" if language == "en" else "Создать контактный лист…")
         if hasattr(self, "slide_btn"):
             self.slide_btn.setToolTip("Start / pause slideshow" if language == "en" else "Автопросмотр: запуск / пауза")
         if hasattr(self, "thumb_position_btn"):
@@ -1337,6 +1349,41 @@ class MainWindow(MainWindowV03):
             self._slideshow_active = False
             self.slide_btn.setText("▶")
             self.status_label.setText("Автопросмотр завершён.")
+
+    def compare_selected(self):
+        assets = self.selected_assets()
+        if len(assets) < 2:
+            queue = self._compare_queue()
+            assets = [DB.get_asset(value) for value in queue]
+            assets = [item for item in assets if item and item.get("status") == "ok"]
+        if len(assets) < 2:
+            QMessageBox.information(self, APP_NAME, "Выберите от двух до четырёх изображений или добавьте их в группу сравнения через контекстное меню.")
+            return
+        if len(assets) > 4:
+            assets = assets[:4]
+        try:
+            CompareFourDialog(assets, self).exec()
+            self.settings.setValue("compare_queue", "[]")
+        except Exception as exc:
+            QMessageBox.critical(self, APP_NAME, f"Не удалось открыть сравнение: {exc}")
+
+    def open_batch_processing(self):
+        assets = self.selected_assets()
+        if not assets:
+            assets = DB.get_all_ok(self.current_root)
+        if not assets:
+            QMessageBox.information(self, APP_NAME, "Нет изображений для пакетной обработки.")
+            return
+        BatchProcessingDialog([item["path"] for item in assets], self.settings, self).exec()
+
+    def create_contact_sheet(self):
+        assets = self.selected_assets()
+        if not assets:
+            assets = DB.get_all_ok(self.current_root)
+        if not assets:
+            QMessageBox.information(self, APP_NAME, "Нет изображений для контактного листа.")
+            return
+        ContactSheetDialog([item["path"] for item in assets], self).exec()
 
     def open_settings(self):
         dialog = SettingsDialog(self.settings, self)
@@ -1526,6 +1573,8 @@ class MainWindow(MainWindowV03):
         add("Переместить в папку…", lambda: self._copy_or_move_asset(asset, True))
         add("Копировать в папку…", lambda: self._copy_or_move_asset(asset, False))
         add("Конвертировать", self.convert_selected)
+        add("Пакетная обработка", self.open_batch_processing)
+        add("Создать контактный лист", self.create_contact_sheet)
         add("Изменить размер / обрезать", self.edit_selected)
         add("Повернуть на 90° (копия)", lambda: self._transform_copy(asset, "rotate"))
         add("Отразить по горизонтали (копия)", lambda: self._transform_copy(asset, "mirror"))
@@ -1719,10 +1768,8 @@ class MainWindow(MainWindowV03):
             return
         assets = [DB.get_asset(value) for value in queue]
         assets = [item for item in assets if item and item.get("status") == "ok"]
-        if len(assets) == 2:
-            from .native_app import CompareDialog
-            CompareDialog(assets[0], assets[1], self).exec()
-            self.settings.setValue("compare_queue", "[]")
+        if len(assets) >= 2:
+            self.compare_selected()
 
     def _compare_queue(self):
         raw = self.settings.value("compare_queue", "[]")
@@ -1733,8 +1780,9 @@ class MainWindow(MainWindowV03):
         queue = self._compare_queue()
         asset_id = int(asset["id"])
         if asset_id not in queue: queue.append(asset_id)
+        queue = queue[-4:]
         self.settings.setValue("compare_queue", json.dumps(queue))
-        self.status_label.setText(f"В группе сравнения: {len(queue)} изображений.")
+        self.status_label.setText(f"В группе сравнения: {len(queue)} изображений (максимум 4).")
 
     def _toggle_favorite(self, asset):
         current = DB.get_annotation(int(asset["id"])) if hasattr(DB, "get_annotation") else {}
