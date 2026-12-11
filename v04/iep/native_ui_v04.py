@@ -1242,6 +1242,12 @@ class MainWindow(MainWindowV03):
         self.contact_sheet_action.setToolTip("Создаёт лист миниатюр с подписями файлов.")
         self.contact_sheet_action.triggered.connect(self.create_contact_sheet)
         self.menu_tools.addAction(self.contact_sheet_action)
+        self.histogram_action = QAction("Гистограмма…", self)
+        self.histogram_action.triggered.connect(self.show_histogram)
+        self.menu_tools.addAction(self.histogram_action)
+        self.metadata_edit_action = QAction("Редактировать EXIF…", self)
+        self.metadata_edit_action.triggered.connect(self.edit_metadata)
+        self.menu_tools.addAction(self.metadata_edit_action)
 
     def _install_group_controls(self):
         container = QWidget()
@@ -1312,6 +1318,8 @@ class MainWindow(MainWindowV03):
         if hasattr(self, "batch_action"):
             self.batch_action.setText("Batch processing…" if language == "en" else "Пакетная обработка")
             self.contact_sheet_action.setText("Create contact sheet…" if language == "en" else "Создать контактный лист…")
+            self.histogram_action.setText("Histogram…" if language == "en" else "Гистограмма…")
+            self.metadata_edit_action.setText("Edit EXIF metadata…" if language == "en" else "Редактировать EXIF…")
         if hasattr(self, "slide_btn"):
             self.slide_btn.setToolTip("Start / pause slideshow" if language == "en" else "Автопросмотр: запуск / пауза")
         if hasattr(self, "search_edit"):
@@ -1515,6 +1523,27 @@ class MainWindow(MainWindowV03):
             self.settings.setValue("compare_queue", "[]")
         except Exception as exc:
             QMessageBox.critical(self, APP_NAME, f"Не удалось открыть сравнение: {exc}")
+
+    def show_histogram(self):
+        assets = self.selected_assets()
+        if not assets and hasattr(self, "current_asset") and self.current_asset:
+            assets = [self.current_asset]
+        if not assets:
+            QMessageBox.information(self, APP_NAME, "Выберите изображение для построения гистограммы.")
+            return
+        try:
+            HistogramDialog(assets[0], self).exec()
+        except Exception as exc:
+            QMessageBox.critical(self, APP_NAME, f"Не удалось построить гистограмму: {exc}")
+
+    def edit_metadata(self):
+        assets = self.selected_assets()
+        if not assets and hasattr(self, "current_asset") and self.current_asset:
+            assets = [self.current_asset]
+        if not assets:
+            QMessageBox.information(self, APP_NAME, "Выберите изображения для редактирования EXIF.")
+            return
+        MetadataEditorDialog(assets, self).exec()
 
     def open_batch_processing(self):
         assets = self.selected_assets()
@@ -1724,6 +1753,8 @@ class MainWindow(MainWindowV03):
         add("Конвертировать", self.convert_selected)
         add("Пакетная обработка", self.open_batch_processing)
         add("Создать контактный лист", self.create_contact_sheet)
+        add("Гистограмма", self.show_histogram)
+        add("Редактировать EXIF", self.edit_metadata)
         add("Сравнить до четырёх изображений", self.compare_selected)
         add("Изменить размер / обрезать", self.edit_selected)
         add("Повернуть на 90° (копия)", lambda: self._transform_copy(asset, "rotate"))
