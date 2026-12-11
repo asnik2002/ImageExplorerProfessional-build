@@ -121,6 +121,29 @@ def build_search(query, *, fts_available=False):
         elif low.startswith(("tag:","album:","color:")):
             key,val=token.split(":",1);col={"tag":"tags_json","album":"albums_json","color":"color_label"}[key.casefold()]
             where.append(f"EXISTS (SELECT 1 FROM asset_annotations aa WHERE aa.asset_id=assets.id AND casefold(aa.{col}) LIKE ? ESCAPE '\\')");params.append(like('"'+val+'"' if key.casefold()!="color" else val))
+        elif low.startswith("smartcategory:"):
+            slug=low.split(":",1)[1]
+            synonyms={
+                "documents":("документ","document","договор","contract","invoice"),
+                "receipts":("чек","receipt","квитан","invoice"),
+                "portraits":("портрет","portrait","лица","face"),
+                "people":("человек","people","person"),
+                "animals":("животн","animal","dog","cat","собак","кош"),
+                "vehicles":("автомоб","машин","транспорт","vehicle","car"),
+                "landscapes":("пейзаж","природ","landscape","mountain","море"),
+                "interiors":("интерьер","комнат","interior","room"),
+                "screenshots":("скриншот","screenshot"),
+                "drawings":("чертеж","чертёж","схем","drawing","diagram"),
+                "food":("еда","блюд","food"),
+                "tables":("таблиц","table"),
+                "codes":("qr","штрихкод","barcode"),
+            }.get(slug,(slug,))
+            clauses=["EXISTS (SELECT 1 FROM asset_annotations aa WHERE aa.asset_id=assets.id AND casefold(aa.tags_json) LIKE ? ESCAPE '\\')"]
+            params.append(like('"category:'+slug+'"'))
+            for term in synonyms:
+                clauses.append("(casefold(name) LIKE ? ESCAPE '\\' OR casefold(path) LIKE ? ESCAPE '\\' OR casefold(format) LIKE ? ESCAPE '\\' OR casefold(metadata_json) LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM recognition_results rr WHERE rr.asset_id=assets.id AND rr.source_mtime_ns=assets.mtime_ns AND casefold(rr.text) LIKE ? ESCAPE '\\') OR EXISTS (SELECT 1 FROM asset_annotations aa WHERE aa.asset_id=assets.id AND casefold(aa.tags_json) LIKE ? ESCAPE '\\'))")
+                params.extend([like(term)]*6)
+            where.append("("+" OR ".join(clauses)+")")
         elif low.startswith("ext:"):
             where.append("extension=?");params.append("."+low[4:].lstrip("."))
         elif low in ("ocr:1","has_ocr:1"):where.append("EXISTS (SELECT 1 FROM recognition_results rr WHERE rr.asset_id=assets.id AND rr.source_mtime_ns=assets.mtime_ns AND length(trim(rr.text))>0)")
