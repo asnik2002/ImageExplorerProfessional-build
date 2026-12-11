@@ -52,6 +52,7 @@ def main():
                     from psd_tools import PSDImage
                     psd=PSDImage.open(path)
                     row['psd_layers']=len(list(psd))
+                    row['psd_version']=psd.version
                     row['layer_api']='psd-tools'
                 except Exception as exc:
                     row['psd_layers']=None; row['layer_api_error']=str(exc)[:500]
