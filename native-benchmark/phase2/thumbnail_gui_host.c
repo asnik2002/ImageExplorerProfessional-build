@@ -33,7 +33,7 @@ static void write_report(void) {
     FILE *f = fopen(g_report, "wb");
     if (!f) return;
     fprintf(f,
-        "{\\n  \\"timer_interval_ms\\": 100,\\n  \\"timer_ticks\\": %llu,\\n  \\"max_timer_gap_ms\\": %llu,\\n  \\"responsive_under_500ms\\": %s,\\n  \\"benchmark_exit_code\\": %ld,\\n  \\"benchmark_result\\": \\"%s\\"\\n}\\n",
+        "{\n  \"timer_interval_ms\": 100,\n  \"timer_ticks\": %llu,\n  \"max_timer_gap_ms\": %llu,\n  \"responsive_under_500ms\": %s,\n  \"benchmark_exit_code\": %ld,\n  \"benchmark_result\": \"%s\"\n}\n",
         g_ticks, (unsigned long long)g_max_gap, g_max_gap <= 500 ? "true" : "false", (long)g_rc, g_result);
     fclose(f);
 }
@@ -46,7 +46,11 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         SetTimer(hwnd, 1, 100, NULL);
         SetWindowTextW(hwnd, L"IEP Native Thumbnail Benchmark — background processing");
         g_worker_thread = CreateThread(NULL, 0, background_work, NULL, 0, NULL);
-        if (!g_worker_thread) { InterlockedExchange(&g_rc, 2); strcpy_s(g_result,sizeof(g_result),"status=FAIL;error=worker-thread-create"); PostMessageW(hwnd,WM_THUMB_DONE,2,0); }
+        if (!g_worker_thread) {
+            InterlockedExchange(&g_rc, 2);
+            strcpy_s(g_result, sizeof(g_result), "status=FAIL;error=worker-thread-create");
+            PostMessageW(hwnd, WM_THUMB_DONE, 2, 0);
+        }
         return 0;
     case WM_TIMER: {
         ULONGLONG now = GetTickCount64();
@@ -69,21 +73,41 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR command_line, int show) {
-    int argc = 0; LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    WNDCLASSEXW wc; HWND hwnd; MSG msg; (void)previous; (void)command_line;
+    int argc = 0;
+    LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    WNDCLASSEXW wc;
+    HWND hwnd;
+    MSG msg;
+    (void)previous; (void)command_line;
     if (!argv || argc < 5) { if (argv) LocalFree(argv); return 2; }
-    if (!wide_to_utf8(argv[1],g_list,sizeof(g_list)) || !wide_to_utf8(argv[2],g_outdir,sizeof(g_outdir)) ||
-        !wide_to_utf8(argv[4],g_report,sizeof(g_report))) { LocalFree(argv); return 3; }
-    g_workers=(unsigned)wcstoul(argv[3],NULL,10);
+    if (!wide_to_utf8(argv[1], g_list, sizeof(g_list)) ||
+        !wide_to_utf8(argv[2], g_outdir, sizeof(g_outdir)) ||
+        !wide_to_utf8(argv[4], g_report, sizeof(g_report))) {
+        LocalFree(argv); return 3;
+    }
+    g_workers = (unsigned)wcstoul(argv[3], NULL, 10);
     LocalFree(argv);
-    ZeroMemory(&wc,sizeof(wc)); wc.cbSize=sizeof(wc); wc.lpfnWndProc=wndproc; wc.hInstance=instance;
-    wc.hCursor=LoadCursorW(NULL,IDC_ARROW); wc.hbrBackground=(HBRUSH)(COLOR_WINDOW+1); wc.lpszClassName=L"IEPThumbHeartbeatWindow";
+    ZeroMemory(&wc, sizeof(wc));
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = wndproc;
+    wc.hInstance = instance;
+    wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    wc.lpszClassName = L"IEPThumbHeartbeatWindow";
     if (!RegisterClassExW(&wc)) return 4;
-    hwnd=CreateWindowExW(0,wc.lpszClassName,L"IEP Thumbnail Benchmark",WS_OVERLAPPEDWINDOW,
-        CW_USEDEFAULT,CW_USEDEFAULT,560,180,NULL,NULL,instance,NULL);
+    hwnd = CreateWindowExW(0, wc.lpszClassName, L"IEP Thumbnail Benchmark",
+        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 560, 180,
+        NULL, NULL, instance, NULL);
     if (!hwnd) return 5;
-    ShowWindow(hwnd,show); UpdateWindow(hwnd);
-    while (GetMessageW(&msg,NULL,0,0)>0) { TranslateMessage(&msg); DispatchMessageW(&msg); }
-    if (g_worker_thread) { WaitForSingleObject(g_worker_thread,INFINITE); CloseHandle(g_worker_thread); }
+    ShowWindow(hwnd, show);
+    UpdateWindow(hwnd);
+    while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    if (g_worker_thread) {
+        WaitForSingleObject(g_worker_thread, INFINITE);
+        CloseHandle(g_worker_thread);
+    }
     return (int)g_rc;
 }
