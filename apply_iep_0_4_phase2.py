@@ -1562,7 +1562,7 @@ class Phase5P0Tests(unittest.TestCase):
  def test_recognition_dialog_copies_decoded_codes(self):
   result={"name":"qr.png","path":"qr.png","ocr_text":"","ocr_data":{"words":[],"word_count":0,"mean_confidence":0},"codes":[{"type":"QR","value":"IEP-TEST-123"}]}
   dialog=RecognitionResultsDialog([result])
-  self.assertEqual(dialog.table.columnCount(),5)
+  self.assertEqual(dialog.table.columnCount(),6)
   dialog.copy_text()
   self.assertIn("IEP-TEST-123",APP.clipboard().text())
   dialog.close()
