@@ -4,11 +4,13 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - professional-0.3.0
+      - professional-0.4.0
     paths:
       - 'IEP_0.2.0_NATIVE_SOURCE.zip'
       - '.github/workflows/build-native-windows.yml'
       - 'apply_iep_0_3_patch.py'
+      - 'apply_iep_0_4_patch.py'
+      - 'v04/**'
       - 'build-payload/**'
 
 permissions:
@@ -55,15 +57,25 @@ jobs:
       - name: Apply IEP 0.3.0 native UI and feature patch
         run: python apply_iep_0_3_patch.py source/ImageExplorerProfessional
 
+      - name: Apply IEP 0.4.0 Ultimate changes
+        run: python apply_iep_0_4_patch.py source/ImageExplorerProfessional
+
       - name: Install Qt and build dependencies
         working-directory: source/ImageExplorerProfessional
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements-build.txt
 
-      - name: Run unit and architecture tests
+      - name: Run unit, migration, OCR and Qt regression tests
+        shell: pwsh
         working-directory: source/ImageExplorerProfessional
-        run: python -m unittest discover -s tests -v
+        run: |
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          python -m unittest discover -s tests -v 2>&1 | Tee-Object -FilePath qa-tests.log
+          if ($LASTEXITCODE -ne 0) { throw 'IEP 0.4.0 test suite failed.' }
+          $testLine = Select-String -Path qa-tests.log -Pattern '^Ran [0-9]+ tests' | Select-Object -Last 1
+          $testLine.Line | Add-Content QA_REPORT_RU.md
+          'Automated test result: PASS' | Add-Content QA_REPORT_RU.md
 
       - name: Build single-file native Windows executable
         working-directory: source/ImageExplorerProfessional
@@ -97,7 +109,7 @@ jobs:
               throw 'Qt window smoke-test marker was not created.'
             }
             $marker = (Get-Content $env:IEP_SMOKE_MARKER -Raw).Trim()
-            if ($marker -ne 'ok|0.3.0|native-qt-window|no-http-server') {
+            if ($marker -ne 'ok|0.4.0|native-qt-window|no-http-server') {
               throw "Unexpected smoke marker: $marker"
             }
             Write-Host "Native Qt smoke test passed: $marker"
@@ -112,9 +124,9 @@ jobs:
           $sourceRoot = (Resolve-Path 'source/ImageExplorerProfessional').Path
           $excluded = @('build','dist','__pycache__','.pytest_cache')
           $sourceItems = Get-ChildItem -LiteralPath $sourceRoot -Force | Where-Object { $_.Name -notin $excluded }
-          Compress-Archive -Path $sourceItems.FullName -DestinationPath 'IEP_0.3.0_NATIVE_SOURCE.zip' -Force
-          $hash = (Get-FileHash 'IEP_0.3.0_NATIVE_SOURCE.zip' -Algorithm SHA256).Hash.ToLower()
-          "$hash  IEP_0.3.0_NATIVE_SOURCE.zip" | Set-Content 'IEP_0.3.0_NATIVE_SOURCE_SHA256.txt'
+          Compress-Archive -Path $sourceItems.FullName -DestinationPath 'IEP_0.4.0_NATIVE_SOURCE.zip' -Force
+          $hash = (Get-FileHash 'IEP_0.4.0_NATIVE_SOURCE.zip' -Algorithm SHA256).Hash.ToLower()
+          "$hash  IEP_0.4.0_NATIVE_SOURCE.zip" | Set-Content 'IEP_0.4.0_NATIVE_SOURCE_SHA256.txt'
 
       - name: Calculate executable SHA-256
         working-directory: source/ImageExplorerProfessional
@@ -130,14 +142,18 @@ jobs:
       - name: Upload native Windows release candidate
         uses: actions/upload-artifact@v4
         with:
-          name: ImageExplorerProfessional-0.3.0-Professional-Windows-x64
+          name: ImageExplorerProfessional-0.4.0-Ultimate-Windows-x64
           path: |
             source/ImageExplorerProfessional/dist/ImageExplorerProfessional.exe
             source/ImageExplorerProfessional/dist/ImageExplorerProfessional.exe.sha256.txt
             source-sha256.txt
-            IEP_0.3.0_NATIVE_SOURCE.zip
-            IEP_0.3.0_NATIVE_SOURCE_SHA256.txt
+            IEP_0.4.0_NATIVE_SOURCE.zip
+            IEP_0.4.0_NATIVE_SOURCE_SHA256.txt
             source/ImageExplorerProfessional/QA_REPORT_RU.md
-            source/ImageExplorerProfessional/PROJECT_STATE_0.3.0.md
+            source/ImageExplorerProfessional/CHANGELOG_RU.md
+            source/ImageExplorerProfessional/RELEASE_NOTES_RU.md
+            source/ImageExplorerProfessional/SUPPORTED_FORMATS_RU.md
+            source/ImageExplorerProfessional/DEPENDENCIES_AND_LICENSES.md
+            source/ImageExplorerProfessional/PROJECT_STATE_0.4.0.md
           if-no-files-found: error
           retention-days: 30
