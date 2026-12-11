@@ -1016,9 +1016,11 @@ write("iep/scanner.py",scanner)
 # Excel export dependency is optional at runtime but bundled in the release.
 req=read("requirements.txt")
 if "openpyxl" not in req: req += "openpyxl>=3.1,<4\n"
+if "opencv-contrib-python-headless" not in req: req += "opencv-contrib-python-headless>=4.10,<5\n"
 write("requirements.txt",req)
 reqb=read("requirements-build.txt")
 if "openpyxl" not in reqb: reqb += "openpyxl>=3.1,<4\n"
+reqb=reqb.replace("opencv-python-headless","opencv-contrib-python-headless")
 write("requirements-build.txt",reqb)
 
 # Update Phase 1 source assertions to follow the modular OCR/help implementation.
