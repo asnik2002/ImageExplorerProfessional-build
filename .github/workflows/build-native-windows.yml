@@ -7,6 +7,7 @@ on:
       - professional-0.4.0
       - professional-0.4.4-album-workspace
       - professional-0.4.5-search-index
+      - cpp20-migration-0.4.6
     paths:
       - 'IEP_0.2.0_NATIVE_SOURCE.zip'
       - '.github/workflows/build-native-windows.yml'
@@ -14,6 +15,7 @@ on:
       - 'apply_iep_0_4_patch.py'
       - 'v04/**'
       - 'build-payload/**'
+      - 'native/**'
 
 permissions:
   contents: read
