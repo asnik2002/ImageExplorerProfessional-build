@@ -12,6 +12,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: iep-extended-format-thumbnail-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   windows-x64:
     name: Format matrix + 100,000 thumbnails (C / C++20 / Rust / Zig)
@@ -134,11 +138,12 @@ jobs:
           New-Item -ItemType Directory -Force build/format-native | Out-Null
           $langs = @('C','Cpp','Rust','Zig')
           $matrix = @()
+          $formatList = (Resolve-Path 'build/format-files.txt').Path
           foreach ($lang in $langs) {
-            $outDir = "build/format-native/$lang"
+            $outDir = [IO.Path]::GetFullPath("build/format-native/$lang")
             New-Item -ItemType Directory -Force $outDir | Out-Null
             $sw = [Diagnostics.Stopwatch]::StartNew()
-            $output = & "build/IEPThumb-$lang.exe" 'build/format-files.txt' $outDir '1' 2>&1
+            $output = & "build/IEPThumb-$lang.exe" $formatList $outDir '1' 2>&1
             $exitCode = $LASTEXITCODE
             $sw.Stop()
             $text = ($output | Out-String).Trim()
@@ -173,11 +178,12 @@ jobs:
           New-Item -ItemType Directory -Force build/thumb-results | Out-Null
           $langs = @('C','Cpp','Rust','Zig')
           $rows = @()
+          $thumbList = (Resolve-Path 'build/thumb-dataset/files.txt').Path
           foreach ($lang in @('C','Rust','Cpp','Zig')) {
-            $outDir = "build/thumb-results/$lang-1"
+            $outDir = [IO.Path]::GetFullPath("build/thumb-results/$lang-1")
             if (Test-Path $outDir) { Remove-Item $outDir -Recurse -Force }
             $sw = [Diagnostics.Stopwatch]::StartNew()
-            $output = & "build/IEPThumb-$lang.exe" 'build/thumb-dataset/files.txt' $outDir '1' 2>&1
+            $output = & "build/IEPThumb-$lang.exe" $thumbList $outDir '1' 2>&1
             $exitCode = $LASTEXITCODE
             $sw.Stop()
             $backend = ($output | Out-String).Trim()
@@ -189,12 +195,13 @@ jobs:
             $rows += [pscustomobject]@{Language=$lang;Mode='CLI';Workers=1;WallMs=$sw.ElapsedMilliseconds;BackendMs=$(if($elapsedMatch.Success){[int64]$elapsedMatch.Groups[1].Value}else{0});PeakWorkingSetBytes=$(if($peakMatch.Success){[int64]$peakMatch.Groups[1].Value}else{0});OutputFiles=$files.Count;OutputBytes=[int64]$bytes;Status=$(if($pass){'PASS'}else{'FAIL'});UiMaxGapMs=$null;UiTicks=$null}
             if (!$pass) { Write-Warning "$lang one-worker run failed: $backend" }
 
-            $guiOut = "build/thumb-results/$lang-gui8"
-            $uiReport = "build/thumb-results/ui-$lang.json"
+            $guiOut = [IO.Path]::GetFullPath("build/thumb-results/$lang-gui8")
+            $uiReport = [IO.Path]::GetFullPath("build/thumb-results/ui-$lang.json")
             if (Test-Path $guiOut) { Remove-Item $guiOut -Recurse -Force }
             if (Test-Path $uiReport) { Remove-Item $uiReport -Force }
             $sw = [Diagnostics.Stopwatch]::StartNew()
-            $proc = Start-Process -FilePath (Resolve-Path "build/IEPThumb-$lang-GUI.exe").Path -ArgumentList @('build/thumb-dataset/files.txt',$guiOut,'8',$uiReport) -PassThru -Wait
+            $guiExe = (Resolve-Path "build/IEPThumb-$lang-GUI.exe").Path
+            $proc = Start-Process -FilePath $guiExe -ArgumentList @($thumbList,$guiOut,'8',$uiReport) -PassThru -Wait
             $sw.Stop()
             if (!(Test-Path $uiReport)) { throw "$lang GUI heartbeat report missing (exit $($proc.ExitCode))." }
             $ui = Get-Content $uiReport -Raw | ConvertFrom-Json
