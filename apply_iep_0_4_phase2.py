@@ -874,17 +874,25 @@ db += '''
     def find_unique_missing_by_sha256(self, sha256: str) -> dict[str, Any] | None:
         if not sha256: return None
         with self.connection() as conn:
-            rows=conn.execute("SELECT id,path,root,size FROM assets WHERE status='missing' AND sha256=? LIMIT 2",(str(sha256),)).fetchall()
-            return dict(rows[0]) if len(rows)==1 else None
+            rows=conn.execute("SELECT id,path,root,size,status FROM assets WHERE status IN ('missing','ok') AND sha256=? LIMIT 10",(str(sha256),)).fetchall()
+        candidates=[]
+        for row in rows:
+            item=dict(row)
+            if item.get("status")=="missing" or not Path(item.get("path","")).exists(): candidates.append(item)
+        return candidates[0] if len(candidates)==1 else None
 
     def relink_missing_asset(self, asset_id: int, new_path: str, new_root: str, size: int, mtime_ns: int) -> None:
         with self.connection() as conn:
             conn.execute(
                 """UPDATE assets SET path=?,root=?,name=?,extension=?,size=?,mtime_ns=?,status='ok',
                    error=NULL,indexed_at=CURRENT_TIMESTAMP,last_seen=CURRENT_TIMESTAMP
-                   WHERE id=? AND status='missing'""",
+                   WHERE id=?""",
                 (str(new_path),str(new_root),Path(new_path).name,Path(new_path).suffix.lower(),int(size),int(mtime_ns),int(asset_id))
             )
+
+    def mark_asset_missing(self, asset_id: int) -> None:
+        with self.connection() as conn:
+            conn.execute("UPDATE assets SET status='missing',error='Файл удалён или перемещён пользователем' WHERE id=?",(int(asset_id),))
 '''
 write("iep/db.py",db)
 
