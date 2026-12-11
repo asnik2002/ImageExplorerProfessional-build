@@ -37,7 +37,7 @@ jobs:
           host: 'windows'
           target: 'desktop'
           arch: 'win64_msvc2022_64'
-          archives: 'qtimageformats'
+          archives: 'qtbase qtsvg qtimageformats'
           cache: true
 
       - name: Bootstrap pinned vcpkg baseline
@@ -119,6 +119,10 @@ jobs:
           & $deploy --release --no-translations --compiler-runtime --dir $stage (Join-Path $stage 'ImageExplorerProfessional.exe')
           if ($LASTEXITCODE -ne 0) { throw 'windeployqt deployment failed.' }
           $imagePluginDir = Join-Path $stage 'imageformats'
+          $sourceImagePluginDir = Join-Path $env:QT_ROOT_DIR 'plugins/imageformats'
+          if (!(Test-Path $sourceImagePluginDir)) { throw "Qt imageformats plugin directory is missing: $sourceImagePluginDir" }
+          New-Item -ItemType Directory -Force $imagePluginDir | Out-Null
+          Copy-Item -Path (Join-Path $sourceImagePluginDir '*.dll') -Destination $imagePluginDir -Force
           foreach ($plugin in @('qtiff.dll', 'qwebp.dll')) {
             $pluginPath = Join-Path $imagePluginDir $plugin
             if (!(Test-Path $pluginPath)) { throw "Required Qt image format plugin is missing from deployment: $pluginPath" }
