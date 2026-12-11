@@ -21,6 +21,8 @@ private slots:
     void imageProbeAndPreview();
     void corruptImageIsRejected();
     void scannerFindsNestedImages();
+    void scannerHonorsCancellation();
+    void sqliteFts5FeatureIsAvailable();
     void databaseCreatesAndPersistsAssets();
     void databaseMigratesLegacyRowsWithoutDroppingData();
     void verifiedCopyPreservesOriginalAndRejectsOverwrite();
@@ -68,6 +70,11 @@ void NativeCoreTests::scannerFindsNestedImages() {
     image.fill(Qt::red);
     QVERIFY(image.save(QDir(root).filePath(QStringLiteral("one.png")), "PNG"));
     QVERIFY(image.save(QDir(root).filePath(QStringLiteral("nested/two.png")), "PNG"));
+    QVERIFY(image.save(QDir(root).filePath(QStringLiteral("three.jpg")), "JPEG"));
+    QFile corruptFile(QDir(root).filePath(QStringLiteral("corrupt.png")));
+    QVERIFY(corruptFile.open(QIODevice::WriteOnly));
+    corruptFile.write("truncated image");
+    corruptFile.close();
     QFile textFile(QDir(root).filePath(QStringLiteral("readme.txt")));
     QVERIFY(textFile.open(QIODevice::WriteOnly));
     textFile.write("not an image");
@@ -80,10 +87,33 @@ void NativeCoreTests::scannerFindsNestedImages() {
             ++handled;
             return ImageDecoder::probe(path).ok;
         });
-    QCOMPARE(summary.candidateImages, std::uint64_t(2));
-    QCOMPARE(summary.indexedImages, std::uint64_t(2));
-    QCOMPARE(handled, std::uint64_t(2));
-    QCOMPARE(summary.errors, std::uint64_t(0));
+    QCOMPARE(summary.candidateImages, std::uint64_t(4));
+    QCOMPARE(summary.indexedImages, std::uint64_t(3));
+    QCOMPARE(handled, std::uint64_t(4));
+    QCOMPARE(summary.errors, std::uint64_t(1));
+}
+
+void NativeCoreTests::scannerHonorsCancellation() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    std::atomic_bool cancel{true};
+    FileScanner scanner;
+    const auto summary = scanner.scan(std::filesystem::path(temporary.path().toStdWString()),
+        [](const std::filesystem::path&) { return true; }, &cancel);
+    QVERIFY(summary.cancelled);
+    QCOMPARE(summary.candidateImages, std::uint64_t(0));
+}
+
+void NativeCoreTests::sqliteFts5FeatureIsAvailable() {
+    sqlite3* database = nullptr;
+    QCOMPARE(sqlite3_open(":memory:", &database), SQLITE_OK);
+    char* error = nullptr;
+    const int result = sqlite3_exec(database,
+        "CREATE VIRTUAL TABLE fts_probe USING fts5(text);", nullptr, nullptr, &error);
+    if (result != SQLITE_OK && error != nullptr) qWarning("%s", error);
+    sqlite3_free(error);
+    sqlite3_close(database);
+    QCOMPARE(result, SQLITE_OK);
 }
 
 void NativeCoreTests::databaseCreatesAndPersistsAssets() {
@@ -136,6 +166,9 @@ void NativeCoreTests::databaseMigratesLegacyRowsWithoutDroppingData() {
     const auto rows = database.listAssets();
     QCOMPARE(rows.size(), std::size_t(1));
     QCOMPARE(QString::fromStdString(rows.front().pathUtf8), QStringLiteral("C:/Legacy/old.png"));
+    const auto backups = QDir(temporary.path()).entryList(
+        {QStringLiteral("legacy.sqlite3.pre_cpp20_*.bak")}, QDir::Files);
+    QVERIFY2(!backups.isEmpty(), "Pre-migration backup was not created.");
 }
 
 void NativeCoreTests::verifiedCopyPreservesOriginalAndRejectsOverwrite() {
