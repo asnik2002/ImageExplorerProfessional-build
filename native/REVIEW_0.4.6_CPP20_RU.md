@@ -54,11 +54,11 @@
 - Eight concurrent atomic writers: one winner, no overwrite or partial payload.
 - Volatile session journal timestamp, capacity, clear and no-persistence behavior.
 - OCR English/Russian synthetic-text recognition, invalid DPI/pixel-limit rejection, FTS phrase escaping, stale-index filtering and catalog ID/mtime roles.
-- OCR synthetic fixtures use a built-in 5×7 bitmap glyph set, avoiding a dependency on Arial or an installed desktop font in headless CI.
+- OCR synthetic fixtures use a pre-rendered English/Russian PNG fixtures, avoiding a dependency on Arial or an installed desktop font in headless CI.
 
 ## OCR package review — 2026-12-11
 
-Static review covered the Tesseract engine, database migration/FTS triggers, OCR UI worker, catalog metadata roles, and source timestamp validation. The first C++20 run on the OCR-core commit exposed a test-only C++23 API use (`std::string::contains`); it was replaced with `find`. The application and OCR engine compiled in that run. The QtTest OCR case then failed because the headless runner had no usable Arial/Qt font directory; the OCR engine itself initialized and returned a result, but the generated text image was blank/unreadable. The test and EXE smoke fixtures now use a built-in 5×7 bitmap glyph set and no longer depend on system fonts. The corrected native build/test/deploy/smoke run is still pending.
+Static review covered the Tesseract engine, database migration/FTS triggers, OCR UI worker, catalog metadata roles, and source timestamp validation. The first C++20 run on the OCR-core commit exposed a test-only C++23 API use (`std::string::contains`); it was replaced with `find`. The application and OCR engine compiled in that run. The QtTest OCR case then failed because the headless runner had no usable Arial/Qt font directory; the OCR engine itself initialized and returned a result, but the generated text image was blank/unreadable. The test and EXE smoke fixtures now use a pre-rendered English/Russian PNG fixtures and no longer depend on system fonts. The corrected native build/test/deploy/smoke run is still pending.
 
 Known residual risks:
 - The OCR UI currently recognizes one selected image at a time; no batch queue/progress/cancel UI yet.

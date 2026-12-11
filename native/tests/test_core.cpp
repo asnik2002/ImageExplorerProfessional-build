@@ -4,7 +4,6 @@
 #include "iep/core/ImageDecoder.h"
 #include "iep/core/PreviewCache.h"
 #include "iep/core/OcrEngine.h"
-#include "iep/core/OcrBitmapFixture.h"
 #include "iep/core/SafeFileOps.h"
 #include "iep/core/SessionJournal.h"
 
@@ -514,27 +513,24 @@ void NativeCoreTests::ocrEngineRecognizesEnglishAndRussianText() {
              engine.lastError().c_str());
     QCOMPARE(engine.languages(), std::string("eng+rus"));
 
-    QTemporaryDir temporary;
-    QVERIFY(temporary.isValid());
-
     OcrOptions options;
     options.dpi = 300;
     options.pageSegMode = 7;
 
-    QImage english(1200, 180, QImage::Format_RGB32);
-    iep::core::test::drawBitmapText(english, QStringLiteral("IMAGE 12345"));
-    const QString englishPath = QDir(temporary.path()).filePath(QStringLiteral("iep_ocr_english_test.png"));
-    QVERIFY(english.save(englishPath, "PNG"));
-    const auto englishResult = engine.recognizeFile(std::filesystem::path(englishPath.toStdWString()), options);
+    const QString englishPath = QFINDTESTDATA("tests/fixtures/ocr_en.png");
+    QVERIFY2(!englishPath.isEmpty(), "English OCR fixture was not found.");
+    const auto englishResult = engine.recognizeFile(
+        std::filesystem::path(englishPath.toStdWString()), options);
     QVERIFY2(englishResult.ok, englishResult.error.c_str());
     const QString englishText = QString::fromUtf8(englishResult.text.c_str());
     QVERIFY(englishText.contains(QStringLiteral("IMAGE")));
     QVERIFY(englishText.contains(QStringLiteral("12345")));
     QVERIFY(!englishResult.regions.empty());
 
-    QImage russian(1200, 180, QImage::Format_RGB32);
-    iep::core::test::drawBitmapText(russian, QStringLiteral("ПРИВЕТ МИР"));
-    const auto russianResult = engine.recognize(russian, options);
+    const QString russianPath = QFINDTESTDATA("tests/fixtures/ocr_ru.png");
+    QVERIFY2(!russianPath.isEmpty(), "Russian OCR fixture was not found.");
+    const auto russianResult = engine.recognizeFile(
+        std::filesystem::path(russianPath.toStdWString()), options);
     QVERIFY2(russianResult.ok, russianResult.error.c_str());
     const QString russianText = QString::fromUtf8(russianResult.text.c_str());
     QVERIFY(russianText.contains(QStringLiteral("ПРИВЕТ")) ||
@@ -543,13 +539,15 @@ void NativeCoreTests::ocrEngineRecognizesEnglishAndRussianText() {
 
     OcrOptions invalidOptions = options;
     invalidOptions.dpi = 40;
-    const auto invalidResult = engine.recognize(russian, invalidOptions);
+    const auto invalidResult = engine.recognizeFile(
+        std::filesystem::path(russianPath.toStdWString()), invalidOptions);
     QVERIFY(!invalidResult.ok);
     QVERIFY(!invalidResult.error.empty());
 
     invalidOptions = options;
     invalidOptions.maxPixels = 0;
-    const auto invalidPixelLimit = engine.recognize(russian, invalidOptions);
+    const auto invalidPixelLimit = engine.recognizeFile(
+        std::filesystem::path(englishPath.toStdWString()), invalidOptions);
     QVERIFY(!invalidPixelLimit.ok);
 }
 

@@ -149,6 +149,12 @@ jobs:
             throw 'Offline OCR traineddata files are missing from the build output.'
           }
           Copy-Item -Path $tessdataSource -Destination (Join-Path $stage 'tessdata') -Recurse -Force
+          $ocrSmokeDir = Join-Path $stage 'ocr-smoke'
+          New-Item -ItemType Directory -Force $ocrSmokeDir | Out-Null
+          $ocrSmokeFixture = Join-Path $env:GITHUB_WORKSPACE 'native/tests/fixtures/ocr_en.png'
+          if (!(Test-Path $ocrSmokeFixture)) { throw "OCR smoke fixture is missing: $ocrSmokeFixture" }
+          Copy-Item -LiteralPath $ocrSmokeFixture -Destination (Join-Path $ocrSmokeDir 'ocr_en.png') -Force
+
           $imagePluginDir = Join-Path $stage 'imageformats'
           $sourceImagePluginDir = Join-Path $env:QT_ROOT_DIR 'plugins/imageformats'
           if (!(Test-Path $sourceImagePluginDir)) { throw "Qt imageformats plugin directory is missing: $sourceImagePluginDir" }
@@ -257,6 +263,7 @@ jobs:
             ocrEngineSmokeTest = 'PASS'
             exeSizeBytes = $exeSize
             exeSha256 = $exeHash
+            ocrSmokeFixtureSha256 = (Get-FileHash 'dist/native/ocr-smoke/ocr_en.png' -Algorithm SHA256).Hash.ToLower()
           }
           $manifest | ConvertTo-Json -Depth 5 | Set-Content 'dist/native/BUILD_MANIFEST.json' -Encoding utf8
 
