@@ -25,7 +25,9 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QTextBrowser, QLineEdit, QLabel, QPushButton, QCheckBox,
     QComboBox, QSpinBox, QDoubleSpinBox, QDialogButtonBox, QFileDialog,
     QMessageBox, QTableWidget, QTableWidgetItem, QHeaderView, QMenu,
-    QInputDialog, QToolButton, QStyle, QAbstractItemView, QGroupBox
+    QInputDialog, QToolButton, QStyle, QAbstractItemView, QGroupBox,
+    QGridLayout, QProgressBar, QSlider, QGraphicsView, QGraphicsScene,
+    QGraphicsPixmapItem, QScrollBar
 )
 
 from . import __version__
@@ -33,6 +35,7 @@ from .config import APP_NAME, DATA_DIR, EXPORT_DIR, THUMB_DIR
 from .native_app import DB
 from .native_ui_v03 import MainWindow as MainWindowV03
 from .ocr import recognize_image, OcrUnavailableError
+from .p1_tools import create_contact_sheet, process_batch
 
 
 HELP_TOPICS = [
@@ -707,6 +710,342 @@ class HelpDialog(QDialog):
                 visible = not needle or needle in child.text(0).casefold() or needle in str(child.data(0, Qt.ItemDataRole.UserRole)).casefold()
                 child.setHidden(not visible); any_child = any_child or visible
             parent.setHidden(not (visible_parent or any_child))
+
+
+
+
+class BatchWorker(QThread):
+    progress = Signal(int, int, str, str)
+    finished_result = Signal(dict)
+    failed = Signal(str)
+
+    def __init__(self, paths, output_dir, options):
+        super().__init__()
+        self.paths = list(paths)
+        self.output_dir = output_dir
+        self.options = dict(options)
+        self.cancel_event = threading.Event()
+
+    def cancel(self):
+        self.cancel_event.set()
+
+    def run(self):
+        try:
+            result = process_batch(
+                self.paths, self.output_dir, self.options,
+                cancel_event=self.cancel_event,
+                progress=lambda current, total, name, message:
+                    self.progress.emit(current, total, name, message),
+            )
+            self.finished_result.emit(result)
+        except Exception as exc:
+            self.failed.emit(f"{exc}\n{traceback.format_exc(limit=5)}")
+
+
+class BatchProcessingDialog(QDialog):
+    def __init__(self, paths: list[str], settings, parent=None):
+        super().__init__(parent)
+        self.paths = list(paths)
+        self.settings = settings
+        self.worker = None
+        self.setWindowTitle("Пакетная обработка изображений")
+        self.resize(720, 640)
+        root = QVBoxLayout(self)
+        root.addWidget(QLabel(f"Изображений в очереди: {len(self.paths)}"))
+        form = QFormLayout()
+        self.output_edit = QLineEdit(str(settings.value("batch_output_dir", str(EXPORT_DIR / "batch"))))
+        browse = QPushButton("Обзор…")
+        browse.clicked.connect(self._browse_output)
+        output_row = QHBoxLayout(); output_row.addWidget(self.output_edit, 1); output_row.addWidget(browse)
+        output_widget = QWidget(); output_widget.setLayout(output_row)
+        form.addRow("Папка результата", output_widget)
+        self.format_combo = QComboBox()
+        for label, value in [("Оригинальный формат", "ORIGINAL"), ("PNG", "PNG"), ("JPEG", "JPEG"), ("WebP", "WEBP"), ("TIFF", "TIFF"), ("BMP", "BMP")]:
+            self.format_combo.addItem(label, value)
+        form.addRow("Формат", self.format_combo)
+        self.width_box = QSpinBox(); self.width_box.setRange(0, 30000); self.width_box.setSpecialValueText("Без ограничения"); self.width_box.setValue(0)
+        self.height_box = QSpinBox(); self.height_box.setRange(0, 30000); self.height_box.setSpecialValueText("Без ограничения"); self.height_box.setValue(0)
+        size_row = QHBoxLayout(); size_row.addWidget(QLabel("Ширина")); size_row.addWidget(self.width_box); size_row.addWidget(QLabel("Высота")); size_row.addWidget(self.height_box)
+        size_widget = QWidget(); size_widget.setLayout(size_row)
+        form.addRow("Максимальный размер", size_widget)
+        self.rotate_combo = QComboBox()
+        for value in (0, 90, 180, 270): self.rotate_combo.addItem(f"{value}°", value)
+        form.addRow("Поворот", self.rotate_combo)
+        self.flip_h = QCheckBox("По горизонтали")
+        self.flip_v = QCheckBox("По вертикали")
+        self.autocontrast = QCheckBox("Автоконтраст")
+        self.grayscale = QCheckBox("Чёрно-белое")
+        self.preserve_exif = QCheckBox("Сохранять EXIF, если формат поддерживает")
+        self.preserve_exif.setChecked(True)
+        for widget in (self.flip_h, self.flip_v, self.autocontrast, self.grayscale, self.preserve_exif):
+            form.addRow("", widget)
+        self.quality = QSpinBox(); self.quality.setRange(1, 100); self.quality.setValue(92)
+        form.addRow("Качество JPEG/WebP", self.quality)
+        self.watermark = QLineEdit(); self.watermark.setPlaceholderText("Необязательно")
+        form.addRow("Водяной знак", self.watermark)
+        self.rename_template = QLineEdit("{name}_{index}")
+        form.addRow("Шаблон имени", self.rename_template)
+        root.addLayout(form)
+        self.progress_bar = QProgressBar(); self.progress_bar.setRange(0, max(1, len(self.paths)))
+        root.addWidget(self.progress_bar)
+        self.status = QLabel("Оригиналы не изменяются. Результаты будут сохранены в отдельной папке.")
+        self.status.setWordWrap(True)
+        root.addWidget(self.status)
+        buttons = QHBoxLayout()
+        self.start_button = QPushButton("Запустить")
+        self.start_button.clicked.connect(self.start_batch)
+        buttons.addWidget(self.start_button)
+        self.cancel_button = QPushButton("Отмена")
+        self.cancel_button.clicked.connect(self.cancel_batch)
+        buttons.addWidget(self.cancel_button)
+        close = QPushButton("Закрыть")
+        close.clicked.connect(self.reject)
+        buttons.addWidget(close)
+        root.addLayout(buttons)
+
+    def _browse_output(self):
+        folder = QFileDialog.getExistingDirectory(self, "Папка результата", self.output_edit.text())
+        if folder: self.output_edit.setText(folder)
+
+    def start_batch(self):
+        if not self.paths:
+            QMessageBox.information(self, APP_NAME, "Очередь пуста.")
+            return
+        output = self.output_edit.text().strip()
+        if not output:
+            QMessageBox.warning(self, APP_NAME, "Укажите папку результата.")
+            return
+        options = {
+            "format": self.format_combo.currentData(),
+            "quality": self.quality.value(),
+            "width": self.width_box.value(),
+            "height": self.height_box.value(),
+            "rotate": self.rotate_combo.currentData(),
+            "flip_h": self.flip_h.isChecked(),
+            "flip_v": self.flip_v.isChecked(),
+            "autocontrast": self.autocontrast.isChecked(),
+            "grayscale": self.grayscale.isChecked(),
+            "preserve_exif": self.preserve_exif.isChecked(),
+            "watermark": self.watermark.text(),
+            "rename_template": self.rename_template.text().strip() or "{name}_{index}",
+        }
+        self.settings.setValue("batch_output_dir", output)
+        self.start_button.setEnabled(False)
+        self.worker = BatchWorker(self.paths, output, options)
+        self.worker.progress.connect(self._progress)
+        self.worker.finished_result.connect(self._done)
+        self.worker.failed.connect(self._failed)
+        self.worker.start()
+        self.status.setText("Пакетная обработка выполняется…")
+
+    def _progress(self, current, total, name, message):
+        self.progress_bar.setMaximum(max(1, total))
+        self.progress_bar.setValue(current)
+        self.status.setText(f"{current}/{total}: {name} — {message}")
+
+    def _done(self, result):
+        self.start_button.setEnabled(True)
+        self.status.setText(
+            f"Готово: обработано {result.get('processed', 0)}, "
+            f"ошибок {len(result.get('errors', []))}, отменено {result.get('cancelled', False)}. "
+            f"Папка: {result.get('output_dir', '')}"
+        )
+        QMessageBox.information(self, APP_NAME, self.status.text())
+
+    def _failed(self, message):
+        self.start_button.setEnabled(True)
+        QMessageBox.critical(self, APP_NAME, message)
+
+    def cancel_batch(self):
+        if self.worker and self.worker.isRunning():
+            self.worker.cancel()
+            self.status.setText("Отмена запрошена; текущий файл будет завершён безопасно.")
+
+    def closeEvent(self, event):
+        if self.worker and self.worker.isRunning():
+            self.worker.cancel()
+            self.worker.wait(3000)
+        event.accept()
+
+
+class ContactSheetDialog(QDialog):
+    def __init__(self, paths: list[str], parent=None):
+        super().__init__(parent)
+        self.paths = list(paths)
+        self.setWindowTitle("Создание контактного листа")
+        self.resize(540, 420)
+        root = QVBoxLayout(self)
+        root.addWidget(QLabel(f"Изображений: {len(self.paths)}"))
+        form = QFormLayout()
+        self.columns = QSpinBox(); self.columns.setRange(1, 10); self.columns.setValue(4)
+        self.thumb_width = QSpinBox(); self.thumb_width.setRange(64, 1200); self.thumb_width.setValue(240)
+        self.thumb_height = QSpinBox(); self.thumb_height.setRange(64, 1200); self.thumb_height.setValue(180)
+        self.spacing = QSpinBox(); self.spacing.setRange(0, 100); self.spacing.setValue(16)
+        self.font_size = QSpinBox(); self.font_size.setRange(8, 48); self.font_size.setValue(14)
+        self.labels = QCheckBox("Показывать имена файлов"); self.labels.setChecked(True)
+        form.addRow("Количество столбцов", self.columns)
+        form.addRow("Ширина миниатюры", self.thumb_width)
+        form.addRow("Высота миниатюры", self.thumb_height)
+        form.addRow("Расстояние", self.spacing)
+        form.addRow("Размер подписи", self.font_size)
+        form.addRow("", self.labels)
+        root.addLayout(form)
+        self.output_edit = QLineEdit(str(EXPORT_DIR / "contact_sheet.png"))
+        browse = QPushButton("Обзор…"); browse.clicked.connect(self._browse)
+        row = QHBoxLayout(); row.addWidget(self.output_edit, 1); row.addWidget(browse)
+        widget = QWidget(); widget.setLayout(row)
+        root.addWidget(widget)
+        buttons = QHBoxLayout()
+        create = QPushButton("Создать"); create.clicked.connect(self.create)
+        buttons.addWidget(create)
+        close = QPushButton("Закрыть"); close.clicked.connect(self.reject)
+        buttons.addWidget(close)
+        root.addLayout(buttons)
+
+    def _browse(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Сохранить контактный лист", self.output_edit.text(), "PNG (*.png);;JPEG (*.jpg)")
+        if path: self.output_edit.setText(path)
+
+    def create(self):
+        try:
+            result = create_contact_sheet(
+                self.paths, self.output_edit.text(),
+                columns=self.columns.value(), thumb_width=self.thumb_width.value(),
+                thumb_height=self.thumb_height.value(), spacing=self.spacing.value(),
+                show_labels=self.labels.isChecked(), font_size=self.font_size.value(),
+            )
+            QMessageBox.information(self, APP_NAME, f"Контактный лист создан:\n{result['output']}\nИзображений: {result['created']}\nОшибок: {len(result['errors'])}")
+            self.accept()
+        except Exception as exc:
+            QMessageBox.critical(self, APP_NAME, f"Не удалось создать контактный лист: {exc}")
+
+
+class CompareGraphicsView(QGraphicsView):
+    def __init__(self, owner, scene, parent=None):
+        super().__init__(scene, parent)
+        self.owner = owner
+        self.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
+        self.setBackgroundBrush(QColor("#111827"))
+        self.setMinimumSize(260, 190)
+
+    def wheelEvent(self, event):
+        if event.angleDelta().y() > 0:
+            self.owner.zoom_by(1.15)
+        else:
+            self.owner.zoom_by(1 / 1.15)
+        event.accept()
+
+
+class CompareFourDialog(QDialog):
+    def __init__(self, assets: list[dict[str, Any]], parent=None):
+        super().__init__(parent)
+        self.assets = assets[:4]
+        self.views: list[CompareGraphicsView] = []
+        self.scenes: list[QGraphicsScene] = []
+        self.pixmaps: list[QPixmap] = []
+        self._syncing = False
+        self._zoom = 100
+        self.setWindowTitle("Сравнение изображений — до четырёх")
+        self.resize(1400, 900)
+        root = QVBoxLayout(self)
+        grid_widget = QWidget()
+        grid = QGridLayout(grid_widget)
+        grid.setSpacing(6)
+        for index, asset in enumerate(self.assets):
+            scene = QGraphicsScene(self)
+            scene.setSceneRect(0, 0, 1200, 900)
+            pixmap = QPixmap(asset["path"])
+            if pixmap.isNull():
+                raise ValueError(f"Не удалось открыть изображение: {asset['path']}")
+            pixmap = pixmap.scaled(1100, 800, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            item = scene.addPixmap(pixmap)
+            item.setPos((1200 - pixmap.width()) / 2, (900 - pixmap.height()) / 2)
+            view = CompareGraphicsView(self, scene)
+            view.setToolTip(asset.get("name", Path(asset["path"]).name))
+            grid.addWidget(view, index // 2, index % 2)
+            self.scenes.append(scene); self.pixmaps.append(pixmap); self.views.append(view)
+        root.addWidget(grid_widget, 1)
+        controls = QHBoxLayout()
+        self.sync_pan = QCheckBox("Синхронное перемещение"); self.sync_pan.setChecked(True)
+        controls.addWidget(self.sync_pan)
+        self.sync_zoom = QCheckBox("Синхронный масштаб"); self.sync_zoom.setChecked(True)
+        controls.addWidget(self.sync_zoom)
+        controls.addWidget(QLabel("Масштаб"))
+        self.zoom_slider = QSlider(Qt.Orientation.Horizontal); self.zoom_slider.setRange(25, 400); self.zoom_slider.setValue(100)
+        self.zoom_slider.valueChanged.connect(self._set_zoom_percent)
+        controls.addWidget(self.zoom_slider, 1)
+        self.zoom_label = QLabel("100%"); controls.addWidget(self.zoom_label)
+        root.addLayout(controls)
+        if len(self.assets) >= 2:
+            overlay_row = QHBoxLayout()
+            self.overlay_enabled = QCheckBox("Наложить второе изображение на первое")
+            self.overlay_enabled.toggled.connect(self._toggle_overlay)
+            overlay_row.addWidget(self.overlay_enabled)
+            overlay_row.addWidget(QLabel("Прозрачность"))
+            self.overlay_slider = QSlider(Qt.Orientation.Horizontal); self.overlay_slider.setRange(0, 100); self.overlay_slider.setValue(50)
+            self.overlay_slider.valueChanged.connect(self._set_overlay_opacity)
+            overlay_row.addWidget(self.overlay_slider, 1)
+            root.addLayout(overlay_row)
+            overlay = self.scenes[0].addPixmap(self.pixmaps[1])
+            overlay.setPos((1200 - self.pixmaps[1].width()) / 2, (900 - self.pixmaps[1].height()) / 2)
+            overlay.setZValue(10); overlay.setOpacity(0.5); overlay.setVisible(False)
+            self.overlay_item = overlay
+        else:
+            self.overlay_item = None
+        for view in self.views:
+            view.horizontalScrollBar().valueChanged.connect(lambda value, source=view: self._sync_scroll(source))
+            view.verticalScrollBar().valueChanged.connect(lambda value, source=view: self._sync_scroll(source))
+        close = QPushButton("Закрыть"); close.clicked.connect(self.accept); root.addWidget(close)
+        QTimer.singleShot(0, self._fit_views)
+
+    def _fit_views(self):
+        for view in self.views:
+            view.fitInView(view.scene().sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+
+    def zoom_by(self, factor: float):
+        if not self.sync_zoom.isChecked():
+            targets = [self.views[0]]
+        else:
+            targets = self.views
+        for view in targets:
+            view.scale(factor, factor)
+        self._zoom = max(25, min(400, int(self._zoom * factor)))
+        self._syncing = True
+        self.zoom_slider.blockSignals(True); self.zoom_slider.setValue(self._zoom); self.zoom_slider.blockSignals(False)
+        self.zoom_label.setText(f"{self._zoom}%")
+        self._syncing = False
+
+    def _set_zoom_percent(self, value: int):
+        if self._syncing: return
+        value = max(25, min(400, int(value)))
+        factor = value / max(1, self._zoom)
+        targets = self.views if self.sync_zoom.isChecked() else self.views[:1]
+        for view in targets: view.scale(factor, factor)
+        self._zoom = value
+        self.zoom_label.setText(f"{value}%")
+
+    def _sync_scroll(self, source):
+        if self._syncing or not self.sync_pan.isChecked(): return
+        self._syncing = True
+        h = source.horizontalScrollBar().value()
+        v = source.verticalScrollBar().value()
+        for view in self.views:
+            if view is not source:
+                view.horizontalScrollBar().setValue(h)
+                view.verticalScrollBar().setValue(v)
+        self._syncing = False
+
+    def _toggle_overlay(self, checked: bool):
+        if self.overlay_item:
+            self.overlay_item.setVisible(checked)
+            self._set_overlay_opacity(self.overlay_slider.value())
+
+    def _set_overlay_opacity(self, value: int):
+        if self.overlay_item:
+            self.overlay_item.setOpacity(max(0, min(100, int(value))) / 100.0)
 
 
 class MainWindow(MainWindowV03):
