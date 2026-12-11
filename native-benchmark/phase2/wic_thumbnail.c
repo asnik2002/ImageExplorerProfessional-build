@@ -52,6 +52,38 @@ void iep_thumb_worker_stop(void) {
     }
 }
 
+static int magick_fallback(const wchar_t *input, const wchar_t *output, unsigned max_side) {
+    wchar_t magick[MAX_PATH * 4], command[MAX_PATH * 12];
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    DWORD n = GetEnvironmentVariableW(L"IEP_MAGICK_EXE", magick, (DWORD)(sizeof(magick)/sizeof(magick[0])));
+    DWORD wait_result, exit_code = 1;
+    if (n == 0 || n >= (DWORD)(sizeof(magick)/sizeof(magick[0]))) {
+        wcscpy_s(magick, sizeof(magick)/sizeof(magick[0]), L"magick.exe");
+    }
+    if (swprintf_s(command, sizeof(command)/sizeof(command[0]),
+        L"\\\"%ls\\\" -limit memory 256MiB -limit map 512MiB -limit area 200000000 -limit time 90 \\"%ls\\" -flatten -auto-orient -thumbnail %ux%u> \\"jpeg:%ls\\"",
+        magick, input, max_side, max_side, output) < 0) return 0;
+    ZeroMemory(&si, sizeof(si)); si.cb = sizeof(si);
+    ZeroMemory(&pi, sizeof(pi));
+    if (!CreateProcessW(magick, command, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) return 0;
+    wait_result = WaitForSingleObject(pi.hProcess, 120000);
+    if (wait_result == WAIT_OBJECT_0 && GetExitCodeProcess(pi.hProcess, &exit_code) && exit_code == 0) {
+        DWORD attrs = GetFileAttributesW(output);
+        if (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+            LARGE_INTEGER size; WIN32_FILE_ATTRIBUTE_DATA data;
+            if (GetFileAttributesExW(output, GetFileExInfoStandard, &data)) {
+                size.HighPart = data.nFileSizeHigh; size.LowPart = data.nFileSizeLow;
+                if (size.QuadPart > 0) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); return 1; }
+            }
+        }
+    }
+    if (wait_result == WAIT_TIMEOUT) TerminateProcess(pi.hProcess, 1);
+    CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    DeleteFileW(output);
+    return 0;
+}
+
 int iep_thumb_file_utf8(const char *input_utf8, const char *output_utf8, unsigned max_side) {
     wchar_t input[MAX_PATH * 4], output[MAX_PATH * 4];
     IWICBitmapDecoder *decoder = NULL;
@@ -133,7 +165,10 @@ cleanup:
     if (scaler) IUnknown_Release((IUnknown *)scaler);
     if (frame) IUnknown_Release((IUnknown *)frame);
     if (decoder) IUnknown_Release((IUnknown *)decoder);
-    if (!ok) DeleteFileW(output);
+    if (!ok) {
+        DeleteFileW(output);
+        ok = magick_fallback(input, output, max_side);
+    }
     return ok;
 }
 
