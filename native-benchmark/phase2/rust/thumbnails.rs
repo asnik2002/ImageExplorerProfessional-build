@@ -40,18 +40,18 @@ pub unsafe extern "C" fn benchmark_thumbnails(list_file: *const c_char, out_dir:
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| {
-                if iep_thumb_worker_start() == 0 { failed.fetch_add(1, Ordering::Relaxed); return; }
+                if unsafe { iep_thumb_worker_start() } == 0 { failed.fetch_add(1, Ordering::Relaxed); return; }
                 loop {
                     let index = next.fetch_add(1, Ordering::Relaxed);
                     if index >= paths.len() { break; }
                     let input = match CString::new(paths[index].as_bytes()) { Ok(v) => v, Err(_) => { failed.fetch_add(1, Ordering::Relaxed); continue; } };
                     let target = format!("{}/thumb_{:06}.jpg", output_dir, index);
                     let output = match CString::new(target) { Ok(v) => v, Err(_) => { failed.fetch_add(1, Ordering::Relaxed); continue; } };
-                    if iep_thumb_file_utf8(input.as_ptr(), output.as_ptr(), 128) != 0 {
+                    if unsafe { iep_thumb_file_utf8(input.as_ptr(), output.as_ptr(), 128) } != 0 {
                         completed.fetch_add(1, Ordering::Relaxed);
                     } else { failed.fetch_add(1, Ordering::Relaxed); }
                 }
-                iep_thumb_worker_stop();
+                unsafe { iep_thumb_worker_stop(); }
             });
         }
     });
