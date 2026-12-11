@@ -2,6 +2,7 @@
 #include "iep/core/FileScanner.h"
 #include "iep/core/ImageDecoder.h"
 #include "iep/core/SafeFileOps.h"
+#include "iep/core/SessionJournal.h"
 
 #include <QDir>
 #include <QFile>
@@ -27,6 +28,7 @@ private slots:
     void databaseMigratesLegacyRowsWithoutDroppingData();
     void verifiedCopyPreservesOriginalAndRejectsOverwrite();
     void atomicWriteCreatesNewFile();
+    void sessionJournalIsTimestampedBoundedAndVolatile();
 };
 
 void NativeCoreTests::imageProbeAndPreview() {
@@ -197,6 +199,30 @@ void NativeCoreTests::verifiedCopyPreservesOriginalAndRejectsOverwrite() {
     QFile destination(destinationPath);
     QVERIFY(destination.open(QIODevice::ReadOnly));
     QCOMPARE(destination.readAll(), original);
+}
+
+void NativeCoreTests::sessionJournalIsTimestampedBoundedAndVolatile() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    SessionJournal journal(2);
+    journal.log(QStringLiteral("scan.started"), QStringLiteral("folder-A"));
+    journal.log(QStringLiteral("image.opened"), QStringLiteral("drawing.png"));
+    journal.log(QStringLiteral("preview.failed"), QStringLiteral("decoder error"),
+                 SessionLogLevel::Warning);
+
+    const auto entries = journal.formattedEntries();
+    QCOMPARE(entries.size(), 2);
+    QVERIFY(entries.at(0).contains(QStringLiteral("[INFO]")));
+    QVERIFY(entries.at(0).contains(QStringLiteral("image.opened")));
+    QVERIFY(entries.at(1).contains(QStringLiteral("[WARN]")));
+    QVERIFY(entries.at(1).contains(QStringLiteral("preview.failed")));
+    QVERIFY(entries.at(1).contains(QChar('T')));
+    QCOMPARE(journal.size(), std::size_t(2));
+    QCOMPARE(QDir(temporary.path()).entryList(QDir::Files).size(), 0);
+
+    journal.clear();
+    QCOMPARE(journal.size(), std::size_t(0));
+    QVERIFY(journal.formattedEntries().isEmpty());
 }
 
 void NativeCoreTests::atomicWriteCreatesNewFile() {
