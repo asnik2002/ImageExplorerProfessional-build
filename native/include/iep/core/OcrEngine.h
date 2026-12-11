@@ -17,7 +17,7 @@ namespace iep::core {
 
 struct OcrOptions {
     int dpi{300};
-    int pageSegMode{7}; // Tesseract PSM_SINGLE_LINE
+    int pageSegMode{3}; // Tesseract PSM_AUTO for mixed-layout images
     std::uint64_t maxPixels{12'000'000};
     bool collectWordRegions{true};
 };

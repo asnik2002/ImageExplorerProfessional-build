@@ -286,6 +286,7 @@ void NativeCoreTests::recognitionResultsPersistAndSearch() {
     asset.nameUtf8 = "recognition.png";
     asset.extension = ".png";
     asset.format = "png";
+    asset.mtimeNs = 1234;
     QVERIFY2(database.upsertAsset(asset), database.lastError().c_str());
     const auto stored = database.listAssetsAfterId(0, 10);
     QCOMPARE(stored.size(), std::size_t(1));
@@ -305,7 +306,8 @@ void NativeCoreTests::recognitionResultsPersistAndSearch() {
     auto results = database.searchRecognition("professional");
     QCOMPARE(results.size(), std::size_t(1));
     QCOMPARE(results.front().assetId, stored.front().id);
-    QVERIFY(results.front().snippet.contains("[professional]"));
+    QCOMPARE(results.front().sourceMtimeNs, std::int64_t(1234));
+    QVERIFY(results.front().snippet.find("[professional]") != std::string::npos);
 
     region.text = "replacement";
     QVERIFY2(database.saveRecognition(stored.front().id, 1234, "Tesseract 5.5.5",
@@ -315,6 +317,17 @@ void NativeCoreTests::recognitionResultsPersistAndSearch() {
     results = database.searchRecognition("replacement");
     QCOMPARE(results.size(), std::size_t(1));
     QCOMPARE(results.front().nameUtf8, std::string("recognition.png"));
+    QVERIFY(database.searchRecognition("replacement\" OR *").empty());
+    QVERIFY(database.lastError().empty());
+
+    asset.mtimeNs = 5678;
+    QVERIFY2(database.upsertAsset(asset), database.lastError().c_str());
+    QVERIFY(database.searchRecognition("replacement").empty());
+    QVERIFY(!database.saveRecognition(stored.front().id, 1234, "Tesseract 5.5.5",
+        "eng+rus", "{}", "Stale OCR result", "{}", {}));
+    QVERIFY2(database.saveRecognition(stored.front().id, 5678, "Tesseract 5.5.5",
+        "eng+rus", "{}", "Fresh OCR result", "{}", {}), database.lastError().c_str());
+    QCOMPARE(database.searchRecognition("fresh").size(), std::size_t(1));
 }
 
 void NativeCoreTests::databaseV2MigrationRebuildsRecognitionFts() {
@@ -332,6 +345,7 @@ void NativeCoreTests::databaseV2MigrationRebuildsRecognitionFts() {
         asset.nameUtf8 = "legacy.png";
         asset.extension = ".png";
         asset.format = "png";
+        asset.mtimeNs = 4567;
         QVERIFY(database.upsertAsset(asset));
         const auto stored = database.listAssetsAfterId(0, 10);
         QCOMPARE(stored.size(), std::size_t(1));
@@ -536,6 +550,17 @@ void NativeCoreTests::ocrEngineRecognizesEnglishAndRussianText() {
     QVERIFY(russianText.contains(QStringLiteral("ПРИВЕТ")) ||
             russianText.contains(QStringLiteral("МИР")));
     QVERIFY(russianResult.meanConfidence > 40);
+
+    OcrOptions invalidOptions = options;
+    invalidOptions.dpi = 40;
+    const auto invalidResult = engine.recognize(russian, invalidOptions);
+    QVERIFY(!invalidResult.ok);
+    QVERIFY(!invalidResult.error.empty());
+
+    invalidOptions = options;
+    invalidOptions.maxPixels = 0;
+    const auto invalidPixelLimit = engine.recognize(russian, invalidOptions);
+    QVERIFY(!invalidPixelLimit.ok);
 }
 
 void NativeCoreTests::previewCacheEvictsLeastRecentlyUsedEntry() {

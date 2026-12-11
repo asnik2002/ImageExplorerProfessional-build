@@ -25,6 +25,7 @@ struct RecognitionRegionRecord {
 struct RecognitionSearchResult {
     std::int64_t resultId{0};
     std::int64_t assetId{0};
+    std::int64_t sourceMtimeNs{0};
     std::string pathUtf8;
     std::string nameUtf8;
     std::string snippet;
