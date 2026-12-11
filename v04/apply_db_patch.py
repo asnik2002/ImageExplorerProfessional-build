@@ -51,15 +51,13 @@ def apply(project: Path) -> None:
 """,
         "DB migration backup hook",
     )
-    text = replace_once(
-        text,
-        """                CREATE TABLE IF NOT EXISTS app_settings (
+
+    schema_old = """                CREATE TABLE IF NOT EXISTS app_settings (
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
                 );
                 """
-,
-        """                CREATE TABLE IF NOT EXISTS app_settings (
+    schema_new = """                CREATE TABLE IF NOT EXISTS app_settings (
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
                 );
@@ -109,13 +107,9 @@ def apply(project: Path) -> None:
                 );
                 PRAGMA user_version=1;
                 """
-,
-        "DB schema migration v1",
-    )
-    text = replace_once(
-        text,
-        "    def set_setting(self, key: str, value: str) -> None:\n",
-        """    def find_missing_by_sha256(self, sha256: str, size: int) -> dict[str, Any] | None:
+    text = replace_once(text, schema_old, schema_new, "DB schema migration v1")
+
+    methods_new = r'''    def find_missing_by_sha256(self, sha256: str, size: int) -> dict[str, Any] | None:
         if not sha256:
             return None
         with self.connection() as conn:
@@ -135,18 +129,13 @@ def apply(project: Path) -> None:
                 (int(asset_id), int(source_mtime_ns), str(language), options_json),
             )
             cur = conn.execute(
-                """INSERT INTO recognition_results
-                   (asset_id,source_mtime_ns,engine,language,options_json,text,metrics_json)
-                   VALUES(?,?,?,?,?,?,?)""",
+                "INSERT INTO recognition_results (asset_id,source_mtime_ns,engine,language,options_json,text,metrics_json) VALUES(?,?,?,?,?,?,?)",
                 (int(asset_id), int(source_mtime_ns), str(engine), str(language), options_json,
                  str(text_value), json.dumps(metrics, ensure_ascii=False, default=str)),
             )
             result_id = int(cur.lastrowid)
             conn.executemany(
-                """INSERT INTO recognition_regions
-                   (result_id,ordinal,text,confidence,left_px,top_px,width_px,height_px,
-                    block_num,par_num,line_num,word_num)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                "INSERT INTO recognition_regions (result_id,ordinal,text,confidence,left_px,top_px,width_px,height_px,block_num,par_num,line_num,word_num) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                 [
                     (result_id, index, str(region.get("text", "")), float(region.get("confidence", 0)),
                      int(region.get("left", 0)), int(region.get("top", 0)),
@@ -161,9 +150,7 @@ def apply(project: Path) -> None:
     def get_recognition_result(self, asset_id: int, source_mtime_ns: int, language: str = "") -> dict[str, Any] | None:
         with self.connection() as conn:
             row = conn.execute(
-                """SELECT * FROM recognition_results
-                   WHERE asset_id=? AND source_mtime_ns=? AND (?='' OR language=?)
-                   ORDER BY created_at DESC,id DESC LIMIT 1""",
+                "SELECT * FROM recognition_results WHERE asset_id=? AND source_mtime_ns=? AND (?='' OR language=?) ORDER BY created_at DESC,id DESC LIMIT 1",
                 (int(asset_id), int(source_mtime_ns), str(language), str(language)),
             ).fetchone()
             if not row:
@@ -185,9 +172,7 @@ def apply(project: Path) -> None:
         needle = f"%{text}%"
         with self.connection() as conn:
             rows = conn.execute(
-                """SELECT DISTINCT a.* FROM assets a JOIN recognition_results r ON r.asset_id=a.id
-                   WHERE a.status='ok' AND r.source_mtime_ns=a.mtime_ns AND r.text LIKE ?
-                   ORDER BY a.name COLLATE NOCASE LIMIT ?""",
+                "SELECT DISTINCT a.* FROM assets a JOIN recognition_results r ON r.asset_id=a.id WHERE a.status='ok' AND r.source_mtime_ns=a.mtime_ns AND r.text LIKE ? ORDER BY a.name COLLATE NOCASE LIMIT ?",
                 (needle, max(1, min(int(limit), 5000))),
             ).fetchall()
             return [dict(row) for row in rows]
@@ -212,13 +197,7 @@ def apply(project: Path) -> None:
                 current[key] = value
         with self.connection() as conn:
             conn.execute(
-                """INSERT INTO asset_annotations
-                   (asset_id,favorite,rating,color_label,tags_json,albums_json,updated_at)
-                   VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP)
-                   ON CONFLICT(asset_id) DO UPDATE SET
-                   favorite=excluded.favorite,rating=excluded.rating,
-                   color_label=excluded.color_label,tags_json=excluded.tags_json,
-                   albums_json=excluded.albums_json,updated_at=CURRENT_TIMESTAMP""",
+                "INSERT INTO asset_annotations (asset_id,favorite,rating,color_label,tags_json,albums_json,updated_at) VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(asset_id) DO UPDATE SET favorite=excluded.favorite,rating=excluded.rating,color_label=excluded.color_label,tags_json=excluded.tags_json,albums_json=excluded.albums_json,updated_at=CURRENT_TIMESTAMP",
                 (int(asset_id), int(bool(current.get("favorite"))), current.get("rating"),
                  str(current.get("color_label", "")),
                  json.dumps(current.get("tags", []), ensure_ascii=False),
@@ -226,20 +205,23 @@ def apply(project: Path) -> None:
             )
 
     def set_setting(self, key: str, value: str) -> None:
-""",
-        "DB persistence methods",
-    )
+'''
     text = replace_once(
         text,
-        """        if search:
+        "    def set_setting(self, key: str, value: str) -> None:\n",
+        methods_new,
+        "DB persistence methods",
+    )
+
+    list_old = """        if search:
             where.append("(name LIKE ? OR path LIKE ? OR format LIKE ? OR metadata_json LIKE ?)")
             q = f"%{search}%"
             params.extend([q, q, q, q])
         if root:
             where.append("(root=? OR path LIKE ?)")
             params.extend([root, root.rstrip("/\\\\") + "%"])
-""",
-        """        if search:
+"""
+    list_new = """        if search:
             where.append("(name LIKE ? OR path LIKE ? OR format LIKE ? OR metadata_json LIKE ? OR EXISTS (SELECT 1 FROM recognition_results rr WHERE rr.asset_id=assets.id AND rr.source_mtime_ns=assets.mtime_ns AND rr.text LIKE ?))")
             q = f"%{search}%"
             params.extend([q, q, q, q, q])
@@ -247,31 +229,26 @@ def apply(project: Path) -> None:
             prefix = root.rstrip("/\\\\") + str(Path(root).anchor[-1:] or "/")
             where.append("(root=? OR substr(path,1,?)=?)")
             params.extend([root, len(prefix), prefix])
-""",
-        "DB search/root boundary",
-    )
-    text = replace_once(
-        text,
-        """            if root:
+"""
+    text = replace_once(text, list_old, list_new, "DB search/root boundary")
+
+    all_old = """            if root:
                 rows = conn.execute("SELECT * FROM assets WHERE status='ok' AND (root=? OR path LIKE ?) ORDER BY id", (root, root.rstrip("/\\\\") + "%")).fetchall()
-""",
-        """            if root:
+"""
+    all_new = """            if root:
                 prefix = root.rstrip("/\\\\") + str(Path(root).anchor[-1:] or "/")
                 rows = conn.execute(
                     "SELECT * FROM assets WHERE status='ok' AND (root=? OR substr(path,1,?)=?) ORDER BY id",
                     (root, len(prefix), prefix),
                 ).fetchall()
-""",
-        "DB all-assets root boundary",
-    )
-    text = replace_once(
-        text,
-        """            conn.execute("UPDATE assets SET path=?,root=?,name=?,extension=?,indexed_at=CURRENT_TIMESTAMP WHERE id=?", (new_path, new_root, Path(new_path).name, Path(new_path).suffix.lower(), asset_id))
-""",
-        """            conn.execute("UPDATE assets SET path=?,root=?,name=?,extension=?,status='ok',error=NULL,indexed_at=CURRENT_TIMESTAMP,last_seen=CURRENT_TIMESTAMP WHERE id=?", (new_path, new_root, Path(new_path).name, Path(new_path).suffix.lower(), asset_id))
-""",
-        "DB path update",
-    )
+"""
+    text = replace_once(text, all_old, all_new, "DB all-assets root boundary")
+
+    path_old = """            conn.execute("UPDATE assets SET path=?,root=?,name=?,extension=?,indexed_at=CURRENT_TIMESTAMP WHERE id=?", (new_path, new_root, Path(new_path).name, Path(new_path).suffix.lower(), asset_id))
+"""
+    path_new = """            conn.execute("UPDATE assets SET path=?,root=?,name=?,extension=?,status='ok',error=NULL,indexed_at=CURRENT_TIMESTAMP,last_seen=CURRENT_TIMESTAMP WHERE id=?", (new_path, new_root, Path(new_path).name, Path(new_path).suffix.lower(), asset_id))
+"""
+    text = replace_once(text, path_old, path_new, "DB path update")
     db_path.write_text(text, encoding="utf-8")
 
     scanner_path = project / "iep" / "scanner.py"
@@ -306,13 +283,5 @@ def apply(project: Path) -> None:
     )
     (project / "run.py").write_text(
         "from iep.native_ui_v04 import main\n\nif __name__ == '__main__':\n    raise SystemExit(main())\n",
-        encoding="utf-8",
-    )
-    (project / "iep" / "native_ui_v04.py").write_text(
-        (Path(__file__).resolve().parent / "iep" / "native_ui_v04.py").read_text(encoding="utf-8"),
-        encoding="utf-8",
-    )
-    (project / "iep" / "ocr.py").write_text(
-        (Path(__file__).resolve().parent / "iep" / "ocr.py").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
