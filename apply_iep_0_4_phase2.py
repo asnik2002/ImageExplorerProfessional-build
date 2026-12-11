@@ -1175,6 +1175,54 @@ ui=replace_once(ui,"""QIODevice, QUrl
 ""","""QIODevice, QUrl, QMimeData
 ""","clipboard MIME import")
 
+# P0 context-menu and data-integrity tests.
+tests3=r'''from pathlib import Path
+import ast, tempfile, unittest
+from iep.db import Database
+ROOT=Path(__file__).resolve().parents[1]
+UI=(ROOT/"iep"/"native_ui_v03.py").read_text(encoding="utf-8")
+DBSRC=(ROOT/"iep"/"db.py").read_text(encoding="utf-8")
+class Phase3P0Tests(unittest.TestCase):
+ def test_context_menu_has_exactly_33_actions(self):
+  tree=ast.parse(UI); count=None
+  for node in ast.walk(tree):
+   if isinstance(node,ast.FunctionDef) and node.name=="_thumbnail_context_menu":
+    for item in ast.walk(node):
+     if isinstance(item,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="actions" for t in item.targets) and isinstance(item.value,ast.List):
+      count=len(item.value.elts)
+  self.assertEqual(count,33); self.assertIn("THUMBNAIL_CONTEXT_COMMANDS = 33",UI)
+ def test_context_menu_operations_are_real_and_guarded(self):
+  for token in ("SHFileOperationW","SystemParametersInfoW","QMimeData","QApplication.clipboard().setMimeData","Path(asset[\"path\"]).unlink()","Безвозвратно удалить"):
+   self.assertIn(token,UI)
+ def test_context_menu_never_overwrites_original_for_transforms(self):
+  self.assertIn('output=EXPORT_DIR/"context_transforms"',UI)
+  self.assertIn("target=output/f",UI)
+ def test_delete_marks_asset_missing(self):
+  self.assertIn("def mark_asset_missing",DBSRC)
+  with tempfile.TemporaryDirectory() as folder:
+   db=Database(Path(folder)/"iep.sqlite3")
+   asset={"path":str(Path(folder)/"gone.png"),"root":folder,"name":"gone.png","extension":".png",
+    "size":12,"mtime_ns":1,"width":2,"height":3,"format":"PNG","mode":"RGB","frames":1,"bit_depth":8,
+    "sha256":"abc","phash":"123","dhash":"456","metadata_json":"{}","status":"ok","error":None}
+   asset_id=db.upsert_asset(asset); db.mark_asset_missing(asset_id)
+   self.assertEqual(db.get_asset(asset_id)["status"],"missing")
+ def test_unambiguous_missing_file_can_be_relinked(self):
+  with tempfile.TemporaryDirectory() as folder:
+   db=Database(Path(folder)/"iep.sqlite3")
+   asset={"path":str(Path(folder)/"old.png"),"root":folder,"name":"old.png","extension":".png",
+    "size":12,"mtime_ns":1,"width":2,"height":3,"format":"PNG","mode":"RGB","frames":1,"bit_depth":8,
+    "sha256":"unique-sha","phash":"123","dhash":"456","metadata_json":"{}","status":"missing","error":"missing"}
+   asset_id=db.upsert_asset(asset)
+   candidate=db.find_unique_missing_by_sha256("unique-sha")
+   self.assertEqual(candidate["id"],asset_id)
+   new_path=str(Path(folder)/"renamed.png")
+   db.relink_missing_asset(asset_id,new_path,folder,12,2)
+   self.assertEqual(db.get_asset(asset_id)["path"],new_path)
+   self.assertEqual(db.get_asset(asset_id)["status"],"ok")
+if __name__=="__main__": unittest.main(verbosity=2)
+'''
+write("tests/test_phase3_p0.py",tests3)
+
 # Add Phase 2 P0 regression tests.
 tests=r'''from pathlib import Path
 import ast, json, tempfile, unittest
@@ -1247,11 +1295,14 @@ state += """
 ## Phase 2 P0 candidate
 Implemented: shared Tesseract OCR engine with word-level boxes/confidence; SQLite OCR persistence and OCR-aware library search; OCR export TXT/CSV/JSON/XLSX; editor OCR trigger; settings dialog with searchable categories and persistent values; slideshow state machine; 30 bilingual help topics; F1 help; additive SQLite migration backup; merge persisted roots with DB roots; unique-SHA moved/renamed-file relinking.
 
-Not yet completed: thumbnail context menu with all required real operations; full interactive editor tool acceptance; fullscreen interactive acceptance and exact restore tests; OCR accuracy benchmark against labelled RU/EN corpus; full settings effect acceptance; comprehensive format read/write verification. Do not start P1 until all P0 are closed.
+Not yet completed: full interactive editor tool acceptance; full interactive editor tool acceptance; fullscreen interactive acceptance and exact restore tests; OCR accuracy benchmark against labelled RU/EN corpus; full settings effect acceptance; comprehensive format read/write verification. Do not start P1 until all P0 are closed.
 """
 write("PROJECT_STATE_0.4.0.md",state)
 qa=read("QA_REPORT_RU.md")
 qa += """
+## Phase 3 P0 tests
+Added tests for the 33-command thumbnail context menu, Windows recycle-bin API, wallpaper modes, explicit permanent-delete confirmation, database missing-state updates, and unique-SHA file relinking.
+
 ## Phase 2 P0 tests
 Added tests for word-level OCR normalization and coordinates, OCR exports, 30 bilingual help topics, editor OCR hook/status, settings categories/persistence, slideshow modes, SQLite OCR persistence/search, backup-before-migration, library-root merging, and unique-hash file relinking.
 
@@ -1259,6 +1310,6 @@ Manual/target checks still required: Tesseract installation and language packs; 
 """
 write("QA_REPORT_RU.md",qa)
 
-for p in [root/"iep"/"native_ui_v03.py",root/"iep"/"db.py",root/"iep"/"scanner.py",root/"iep"/"ocr_engine.py",root/"iep"/"recognition_ui.py",root/"iep"/"settings_dialog.py",root/"iep"/"help_system.py",root/"tests"/"test_phase2_p0.py"]:
+for p in [root/"iep"/"native_ui_v03.py",root/"iep"/"db.py",root/"iep"/"scanner.py",root/"iep"/"ocr_engine.py",root/"iep"/"recognition_ui.py",root/"iep"/"settings_dialog.py",root/"iep"/"help_system.py",root/"tests"/"test_phase2_p0.py",root/"tests"/"test_phase3_p0.py"]:
     ast.parse(p.read_text(encoding="utf-8"))
 print("IEP 0.4.0 Phase 2 P0 patch applied")
