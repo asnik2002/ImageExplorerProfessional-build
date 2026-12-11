@@ -220,7 +220,11 @@ class SilentTesseract:
         import tempfile,csv,shlex,io
         with tempfile.TemporaryDirectory() as tmp:
             source=Path(tmp)/"input.png";image.save(source)
-            text=self._run([str(source),"stdout","-l",lang,*shlex.split(config),"tsv"])
+            base=Path(tmp)/"result"
+            self._run([str(source),str(base),"-l",lang,*shlex.split(config),"-c","tessedit_create_tsv=1"])
+            result=base.with_suffix(".tsv")
+            if not result.is_file():raise RuntimeError("Tesseract не создал TSV")
+            text=result.read_text(encoding="utf-8-sig")
         reader=csv.DictReader(io.StringIO(text),delimiter="\t",quoting=csv.QUOTE_NONE)
         result={k:[] for k in (reader.fieldnames or [])}
         for row in reader:
