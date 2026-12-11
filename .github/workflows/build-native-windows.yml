@@ -17,6 +17,10 @@ on:
       - 'build-payload/**'
       - 'native/**'
 
+concurrency:
+  group: iep-legacy-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
