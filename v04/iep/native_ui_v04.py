@@ -69,6 +69,8 @@ HELP_TOPICS = [
     ("Пакетная обработка", "Выберите файлы и задайте формат, максимальные размеры, поворот, отражение, автоконтраст, grayscale, водяной знак и шаблон имени. Результаты создаются в отдельной папке; оригиналы не перезаписываются."),
     ("Контактные листы", "Создаёт лист миниатюр с настройкой числа столбцов, размеров, расстояния и подписей. Можно обрабатывать выделенные изображения или текущую библиотеку."),
     ("Сравнение до четырёх изображений", "Открывает до четырёх изображений в сетке 2×2. Поддерживаются синхронный масштаб, перемещение и наложение второго изображения с регулировкой прозрачности."),
+    ("Гистограмма", "Показывает распределение интенсивности каналов RGB для выбранного изображения."),
+    ("Редактирование EXIF", "Позволяет изменить описание, автора, copyright, дату/время и название программы. Результат сохраняется в отдельную копию; исходник не перезаписывается."),
     ("Форматы", "Реестр показывает расширение, описание, доступность чтения/записи и декодер. Формат не считается поддерживаемым только потому, что он присутствует в списке."),
     ("Избранное и рейтинг", "В контекстном меню можно отметить файл избранным, назначить рейтинг от 1 до 5, цветовую метку, тег и альбом. Эти аннотации сохраняются в локальной базе."),
     ("Настройки интерфейса", "В настройках выберите язык, тему и режим панели инструментов: только иконки, только текст или иконки с текстом."),
@@ -108,6 +110,8 @@ HELP_TOPICS_EN = [
     ("Batch processing", "Select files and configure format, maximum dimensions, rotation, flips, autocontrast, grayscale, watermark and rename template. Results are written to a separate folder; originals are preserved."),
     ("Contact sheets", "Creates a thumbnail sheet with configurable columns, image dimensions, spacing and labels. It can process selected images or the current library."),
     ("Compare up to four images", "Displays up to four images in a 2×2 grid with synchronized zoom, pan and an adjustable-opacity overlay of the first two images."),
+    ("Histogram", "Displays the intensity distribution of the RGB channels for the selected image."),
+    ("EXIF editing", "Edits description, artist, copyright, date/time and software fields. The result is saved as a separate copy; the source is not overwritten."),
     ("Formats", "The registry lists read/write capability and the detected decoder. A format is not considered supported merely because it appears in the list."),
     ("Favorites and rating", "Use the context menu to mark favorites, assign a 1–5 rating, color label, tag or album. Annotations are saved in the local database."),
     ("Interface settings", "Choose language, theme and toolbar mode: icons only, text only, or icons and text."),
@@ -141,6 +145,8 @@ ACTION_HELP_EN = {
     "Compare": "Compares two to four images with synchronized zoom and pan.",
     "Batch processing": "Runs non-destructive batch conversion, resizing, rotation, watermarking and renaming.",
     "Contact sheet": "Creates a labelled thumbnail sheet from selected images or the current library.",
+    "Histogram": "Displays the RGB channel histogram for the selected image.",
+    "Edit EXIF metadata": "Edits basic EXIF fields and saves copies without overwriting originals.",
 }
 
 ACTION_HELP = {
@@ -164,6 +170,8 @@ ACTION_HELP = {
     "Справка": "Открывает руководство пользователя с поиском по темам.",
     "Пакетная обработка": "Пакетно конвертирует, изменяет размер, поворачивает, отражает, добавляет водяные знаки и переименовывает копии.",
     "Создать контактный лист": "Создаёт лист миниатюр с подписями из выбранных изображений или всей библиотеки.",
+    "Гистограмма": "Показывает гистограмму каналов RGB выбранного изображения.",
+    "Редактировать EXIF": "Изменяет базовые EXIF-поля и сохраняет копии, не перезаписывая оригиналы.",
 }
 
 
