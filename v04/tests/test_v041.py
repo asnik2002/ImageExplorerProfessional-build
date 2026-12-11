@@ -80,12 +80,15 @@ class HotfixQtTests(unittest.TestCase):
             self.assertEqual((w.preview.image.width(),w.preview.image.height()),(80,120))
             w._quick_adjust("reset")
             self.assertEqual((w.preview.image.width(),w.preview.image.height()),(120,80))
-            frame=w._movie.currentFrameNumber()
-            QTest.qWait(130)
-            self.assertNotEqual(w._movie.currentFrameNumber(),frame)
+            frames=[]
+            w._movie.frameChanged.connect(frames.append)
+            QTest.qWait(450)
+            self.assertIn(1,frames)
+            self.assertIn(0,frames)
             help_dialog=HelpDialog("ru",w)
             self.assertTrue(any("Кнопки главного" in help_dialog.tree.topLevelItem(i).text(0) for i in range(help_dialog.tree.topLevelItemCount())))
             collage=CollageDialog([asset],[asset],w)
             self.assertEqual(collage.queue.count(),1)
             self.assertTrue(collage.source.mimeData([collage.source.item(0)]).hasUrls())
             collage.close(); help_dialog.close(); w.thread_pool.waitForDone(); w.close()
+            path.unlink()  # regression: Windows must release the actual GIF handle on close
