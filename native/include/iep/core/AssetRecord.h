@@ -4,6 +4,7 @@
 
 namespace iep::core {
 struct AssetRecord {
+    std::int64_t id{0};
     std::string pathUtf8;
     std::string rootUtf8;
     std::string nameUtf8;
