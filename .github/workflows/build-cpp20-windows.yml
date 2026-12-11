@@ -63,12 +63,15 @@ jobs:
       - name: Build C++20 Release
         run: cmake --build build/native --parallel
 
-      - name: Run native regression tests
+      - name: Run native regression tests with detailed diagnostics
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          ctest --test-dir build/native --output-on-failure
-          if ($LASTEXITCODE -ne 0) { throw 'Native C++20 tests failed.' }
+          $testExe = (Resolve-Path 'build/native/iep_native_tests.exe').Path
+          & $testExe -v2
+          if ($LASTEXITCODE -ne 0) { throw 'Native C++20 QtTest executable failed; see per-test diagnostics above.' }
+          ctest --test-dir build/native --output-on-failure --verbose
+          if ($LASTEXITCODE -ne 0) { throw 'Native C++20 CTest gate failed.' }
 
       - name: Deploy Qt runtime and package native application
         shell: pwsh
