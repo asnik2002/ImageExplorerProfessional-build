@@ -913,7 +913,8 @@ class MainWindow(MainWindowV03):
 
     def _populate_groups(self, result: dict, show: bool = True):
         super()._populate_groups(result, show)
-        self.groups_status.setText(f"Групп: {result.get('group_count', len(result.get('groups', [])))} · Фильтр миниатюр не изменён")
+        if hasattr(self, "groups_status"):
+            self.groups_status.setText(f"Групп: {result.get('group_count', len(result.get('groups', [])))} · Фильтр миниатюр не изменён")
 
     def _select_asset_from_result(self, asset: dict):
         asset_id = int(asset.get("id", 0))
