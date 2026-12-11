@@ -185,7 +185,7 @@ void NativeCoreTests::assetModelLoadsCatalogByKeysetPages() {
 
     for (int i = 0; i < 7; ++i) {
         AssetRecord asset;
-        const QString fileName = QStringLiteral("%1.png").arg(i, 3, 10, QChar('0'));
+        const QString fileName = QStringLiteral("%1.png").arg(i, 3, 10, QChar(u'0'));
         asset.pathUtf8 = "C:/Paged/" + fileName.toStdString();
         asset.rootUtf8 = "C:/Paged";
         asset.nameUtf8 = fileName.toStdString();
