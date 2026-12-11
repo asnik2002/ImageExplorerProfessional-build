@@ -35,7 +35,7 @@ int benchmark_thumbnails(const char *list_file, const char *out_dir, unsigned wo
     out[0] = 0; if (workers < 1) workers = 1; if (workers > 32) workers = 32;
     f = fopen(list_file, "rb"); if (!f) { snprintf(out,cap,"language=C;status=FAIL;error=list-open"); goto done; }
     while (fgets(line, sizeof(line), f)) {
-        size_t n = strlen(line); while (n && (line[n-1]=='\\n' || line[n-1]=='\\r')) line[--n]=0;
+        size_t n = strlen(line); while (n && (line[n-1]=='\n' || line[n-1]=='\r')) line[--n]=0;
         if (!n) continue;
         if (count == alloc) { size_t next = alloc ? alloc * 2 : 4096; char **p = (char **)realloc(paths, next * sizeof(char *)); if (!p) goto done; paths=p; alloc=next; }
         paths[count] = _strdup(line); if (!paths[count]) goto done; count++;
