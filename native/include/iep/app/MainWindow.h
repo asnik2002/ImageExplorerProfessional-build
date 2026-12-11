@@ -42,6 +42,7 @@ private:
         iep::core::OcrResult result;
         std::int64_t assetId{0};
         QString error;
+        QString persistenceError;
         bool persisted{false};
     };
 

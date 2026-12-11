@@ -374,13 +374,15 @@ void MainWindow::recognizeSelected() {
             ",\"regionCount\":" + std::to_string(regions.size()) + "}";
         iep::core::Database writer(databasePath);
         if (!writer.open()) {
-            task.error = QString::fromStdString(writer.lastError());
+            task.persistenceError = QString::fromStdString(writer.lastError());
+            journal->log(QStringLiteral("ocr.persistence.failed"), task.persistenceError,
+                         iep::core::SessionLogLevel::Error);
             return task;
         }
         if (!writer.saveRecognition(assetId, indexedMtime, "Tesseract 5.5.5", "eng+rus",
                                      optionsJson, task.result.text, metricsJson, regions)) {
-            task.error = QString::fromStdString(writer.lastError());
-            journal->log(QStringLiteral("ocr.persistence.failed"), task.error,
+            task.persistenceError = QString::fromStdString(writer.lastError());
+            journal->log(QStringLiteral("ocr.persistence.failed"), task.persistenceError,
                          iep::core::SessionLogLevel::Error);
             return task;
         }
@@ -411,12 +413,17 @@ void MainWindow::applyOcrResult(const OcrTaskResult& result) {
         result.result.text.data(), static_cast<qsizetype>(result.result.text.size()));
     ocrText_->setPlainText(recognized.trimmed().isEmpty()
         ? tr("Текст не обнаружен.") : recognized);
+    const QString indexStatus = result.persisted
+        ? tr("сохранено в поисковый индекс")
+        : (result.persistenceError.isEmpty()
+            ? tr("не сохранено")
+            : tr("индекс не обновлён: %1").arg(result.persistenceError));
     statusBar()->showMessage(
         tr("OCR завершён · уверенность %1% · слов: %2 · %3")
             .arg(result.result.meanConfidence)
             .arg(result.result.regions.size())
-            .arg(result.persisted ? tr("сохранено в поисковый индекс") : tr("не сохранено")),
-        12000);
+            .arg(indexStatus),
+        15000);
     journal_->log(QStringLiteral("ocr.ui.displayed"),
         QStringLiteral("confidence=%1 persisted=%2")
             .arg(result.result.meanConfidence).arg(result.persisted));
