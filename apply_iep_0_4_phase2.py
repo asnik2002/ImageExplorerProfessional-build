@@ -757,6 +757,8 @@ write("iep/native_ui_v03.py",ui)
 db=read("iep/db.py")
 db=replace_once(db,"import json\nimport sqlite3\n","import json\nimport sqlite3\nfrom datetime import datetime\n", "db imports")
 db=replace_once(db,"""    def initialize(self) -> None:
+        with self._init_lock:
+            self._backup_before_ocr_migration()
         with self._init_lock, self.connection() as conn:
 ""","""    def _backup_before_ocr_migration(self) -> str | None:
         if not self.db_path.exists() or self.db_path.stat().st_size == 0:
@@ -783,12 +785,6 @@ marker='''            conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS assets'''
 if marker not in db: raise SystemExit("db schema indentation anchor missing")
-# Only the original executescript block needs +4 spaces through its closing line.
-a=db.index(marker); b=db.index('''            )
-''',a)+len('''            )
-''')
-block=db[a:b]
-db=db[:a]+''.join(('    '+line if line.strip() else line) for line in block.splitlines(True))+db[b:]
 # Add OCR table/index to the schema script.
 db=replace_once(db,"""                    last_seen TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
