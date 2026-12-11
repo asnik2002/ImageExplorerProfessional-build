@@ -4,6 +4,7 @@
 #include <wincodec.h>
 #include <objbase.h>
 #include <psapi.h>
+#include <strsafe.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -61,9 +62,9 @@ static int magick_fallback(const wchar_t *input, const wchar_t *output, unsigned
     if (n == 0 || n >= (DWORD)(sizeof(magick)/sizeof(magick[0]))) {
         wcscpy_s(magick, sizeof(magick)/sizeof(magick[0]), L"magick.exe");
     }
-    if (swprintf_s(command, sizeof(command)/sizeof(command[0]),
+    if (FAILED(StringCchPrintfW(command, sizeof(command)/sizeof(command[0]),
         L"\"%ls\" -limit memory 256MiB -limit map 512MiB -limit area 200000000 -limit time 90 \"%ls\" -flatten -auto-orient -thumbnail %ux%u> \"jpeg:%ls\"",
-        magick, input, max_side, max_side, output) < 0) return 0;
+        magick, input, max_side, max_side, output))) return 0;
     ZeroMemory(&si, sizeof(si)); si.cb = sizeof(si);
     ZeroMemory(&pi, sizeof(pi));
     if (!CreateProcessW(magick, command, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) return 0;
