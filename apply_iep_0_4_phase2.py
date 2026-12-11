@@ -1277,6 +1277,7 @@ import subprocess
 ui=replace_once(ui,"""QIODevice, QUrl
 ""","""QIODevice, QUrl, QMimeData
 ""","clipboard MIME import")
+write("iep/native_ui_v03.py",ui)  # Persist Phase 3 context-menu and settings wiring.
 
 # P0 context-menu and data-integrity tests.
 tests3=r'''from pathlib import Path
