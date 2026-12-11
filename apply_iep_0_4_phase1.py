@@ -185,3 +185,50 @@ test=root/"tests"/"test_phase1_p0.py"
 test.write_text('''from pathlib import Path\nimport ast, unittest\nROOT=Path(__file__).resolve().parents[1]\nUI=(ROOT/"iep"/"native_ui_v03.py").read_text(encoding="utf-8")\nclass Phase1P0Tests(unittest.TestCase):\n def test_pillow_dimensions_are_properties(self):\n  self.assertNotIn("self.source.width()",UI); self.assertNotIn("self.source.height()",UI)\n  self.assertIn("self.source.width)",UI); self.assertIn("self.source.height)",UI)\n def test_image_only_fullscreen_and_escape(self):\n  self.assertIn("class ImageOnlyFullscreen(QDialog)",UI); self.assertIn("Qt.Key.Key_Escape",UI); self.assertIn("self.hide(); dialog.showFullScreen()",UI)\n def test_slideshow(self):\n  self.assertIn("self._slideshow_timer.timeout.connect",UI); self.assertIn("min(25",UI)\n def test_show_all_groups(self):\n  self.assertIn("def _show_all_library(self):",UI); self.assertIn("Показать всё",UI)\n def test_dock_toggle_label(self):\n  self.assertIn("def toggle_thumbnail_position(self):",UI); self.assertIn("Снизу ▾",UI)\n def test_ocr_copy(self):\n  self.assertIn("Копировать весь текст",UI); self.assertIn("QApplication.clipboard().setText",UI)\n def test_searchable_help(self):\n  self.assertIn("Поиск по справке",UI); self.assertIn("Горячие клавиши",UI)\n def test_source_parses(self): ast.parse(UI)\nif __name__=="__main__": unittest.main(verbosity=2)\n''',encoding="utf-8")
 for p in [ui,root/"run.py",test]: ast.parse(p.read_text(encoding="utf-8"))
 print("IEP 0.4.0 Phase 1 patch applied")
+
+
+(root/"CHANGELOG_RU.md").write_text("""# История изменений
+
+## 0.4.0 Ultimate — Phase 1 candidate
+- Исправлено обращение к Pillow Image.width/height как к методам.
+- Добавлен отдельный полноэкранный режим только с изображением, выход по ESC.
+- Добавлен автопросмотр с интервалом 1–25 секунд.
+- Добавлены «Показать всё» и «Очистить фильтр» для групп совпадений.
+- Исправлено динамическое название кнопки расположения миниатюр.
+- Добавлено окно текста OCR с копированием в буфер обмена.
+- Добавлена справка с темами и поиском.
+""",encoding="utf-8")
+(root/"PROJECT_STATE_0.4.0.md").write_text("""# Project State — Image Explorer Professional 0.4.0 Ultimate
+
+Base branch: professional-0.3.0
+Base commit: c33a66051ebc6e9266904574bbced43a21833434
+Phase 0 inventory completed. Phase 1 P0 candidate patch applied.
+
+Implemented in this candidate: editor Pillow dimension fix; image-only fullscreen dialog; slideshow timer; show-all group action; dynamic thumbnail dock action label; OCR result text dialog with clipboard copy; searchable topic-based help.
+
+Not yet implemented/verified: unified OCR and auto-tuning; complete thumbnail context menu; full settings UI and icon-only mode; complete RU/EN localization; editor history/advanced tools; P1/P2 scope.
+
+GUI runtime and Windows 11 manual acceptance remain required.
+""",encoding="utf-8")
+(root/"QA_REPORT_RU.md").write_text("""# QA Report — Image Explorer Professional 0.4.0 Ultimate
+
+## Implemented in Phase 1 candidate
+- Fixed confirmed Pillow width/height callable error in ImageEditDialog.
+- Added image-only fullscreen dialog with ESC exit.
+- Added slideshow timer with 1–25 second interval setting.
+- Added show-all/clear-filter actions for duplicate groups.
+- Added dynamic thumbnail docking action label.
+- Added OCR text detail dialog with clipboard copy.
+- Added searchable topic-based help.
+
+## Automated tests
+- Original core suite: 6 tests.
+- Original native source suite: 4 tests.
+- New Phase 1 P0 regression suite: 8 tests.
+- Python syntax compilation: required in CI.
+- GUI runtime: must be verified by Windows CI smoke test.
+- Manual acceptance on user's Windows 11: NOT YET VERIFIED.
+
+## Remaining P0
+Unified OCR pipeline and OCR auto-tuning; full context menu; complete settings dialog; icon-only mode; editor last-action status and undo/redo; complete bilingual help; validation of library persistence against user's real data.
+""",encoding="utf-8")
