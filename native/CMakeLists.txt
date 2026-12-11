@@ -1,0 +1,56 @@
+cmake_minimum_required(VERSION 3.26)
+project(ImageExplorerProfessional VERSION 0.4.6 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTOUIC ON)
+set(CMAKE_AUTORCC ON)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+
+option(IEP_BUILD_TESTS "Build the native regression tests" ON)
+find_package(Qt6 6.8.3 REQUIRED COMPONENTS Core Gui Widgets Concurrent)
+find_package(unofficial-sqlite3 CONFIG REQUIRED)
+
+add_library(iep_core
+    src/core/FileScanner.cpp
+    src/core/ImageDecoder.cpp
+    src/core/Database.cpp
+    src/core/SafeFileOps.cpp
+)
+target_include_directories(iep_core PUBLIC include)
+target_link_libraries(iep_core PUBLIC Qt6::Core Qt6::Gui unofficial::sqlite3::sqlite3)
+target_compile_definitions(iep_core PUBLIC IEP_VERSION="0.4.6" QT_NO_CAST_FROM_ASCII QT_NO_CAST_TO_ASCII)
+
+if(MSVC)
+    target_compile_options(iep_core PRIVATE /W4 /permissive- /utf-8 /EHsc /Zc:__cplusplus /Zc:preprocessor)
+    target_compile_definitions(iep_core PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+else()
+    target_compile_options(iep_core PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+endif()
+
+add_executable(ImageExplorerProfessional WIN32
+    src/app/main.cpp
+    src/app/MainWindow.cpp
+    include/iep/app/MainWindow.h
+)
+target_link_libraries(ImageExplorerProfessional PRIVATE iep_core Qt6::Widgets Qt6::Concurrent)
+if(MSVC)
+    target_compile_options(ImageExplorerProfessional PRIVATE /W4 /permissive- /utf-8 /EHsc /Zc:__cplusplus /Zc:preprocessor)
+    target_link_options(ImageExplorerProfessional PRIVATE /OPT:REF /OPT:ICF)
+endif()
+
+if(IEP_BUILD_TESTS)
+    enable_testing()
+    find_package(Qt6 6.8.3 REQUIRED COMPONENTS Test)
+    add_executable(iep_native_tests tests/test_core.cpp)
+    target_link_libraries(iep_native_tests PRIVATE iep_core Qt6::Test)
+    if(MSVC)
+        target_compile_options(iep_native_tests PRIVATE /W4 /permissive- /utf-8 /EHsc /Zc:__cplusplus)
+    endif()
+    add_test(NAME iep_native_core COMMAND iep_native_tests)
+    set_tests_properties(iep_native_core PROPERTIES TIMEOUT 120)
+endif()
+
+install(TARGETS ImageExplorerProfessional RUNTIME DESTINATION .)
