@@ -18,6 +18,7 @@ add_library(iep_core
     src/core/ImageDecoder.cpp
     src/core/Database.cpp
     src/core/SafeFileOps.cpp
+    src/core/SessionJournal.cpp
 )
 target_include_directories(iep_core PUBLIC include)
 target_link_libraries(iep_core PUBLIC Qt6::Core Qt6::Gui unofficial::sqlite3::sqlite3)
