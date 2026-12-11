@@ -32,9 +32,11 @@ else()
 endif()
 
 add_executable(ImageExplorerProfessional WIN32
+    src/app/AssetListModel.cpp
     src/app/main.cpp
     src/app/MainWindow.cpp
     include/iep/app/MainWindow.h
+    include/iep/app/AssetListModel.h
 )
 target_link_libraries(ImageExplorerProfessional PRIVATE iep_core Qt6::Widgets Qt6::Concurrent)
 if(MSVC)
