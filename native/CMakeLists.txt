@@ -54,7 +54,7 @@ if(IEP_BUILD_TESTS)
         src/app/AssetListModel.cpp
         include/iep/app/AssetListModel.h
     )
-    target_link_libraries(iep_native_tests PRIVATE iep_core Qt6::Test)
+    target_link_libraries(iep_native_tests PRIVATE iep_core Qt6::Test Qt6::Concurrent)
     if(MSVC)
         target_compile_options(iep_native_tests PRIVATE /W4 /permissive- /utf-8 /EHsc /Zc:__cplusplus)
     endif()
@@ -66,7 +66,7 @@ if(IEP_BUILD_TESTS)
         src/app/AssetListModel.cpp
         include/iep/app/AssetListModel.h
     )
-    target_link_libraries(iep_catalog_benchmark PRIVATE iep_core Qt6::Test)
+    target_link_libraries(iep_catalog_benchmark PRIVATE iep_core Qt6::Test Qt6::Concurrent)
     if(MSVC)
         target_compile_options(iep_catalog_benchmark PRIVATE /W4 /permissive- /utf-8 /EHsc /Zc:__cplusplus)
     endif()

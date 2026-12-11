@@ -110,8 +110,17 @@ void MainWindow::buildUi() {
     auto* splitter = new QSplitter(Qt::Horizontal, this);
     assetList_ = new QListView(splitter);
     assetList_->setMinimumWidth(300);
+    assetList_->setViewMode(QListView::IconMode);
+    assetList_->setFlow(QListView::LeftToRight);
+    assetList_->setWrapping(true);
+    assetList_->setResizeMode(QListView::Adjust);
+    assetList_->setMovement(QListView::Static);
+    assetList_->setIconSize(QSize(160, 120));
+    assetList_->setGridSize(QSize(190, 160));
+    assetList_->setSpacing(6);
+    assetList_->setWordWrap(true);
     assetList_->setUniformItemSizes(true);
-    assetModel_ = new iep::app::AssetListModel(database_.get(), 500, assetList_);
+    assetModel_ = new iep::app::AssetListModel(database_.get(), 500, assetList_, previewCache_);
     assetList_->setModel(assetModel_);
 
     auto* previewPanel = new QWidget(splitter);

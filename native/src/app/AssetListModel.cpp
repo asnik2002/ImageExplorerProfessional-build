@@ -1,14 +1,50 @@
 #include "iep/app/AssetListModel.h"
 
+#include "iep/core/ImageDecoder.h"
+
+#include <QFutureWatcher>
+#include <QIcon>
+#include <QPixmap>
+#include <QtConcurrent/QtConcurrentRun>
+
 #include <algorithm>
 #include <utility>
 
 namespace iep::app {
+namespace {
+std::filesystem::path pathFromUtf8(const std::string& value) {
+    const QString text = QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size()));
+#ifdef _WIN32
+    return std::filesystem::path(text.toStdWString());
+#else
+    const QByteArray utf8 = text.toUtf8();
+    const auto* first = reinterpret_cast<const char8_t*>(utf8.constData());
+    return std::filesystem::path(std::u8string(first, first + utf8.size()));
+#endif
+}
+QString qStringFromUtf8(const std::string& value) {
+    return QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size()));
+}
+} // namespace
 
-AssetListModel::AssetListModel(iep::core::Database* database, int pageSize, QObject* parent)
+AssetListModel::AssetListModel(
+    iep::core::Database* database,
+    int pageSize,
+    QObject* parent,
+    std::shared_ptr<iep::core::PreviewCache> thumbnailCache
+)
     : QAbstractListModel(parent),
       database_(database),
-      pageSize_(std::max(1, pageSize)) {}
+      pageSize_(std::max(1, pageSize)),
+      thumbnailCache_(thumbnailCache ? std::move(thumbnailCache)
+                                     : std::make_shared<iep::core::PreviewCache>()) {
+    thumbnailPool_.setMaxThreadCount(2);
+    thumbnailPool_.setExpiryTimeout(30000);
+}
+
+AssetListModel::~AssetListModel() {
+    thumbnailPool_.waitForDone();
+}
 
 int AssetListModel::rowCount(const QModelIndex& parent) const {
     if (parent.isValid()) return 0;
@@ -21,10 +57,66 @@ QVariant AssetListModel::data(const QModelIndex& index, int role) const {
         return {};
     }
     const auto& asset = assets_[static_cast<std::size_t>(index.row())];
-    if (role == Qt::DisplayRole) return QString::fromStdString(asset.nameUtf8);
-    if (role == Qt::UserRole) return QString::fromStdString(asset.pathUtf8);
-    if (role == Qt::ToolTipRole) return QString::fromStdString(asset.pathUtf8);
+    if (role == Qt::DisplayRole) return qStringFromUtf8(asset.nameUtf8);
+    if (role == Qt::UserRole) return qStringFromUtf8(asset.pathUtf8);
+    if (role == Qt::ToolTipRole) return qStringFromUtf8(asset.pathUtf8);
+    if (role == Qt::DecorationRole) return thumbnailData(asset);
     return {};
+}
+
+QVariant AssetListModel::thumbnailData(const iep::core::AssetRecord& asset) const {
+    if (!thumbnailCache_) return {};
+    const auto path = pathFromUtf8(asset.pathUtf8);
+    const std::string key = iep::core::ImageDecoder::cacheKey(path);
+    if (key.empty()) return {};
+
+    const auto cached = thumbnailCache_->get(key);
+    if (cached.has_value()) return QVariant::fromValue(QIcon(QPixmap::fromImage(*cached)));
+
+    const QString cacheKey = QString::fromUtf8(key.data(), static_cast<qsizetype>(key.size()));
+    if (!pendingThumbnailKeys_.contains(cacheKey) &&
+        !failedThumbnailKeys_.contains(cacheKey) &&
+        pendingThumbnailKeys_.size() < 64) {
+        auto* self = const_cast<AssetListModel*>(this);
+        self->requestThumbnail(path, cacheKey, qStringFromUtf8(asset.pathUtf8));
+    }
+    return {};
+}
+
+void AssetListModel::requestThumbnail(const std::filesystem::path& path,
+                                      const QString& cacheKey,
+                                      const QString& pathUtf8) {
+    if (pendingThumbnailKeys_.contains(cacheKey) || !thumbnailCache_) return;
+    pendingThumbnailKeys_.insert(cacheKey);
+
+    auto* watcher = new QFutureWatcher<ThumbnailTaskResult>(this);
+    connect(watcher, &QFutureWatcher<ThumbnailTaskResult>::finished, this, [this, watcher]() {
+        const ThumbnailTaskResult result = watcher->result();
+        pendingThumbnailKeys_.remove(result.cacheKey);
+        if (!result.ok) {
+            failedThumbnailKeys_.insert(result.cacheKey);
+        } else {
+            for (std::size_t row = 0; row < assets_.size(); ++row) {
+                if (qStringFromUtf8(assets_[row].pathUtf8) == result.pathUtf8) {
+                    const QModelIndex item = index(static_cast<int>(row), 0);
+                    emit dataChanged(item, item, {Qt::DecorationRole});
+                    break;
+                }
+            }
+        }
+        watcher->deleteLater();
+    });
+
+    const auto cache = thumbnailCache_;
+    watcher->setFuture(QtConcurrent::run(&thumbnailPool_, [path, cacheKey, pathUtf8, cache]() {
+        ThumbnailTaskResult result;
+        result.cacheKey = cacheKey;
+        result.pathUtf8 = pathUtf8;
+        const auto decoded = iep::core::ImageDecoder::decodePreview(path, QSize(160, 120));
+        result.ok = decoded.ok();
+        if (result.ok) cache->put(cacheKey.toStdString(), decoded.image);
+        return result;
+    }));
 }
 
 bool AssetListModel::canFetchMore(const QModelIndex& parent) const {
@@ -58,6 +150,7 @@ void AssetListModel::reload() {
     lastId_ = 0;
     hasMore_ = true;
     loading_ = false;
+    failedThumbnailKeys_.clear();
     endResetModel();
     fetchMore(QModelIndex());
 }

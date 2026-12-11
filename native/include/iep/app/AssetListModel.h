@@ -1,10 +1,16 @@
 #pragma once
 
 #include "iep/core/Database.h"
+#include "iep/core/PreviewCache.h"
 
 #include <QAbstractListModel>
+#include <QSet>
+#include <QString>
+#include <QThreadPool>
 
 #include <cstdint>
+#include <filesystem>
+#include <memory>
 #include <vector>
 
 namespace iep::app {
@@ -13,7 +19,9 @@ class AssetListModel final : public QAbstractListModel {
 public:
     explicit AssetListModel(iep::core::Database* database,
                             int pageSize = 500,
-                            QObject* parent = nullptr);
+                            QObject* parent = nullptr,
+                            std::shared_ptr<iep::core::PreviewCache> thumbnailCache = {});
+    ~AssetListModel() override;
 
     [[nodiscard]] int rowCount(const QModelIndex& parent = QModelIndex()) const override;
     [[nodiscard]] QVariant data(const QModelIndex& index, int role = Qt::DisplayRole) const override;
@@ -22,12 +30,27 @@ public:
     void reload();
 
 private:
+    struct ThumbnailTaskResult {
+        QString cacheKey;
+        QString pathUtf8;
+        bool ok{false};
+    };
+
+    [[nodiscard]] QVariant thumbnailData(const iep::core::AssetRecord& asset) const;
+    void requestThumbnail(const std::filesystem::path& path,
+                          const QString& cacheKey,
+                          const QString& pathUtf8);
+
     iep::core::Database* database_{nullptr};
     std::vector<iep::core::AssetRecord> assets_;
     std::int64_t lastId_{0};
     int pageSize_{500};
     bool hasMore_{true};
     bool loading_{false};
+    std::shared_ptr<iep::core::PreviewCache> thumbnailCache_;
+    mutable QSet<QString> pendingThumbnailKeys_;
+    mutable QSet<QString> failedThumbnailKeys_;
+    QThreadPool thumbnailPool_;
 };
 
 } // namespace iep::app

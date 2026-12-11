@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QFile>
 #include <QImage>
+#include <QIcon>
 #include <QTemporaryDir>
 #include <QtTest>
 #include <sqlite3.h>
@@ -32,6 +33,7 @@ private slots:
     void databaseOpenFailureClosesConnectionAndCanRetry();
     void databaseMigratesLegacyRowsWithoutDroppingData();
     void assetModelLoadsCatalogByKeysetPages();
+    void assetModelLoadsThumbnailsAsynchronously();
     void previewCacheEvictsLeastRecentlyUsedEntry();
     void verifiedCopyPreservesOriginalAndRejectsOverwrite();
     void atomicWriteCreatesNewFile();
@@ -274,6 +276,41 @@ void NativeCoreTests::assetModelLoadsCatalogByKeysetPages() {
     QCOMPARE(model.rowCount(), 7);
     QVERIFY(!model.canFetchMore(QModelIndex()));
     QCOMPARE(database.assetCount(), std::int64_t(7));
+}
+
+void NativeCoreTests::assetModelLoadsThumbnailsAsynchronously() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString imagePath = temporary.filePath(QStringLiteral("thumbnail.png"));
+    QImage source(48, 32, QImage::Format_ARGB32);
+    source.fill(Qt::magenta);
+    QVERIFY(source.save(imagePath, "PNG"));
+
+    const auto databasePath = std::filesystem::path(
+        QDir(temporary.path()).filePath(QStringLiteral("thumbnail.sqlite3")).toStdWString());
+    Database database(databasePath);
+    QVERIFY2(database.open(), database.lastError().c_str());
+
+    AssetRecord asset;
+    const auto path = std::filesystem::path(imagePath.toStdWString());
+    asset.pathUtf8 = ImageDecoder::toQString(path).toUtf8().toStdString();
+    asset.rootUtf8 = ImageDecoder::toQString(path.parent_path()).toUtf8().toStdString();
+    asset.nameUtf8 = "thumbnail.png";
+    asset.extension = ".png";
+    asset.format = "png";
+    asset.size = 100;
+    asset.width = 48;
+    asset.height = 32;
+    QVERIFY2(database.upsertAsset(asset), database.lastError().c_str());
+
+    auto cache = std::make_shared<PreviewCache>(1024u * 1024u);
+    iep::app::AssetListModel model(&database, 10, nullptr, cache);
+    model.reload();
+    QCOMPARE(model.rowCount(), 1);
+    const QModelIndex item = model.index(0, 0);
+    QVERIFY(!model.data(item, Qt::DecorationRole).isValid());
+    QTRY_VERIFY_WITH_TIMEOUT(model.data(item, Qt::DecorationRole).canConvert<QIcon>(), 5000);
+    QCOMPARE(cache->entryCount(), std::size_t(1));
 }
 
 void NativeCoreTests::previewCacheEvictsLeastRecentlyUsedEntry() {
