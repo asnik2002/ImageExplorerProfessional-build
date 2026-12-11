@@ -110,7 +110,7 @@ int benchmark_scan(const wchar_t *root, char *out, size_t out_cap) {
     sqlite3_finalize(query); query = NULL;
 
     snprintf(out, out_cap,
-        "language=C;files=%llu;rows=%lld;duplicate_groups=%lld;pixels=%llu;elapsed_ms=%llu;errors=%llu;status=%s",
+        "language=C;files=%llu;rows=%lld;duplicate_groups=%lld;source_pixels=%llu;elapsed_ms=%llu;errors=%llu;status=%s",
         ctx.files, (long long)rows, (long long)duplicate_groups, ctx.pixels, elapsed,
         ctx.errors, (ctx.files == 10000 && rows == 10000 && duplicate_groups == 1000 && ctx.pixels == 40000 && ctx.errors == 0) ? "PASS" : "FAIL");
     rc = (ctx.files == 10000 && rows == 10000 && duplicate_groups == 1000 && ctx.pixels == 40000 && ctx.errors == 0) ? 0 : 1;
