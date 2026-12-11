@@ -141,7 +141,7 @@ class AlbumWorkspaceMixin:
         self.album_search_text = QLineEdit()
         self.album_search_text.setObjectName("IEPAlbumSearchText")
         self.album_search_text.setPlaceholderText("Имя, текст OCR, дата, размер…")
-        self.album_search_text.setToolTip("Поддерживаются операторы date:2026-03, month:03, size>1mb, width>=2000, rating:4+, ext:png, ocr:текст, tag:тег.")
+        self.album_search_text.setToolTip("Примеры: «найди чеки за март 2026», «документы с подписью», camera:Canon, lens:50mm, iso>=800, aperture:2.8, gps:1, size>1mb, ocr:текст.")
         self.album_search_text.returnPressed.connect(self._apply_album_search)
         layout.addWidget(self.album_search_text)
         form = QFormLayout()
@@ -191,7 +191,7 @@ class AlbumWorkspaceMixin:
         self.album_reset_search_button.clicked.connect(self._reset_album_search)
         actions.addWidget(self.album_reset_search_button, 2, 0, 1, 2)
         layout.addLayout(actions)
-        self.album_search_hint = QLabel("Животные, транспорт, пейзажи и другие категории можно искать по назначенным тегам. Документы и портреты дополнительно пополняются локальным OCR/OpenCV-анализом.")
+        self.album_search_hint = QLabel("Поддерживаются категории на естественном языке, OCR и EXIF-фильтры: camera:Canon, lens:50mm, iso>=800, aperture:2.8, gps:1, size>1mb.")
         self.album_search_hint.setWordWrap(True)
         self.album_search_hint.setStyleSheet("font-size: 8pt; color: palette(mid);")
         layout.addWidget(self.album_search_hint)
@@ -458,7 +458,7 @@ class AlbumWorkspaceMixin:
         if scope == "current" and not root:
             root = str(reference.get("root", ""))
         try:
-            matches = find_similar_to_asset(reference, DB.get_all_ok(root), self.album_similarity_spin.value())
+            matches = find_similar_to_asset(reference, DB.iter_assets_with_phash(root), self.album_similarity_spin.value())
         except Exception as exc:
             QMessageBox.warning(self, "Похожие изображения", str(exc))
             return
@@ -538,7 +538,7 @@ class AlbumWorkspaceMixin:
         self.album_scope_combo.setItemText(0, "Entire library" if english else "Вся библиотека")
         self.album_scope_combo.setItemText(1, "Current folder" if english else "Текущая папка")
         self.album_search_hint.setText(
-            "Animals, vehicles, landscapes and other categories can be searched by assigned tags. Documents and portraits are also populated by local OCR/OpenCV analysis."
+            "Natural-language categories, OCR text and EXIF filters are supported: camera:Canon, lens:50mm, iso>=800, aperture:2.8, gps:1, size>1mb."
             if english else
             "Животные, транспорт, пейзажи и другие категории можно искать по назначенным тегам. Документы и портреты дополнительно пополняются локальным OCR/OpenCV-анализом."
         )

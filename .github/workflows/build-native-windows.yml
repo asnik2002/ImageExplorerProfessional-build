@@ -1,4 +1,4 @@
-name: Build Native Windows EXE — IEP 0.4.4 candidate validation
+name: Build Native Windows EXE — IEP 0.4.5 candidate validation
 
 on:
   workflow_dispatch:
@@ -6,6 +6,7 @@ on:
     branches:
       - professional-0.4.0
       - professional-0.4.4-album-workspace
+      - professional-0.4.5-search-index
     paths:
       - 'IEP_0.2.0_NATIVE_SOURCE.zip'
       - '.github/workflows/build-native-windows.yml'
@@ -102,9 +103,11 @@ jobs:
           $testLine.Line | Add-Content QA_REPORT_RU.md
           'Automated test result: PASS' | Add-Content QA_REPORT_RU.md
 
-      - name: Measure catalogue queries and test installed codecs
+      - name: Measure catalogue queries, OCR search and test installed codecs
         working-directory: source/ImageExplorerProfessional
-        run: python bench_catalog.py BENCHMARK.json
+        run: |
+          python bench_catalog.py BENCHMARK.json
+          python bench_ocr_search.py OCR_BENCHMARK.json
 
       - name: Build single-file native Windows executable
         working-directory: source/ImageExplorerProfessional
@@ -145,7 +148,7 @@ jobs:
               throw 'Qt window smoke-test marker was not created.'
             }
             $marker = (Get-Content $env:IEP_SMOKE_MARKER -Raw).Trim()
-            if ($marker -ne 'ok|0.4.4|native-qt-window|no-http-server') {
+            if ($marker -ne 'ok|0.4.5|native-qt-window|no-http-server') {
               throw "Unexpected smoke marker: $marker"
             }
             Write-Host "Native Qt smoke test passed: $marker"
@@ -181,9 +184,9 @@ jobs:
             New-Item -ItemType Directory -Force -Path (Split-Path $destination) | Out-Null
             Copy-Item -LiteralPath $file.FullName -Destination $destination -Force
           }
-          Compress-Archive -Path (Join-Path $staging '*') -DestinationPath 'IEP_0.4.4_NATIVE_SOURCE.zip' -Force
-          $hash = (Get-FileHash 'IEP_0.4.4_NATIVE_SOURCE.zip' -Algorithm SHA256).Hash.ToLower()
-          "$hash  IEP_0.4.4_NATIVE_SOURCE.zip" | Set-Content 'IEP_0.4.4_NATIVE_SOURCE_SHA256.txt'
+          Compress-Archive -Path (Join-Path $staging '*') -DestinationPath 'IEP_0.4.5_NATIVE_SOURCE.zip' -Force
+          $hash = (Get-FileHash 'IEP_0.4.5_NATIVE_SOURCE.zip' -Algorithm SHA256).Hash.ToLower()
+          "$hash  IEP_0.4.5_NATIVE_SOURCE.zip" | Set-Content 'IEP_0.4.5_NATIVE_SOURCE_SHA256.txt'
 
       - name: Calculate executable SHA-256
         working-directory: source/ImageExplorerProfessional
@@ -199,17 +202,19 @@ jobs:
       - name: Upload native Windows release candidate
         uses: actions/upload-artifact@v4
         with:
-          name: ImageExplorerProfessional-0.4.4-Ultimate-Windows-x64
+          name: ImageExplorerProfessional-0.4.5-Ultimate-Windows-x64
           path: |
             source/ImageExplorerProfessional/dist/ImageExplorerProfessional.exe
             source/ImageExplorerProfessional/dist/ImageExplorerProfessional.exe.sha256.txt
             source/ImageExplorerProfessional/dist/EXE_SIZE.txt
             source/ImageExplorerProfessional/BENCHMARK.json
+            source/ImageExplorerProfessional/OCR_BENCHMARK.json
             source/ImageExplorerProfessional/qa-tests.log
             source-sha256.txt
-            IEP_0.4.4_NATIVE_SOURCE.zip
-            IEP_0.4.4_NATIVE_SOURCE_SHA256.txt
+            IEP_0.4.5_NATIVE_SOURCE.zip
+            IEP_0.4.5_NATIVE_SOURCE_SHA256.txt
             source/ImageExplorerProfessional/QA_REPORT_RU.md
+            source/ImageExplorerProfessional/REVIEW_0.4.5_RU.md
             source/ImageExplorerProfessional/CHANGELOG_RU.md
             source/ImageExplorerProfessional/RELEASE_NOTES_RU.md
             source/ImageExplorerProfessional/SUPPORTED_FORMATS_RU.md
