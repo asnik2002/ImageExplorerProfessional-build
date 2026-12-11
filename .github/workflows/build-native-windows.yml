@@ -81,6 +81,11 @@ jobs:
         working-directory: source/ImageExplorerProfessional
         run: python -m PyInstaller --noconfirm --clean ImageExplorerProfessional.spec
 
+      - name: Record successful one-file Windows build
+        shell: pwsh
+        working-directory: source/ImageExplorerProfessional
+        run: 'Windows x64 one-file PyInstaller build: PASS' | Add-Content QA_REPORT_RU.md
+
       - name: Smoke test actual Qt window (no browser and no localhost server)
         shell: pwsh
         working-directory: source/ImageExplorerProfessional
@@ -117,6 +122,11 @@ jobs:
           finally {
             if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
           }
+
+      - name: Record successful Qt startup smoke test
+        shell: pwsh
+        working-directory: source/ImageExplorerProfessional
+        run: 'Windows Qt startup smoke test: PASS (offscreen CI)' | Add-Content QA_REPORT_RU.md
 
       - name: Package patched source snapshot
         shell: pwsh
