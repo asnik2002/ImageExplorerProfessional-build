@@ -49,6 +49,21 @@
 - Eight concurrent atomic writers: one winner, no overwrite or partial payload.
 - Volatile session journal timestamp, capacity, clear and no-persistence behavior.
 
+## Verified Windows CI review — 2026-12-11
+
+Reviewed against native source commit `b477b6ffcc037df056b25b2201557f9cd3fe9245` and the corresponding successful Windows CI run.
+
+- MSVC 14.44.35207 / Visual Studio 2022 Enterprise / x64; Qt 6.8.3; pinned vcpkg baseline.
+- Build, CTest, windeployqt, smoke test and artifact upload all passed.
+- QtTest: 20 passed, 0 failed, 0 skipped, 874 ms.
+- CTest: 2/2 passed; native core 0.96 s, 100k catalogue benchmark 2.15 s.
+- Smoke marker: `ok|0.4.6|cpp20-native-qt|no-http-server`.
+- EXE SHA-256: `60f6d8213639f0f5747182059552e82a1232f85e67efd33ed85dfbd18e63d10b`.
+- Portable ZIP SHA-256: `65794a6c42f0e2f465638f68f9480f74d391411d095f45bc4fdc7a009189f226`.
+- Legacy 0.4.5 CI on the same source commit: 77 tests passed, OCR benchmark, one-file EXE build and Qt startup smoke test passed.
+
+This is an automated CI/code-path review, not a substitute for interactive Windows 11 acceptance or full 0.4.5 feature parity. The status-only documentation commit that records these results has not itself been rebuilt; application source is unchanged from the tested commit above.
+
 ## Release gate
 
 - Native C++20 compile succeeds on Windows x64.
