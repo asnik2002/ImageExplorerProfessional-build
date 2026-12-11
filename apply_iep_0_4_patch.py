@@ -11,7 +11,7 @@ from apply_db_patch import apply as apply_database_patch
 
 apply_database_patch(project)
 
-for relative in ("iep/native_ui_v04.py", "iep/ocr.py", "iep/p1_tools.py", "tests/test_v04.py"):
+for relative in ("app.ico", "iep/native_ui_v04.py", "iep/ocr.py", "iep/p1_tools.py", "iep/ultimate_tools.py", "tests/test_v04.py", "tests/test_v041.py"):
     source = repo / "v04" / relative
     target = project / relative
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -56,16 +56,16 @@ replace_once(
 
 test_entry = project / "tests" / "test_native_entry.py"
 replace_once(test_entry, 'self.assertIn("iep.native_ui_v03", source)', 'self.assertIn("iep.native_ui_v04", source)', "native v04 entry test")
-replace_once(test_entry, 'self.assertIn(\'"0.3.0"\', source)', 'self.assertIn(\'"0.4.0"\', source)', "native v04 version test")
+replace_once(test_entry, 'self.assertIn(\'"0.3.0"\', source)', 'self.assertIn(\'"0.4.1"\', source)', "native v04 version test")
 
 (project / "requirements-build.txt").write_text(
-    "pyinstaller==6.22.3\nPillow>=11.0.0\nPySide6>=6.8,<7\n"
-    "opencv-python-headless>=4.10,<5\npytesseract>=0.3.13\n"
+    "pyinstaller==6.22.3\nPillow>=11.0.0\nPySide6-Essentials>=6.8,<7\n"
+    "opencv-contrib-python-headless>=4.10,<5\npytesseract>=0.3.13\n"
     "openpyxl>=3.1,<4\nsend2trash>=1.8,<2\nvosk>=0.3.45\nsounddevice>=0.5.1\n",
     encoding="utf-8",
 )
 (project / "requirements.txt").write_text(
-    "Pillow>=11.0.0\nPySide6>=6.8,<7\nopencv-python-headless>=4.10,<5\n"
+    "Pillow>=11.0.0\nPySide6-Essentials>=6.8,<7\nopencv-contrib-python-headless>=4.10,<5\n"
     "pytesseract>=0.3.13\nopenpyxl>=3.1,<4\nsend2trash>=1.8,<2\n",
     encoding="utf-8",
 )
@@ -76,7 +76,13 @@ spec_text = spec_text.replace(
     '("cv2", "pytesseract", "vosk", "sounddevice")',
     '("cv2", "pytesseract", "openpyxl", "send2trash", "vosk", "sounddevice")',
 )
+spec_text = spec_text.replace('datas = []','datas = [(str(ROOT / "app.ico"), ".")]')
+spec_text = spec_text.replace('a = Analysis(', 'if (ROOT / "ocr_runtime").is_dir():\n    datas.append((str(ROOT / "ocr_runtime"), "ocr_runtime"))\n\na = Analysis(')
 spec.write_text(spec_text, encoding="utf-8")
+for relative in ("iep/__init__.py", "iep/config.py"):
+    version_file = project / relative
+    version_file.write_text(version_file.read_text(encoding="utf-8").replace('"0.4.0"', '"0.4.1"'), encoding="utf-8")
+
 
 (project / "CHANGELOG_RU.md").write_text("""# Изменения Image Explorer Professional 0.4.0 Ultimate
 
@@ -344,3 +350,5 @@ for pyc in project.rglob("*.pyc"):
         pass
 
 print("IEP 0.4.0 patch applied to", project)
+
+(project / "CHANGELOG_RU.md").write_text((project / "CHANGELOG_RU.md").read_text(encoding="utf-8")+"\n## 0.4.1 candidate\n"+(repo / "v04" / "HOTFIX_RU.md").read_text(encoding="utf-8"),encoding="utf-8")

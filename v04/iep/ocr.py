@@ -5,6 +5,8 @@ from pathlib import Path
 from statistics import mean
 from typing import Any
 import threading
+import time
+from .ultimate_tools import configure_tesseract
 
 from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 
@@ -93,11 +95,16 @@ def recognize_image(
         except Exception as exc:
             raise OcrUnavailableError(f"pytesseract недоступен: {exc}") from exc
     try:
+        if hasattr(tesseract_module, "pytesseract"):
+            configure_tesseract(tesseract_module)
+            available = set(tesseract_module.get_languages(config=""))
+            missing = set(language.split("+")) - available
+            if missing: raise RuntimeError("Отсутствуют языки: " + ", ".join(sorted(missing)))
         version = str(tesseract_module.get_tesseract_version())
     except Exception as exc:
         raise OcrUnavailableError(
             "Не найден исполняемый файл Tesseract OCR или он недоступен. "
-            "Установите Tesseract и языковые данные rus/eng."
+            f"Проверьте Tesseract и языковые данные rus/eng. Подробности: {exc}"
         ) from exc
 
     source_path = Path(path)
@@ -113,12 +120,14 @@ def recognize_image(
         if cancel_event is not None and cancel_event.is_set():
             break
         config = f"--oem 3 --psm {int(page_mode)}"
+        started = time.monotonic()
         try:
             data = tesseract_module.image_to_data(
                 candidate,
                 lang=language,
                 config=config,
                 output_type=tesseract_module.Output.DICT,
+                **({"timeout": 45} if hasattr(tesseract_module, "pytesseract") else {}),
             )
         except Exception as exc:
             raise OcrUnavailableError(
@@ -126,6 +135,8 @@ def recognize_image(
                 f"(язык {language}, PSM {page_mode}): {exc}"
             ) from exc
         text, regions, metrics = _normalise_tesseract_data(data)
+        metrics["seconds"] = round(time.monotonic()-started,3)
+        metrics["characters"] = len(text)
         results.append({
             "variant": variant_name,
             "psm": int(page_mode),

@@ -1,4 +1,4 @@
-name: Build Native Windows EXE — IEP 0.4.0 final validation
+name: Build Native Windows EXE — IEP 0.4.1 candidate validation
 
 on:
   workflow_dispatch:
@@ -66,11 +66,35 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-build.txt
 
+      - name: Install and bundle real Tesseract OCR engine (rus and eng)
+        shell: pwsh
+        working-directory: source/ImageExplorerProfessional
+        run: |
+          choco install tesseract --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'Tesseract installation failed' }
+          $engine = Join-Path $env:ProgramFiles 'Tesseract-OCR'
+          if (!(Test-Path "$engine/tesseract.exe")) { throw 'Tesseract executable missing' }
+          New-Item -ItemType Directory -Force ocr_runtime/tessdata | Out-Null
+          Copy-Item "$engine/*.dll" ocr_runtime/
+          Copy-Item "$engine/tesseract.exe" ocr_runtime/
+          Get-ChildItem "$engine" -File | Where-Object { $_.Name -match 'license|copying|notice' } | Copy-Item -Destination ocr_runtime/
+          foreach ($lang in @('eng','rus','osd')) {
+            if (Test-Path "$engine/tessdata/$lang.traineddata") {
+              Copy-Item "$engine/tessdata/$lang.traineddata" ocr_runtime/tessdata/
+            } else {
+              Invoke-WebRequest "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/$lang.traineddata" -OutFile "ocr_runtime/tessdata/$lang.traineddata"
+            }
+          }
+          $env:TESSDATA_PREFIX = (Resolve-Path ocr_runtime/tessdata).Path
+          & ./ocr_runtime/tesseract.exe --list-langs
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled OCR runtime is not executable' }
+
       - name: Run unit, migration, OCR and Qt regression tests
         shell: pwsh
         working-directory: source/ImageExplorerProfessional
         run: |
           $env:QT_QPA_PLATFORM = 'offscreen'
+          $env:IEP_REQUIRE_OCR = '1'
           python -m unittest discover -s tests -v 2>&1 | Tee-Object -FilePath qa-tests.log
           if ($LASTEXITCODE -ne 0) { throw 'IEP 0.4.0 test suite failed.' }
           $testLine = Select-String -Path qa-tests.log -Pattern '^Ran [0-9]+ tests' | Select-Object -Last 1
@@ -94,6 +118,7 @@ jobs:
           $exe = (Resolve-Path 'dist/ImageExplorerProfessional.exe').Path
           $env:QT_QPA_PLATFORM = 'offscreen'
           $env:IEP_SMOKE_TEST = '1'
+          $env:IEP_REQUIRE_BUNDLED_OCR = '1'
           $env:IEP_DATA_DIR = Join-Path $env:RUNNER_TEMP 'iep-native-smoke-data'
           $env:IEP_SMOKE_MARKER = Join-Path $env:RUNNER_TEMP 'iep-native-smoke.txt'
           $env:IEP_SMOKE_ERROR = Join-Path $env:RUNNER_TEMP 'iep-native-smoke-error.txt'
@@ -101,9 +126,9 @@ jobs:
           Remove-Item $env:IEP_SMOKE_ERROR -ErrorAction SilentlyContinue
           $proc = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -PassThru
           try {
-            if (!$proc.WaitForExit(30000)) {
+            if (!$proc.WaitForExit(90000)) {
               Stop-Process -Id $proc.Id -Force
-              throw 'Native Qt window smoke test timed out after 30 seconds.'
+              throw 'Native Qt window smoke test timed out after 90 seconds.'
             }
             $proc.Refresh()
             if ($proc.ExitCode -ne 0) {
@@ -115,7 +140,7 @@ jobs:
               throw 'Qt window smoke-test marker was not created.'
             }
             $marker = (Get-Content $env:IEP_SMOKE_MARKER -Raw).Trim()
-            if ($marker -ne 'ok|0.4.0|native-qt-window|no-http-server') {
+            if ($marker -ne 'ok|0.4.1|native-qt-window|no-http-server') {
               throw "Unexpected smoke marker: $marker"
             }
             Write-Host "Native Qt smoke test passed: $marker"
@@ -141,7 +166,7 @@ jobs:
             $relative = $_.FullName.Substring($sourceRoot.Length).TrimStart('\','/')
             $parts = $relative -split '[\\/]'
             ($parts -notcontains 'build') -and ($parts -notcontains 'dist') -and
-            ($parts -notcontains 'data') -and ($parts -notcontains '__pycache__') -and
+            ($parts -notcontains 'data') -and ($parts -notcontains 'ocr_runtime') -and ($parts -notcontains '__pycache__') -and
             ($parts -notcontains '.pytest_cache') -and ($parts -notcontains '.git') -and
             ($_.Extension -ne '.pyc') -and ($_.Extension -ne '.sqlite3')
           }
@@ -151,9 +176,9 @@ jobs:
             New-Item -ItemType Directory -Force -Path (Split-Path $destination) | Out-Null
             Copy-Item -LiteralPath $file.FullName -Destination $destination -Force
           }
-          Compress-Archive -Path (Join-Path $staging '*') -DestinationPath 'IEP_0.4.0_NATIVE_SOURCE.zip' -Force
-          $hash = (Get-FileHash 'IEP_0.4.0_NATIVE_SOURCE.zip' -Algorithm SHA256).Hash.ToLower()
-          "$hash  IEP_0.4.0_NATIVE_SOURCE.zip" | Set-Content 'IEP_0.4.0_NATIVE_SOURCE_SHA256.txt'
+          Compress-Archive -Path (Join-Path $staging '*') -DestinationPath 'IEP_0.4.1_NATIVE_SOURCE.zip' -Force
+          $hash = (Get-FileHash 'IEP_0.4.1_NATIVE_SOURCE.zip' -Algorithm SHA256).Hash.ToLower()
+          "$hash  IEP_0.4.1_NATIVE_SOURCE.zip" | Set-Content 'IEP_0.4.1_NATIVE_SOURCE_SHA256.txt'
 
       - name: Calculate executable SHA-256
         working-directory: source/ImageExplorerProfessional
@@ -163,19 +188,21 @@ jobs:
           if (!(Test-Path $exe)) { throw 'Native EXE was not produced.' }
           $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
           "$hash  ImageExplorerProfessional.exe" | Set-Content 'dist/ImageExplorerProfessional.exe.sha256.txt'
-          Get-Item $exe | Select-Object Name,Length
+          Get-Item $exe | Select-Object Name,Length | Tee-Object -FilePath dist/EXE_SIZE.txt
           Get-Content 'dist/ImageExplorerProfessional.exe.sha256.txt'
 
       - name: Upload native Windows release candidate
         uses: actions/upload-artifact@v4
         with:
-          name: ImageExplorerProfessional-0.4.0-Ultimate-Windows-x64
+          name: ImageExplorerProfessional-0.4.1-Ultimate-Windows-x64
           path: |
             source/ImageExplorerProfessional/dist/ImageExplorerProfessional.exe
             source/ImageExplorerProfessional/dist/ImageExplorerProfessional.exe.sha256.txt
+            source/ImageExplorerProfessional/dist/EXE_SIZE.txt
+            source/ImageExplorerProfessional/qa-tests.log
             source-sha256.txt
-            IEP_0.4.0_NATIVE_SOURCE.zip
-            IEP_0.4.0_NATIVE_SOURCE_SHA256.txt
+            IEP_0.4.1_NATIVE_SOURCE.zip
+            IEP_0.4.1_NATIVE_SOURCE_SHA256.txt
             source/ImageExplorerProfessional/QA_REPORT_RU.md
             source/ImageExplorerProfessional/CHANGELOG_RU.md
             source/ImageExplorerProfessional/RELEASE_NOTES_RU.md

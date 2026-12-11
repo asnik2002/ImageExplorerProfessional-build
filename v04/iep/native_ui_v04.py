@@ -14,10 +14,10 @@ from typing import Any
 
 from PIL import Image, ImageOps, ImageEnhance, ImageFilter, ImageDraw, ImageFont
 
-from PySide6.QtCore import Qt, QThread, Signal, QTimer, QSize, QRectF, QUrl, QMimeData
+from PySide6.QtCore import Qt, QThread, Signal, QTimer, QSize, QRectF, QUrl, QMimeData, QFile, QPoint
 from PySide6.QtGui import (
     QAction, QDesktopServices, QImage, QKeySequence, QPainter, QColor,
-    QPixmap, QShortcut, QIcon, QPainterPath, QPen
+    QPixmap, QShortcut, QIcon, QPainterPath, QPen, QMovie, QTransform
 )
 from PySide6.QtWidgets import (
     QApplication, QWidget, QDialog, QMainWindow, QVBoxLayout, QHBoxLayout,
@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
     QMessageBox, QTableWidget, QTableWidgetItem, QHeaderView, QMenu,
     QInputDialog, QToolButton, QStyle, QAbstractItemView, QGroupBox,
     QGridLayout, QProgressBar, QSlider, QGraphicsView, QGraphicsScene,
-    QGraphicsPixmapItem, QScrollBar
+    QGraphicsPixmapItem, QScrollBar, QScrollArea, QListWidget, QListWidgetItem
 )
 
 from . import __version__
@@ -35,11 +35,16 @@ from .config import APP_NAME, DATA_DIR, EXPORT_DIR, THUMB_DIR
 from .native_app import DB
 from .native_ui_v03 import MainWindow as MainWindowV03
 from .ocr import recognize_image, OcrUnavailableError
+from .ultimate_tools import FORMATS, FILTERS, apply_filters, reference_matches, compose_images, configure_tesseract
+from .analysis_tools import find_similar_images
 from .p1_tools import (create_contact_sheet, process_batch, apply_color_adjustments,
                       read_exif_fields, write_exif_copy, histogram_channels)
 
 
 HELP_TOPICS = [
+    ("Быстрая коррекция просмотра", "Нажмите ☀ Яркость или ◐ Контраст и выберите число от 0 до 200%. 100% — без изменения. ↻ поворачивает вправо на 90°, ⇆ отражает, ↺ отменяет все поправки. Изменяется только экран, исходный файл не записывается. Для сохранения копии используйте редактор."),
+    ("Склеить изображения", "Откройте Инструменты → Склеить изображения. Перетащите файлы из списка библиотеки справа, измените порядок кнопками Выше/Ниже или мышью, задайте столбцы. Сохраняется PNG до 40 млн пикселей, не более 200 файлов. В GIF используется первый кадр."),
+    ("GIF", "Анимированный GIF воспроизводится при выборе миниатюры. При переходе к другому файлу воспроизведение останавливается. В редакторе, склейке и конвертации используется первый кадр."),
     ("Начало работы", "Добавьте одну или несколько папок через «Добавить папку». Папки сохраняются между запусками. После сканирования выберите «Все изображения», чтобы просматривать общий каталог."),
     ("Главное окно", "Слева находится библиотека папок, в центре — просмотр, снизу или справа — миниатюры. Справа находятся свойства, группы совпадений и результаты распознавания. Панели можно перемещать и изменять их размеры."),
     ("Файл → Добавить папку", "Добавляет каталог изображений в библиотеку. Добавление не удаляет ранее зарегистрированные папки. После добавления выполняется сканирование выбранного каталога."),
@@ -229,7 +234,7 @@ class RecognitionResultsDialog(QDialog):
         self.file_list.itemSelectionChanged.connect(self._select_result)
         root.addWidget(self.file_list, 1)
         self.text = QTextEdit()
-        self.text.setReadOnly(False)
+        self.text.setReadOnly(True)
         self.text.setPlaceholderText("Распознанный текст появится здесь. Выделите фрагмент и нажмите Ctrl+C или кнопку копирования.")
         root.addWidget(self.text, 2)
         self.regions = QTableWidget(0, 7)
@@ -260,7 +265,7 @@ class RecognitionResultsDialog(QDialog):
                 str(metrics.get("words", 0)),
                 str(metrics.get("lines", 0)),
                 f"{metrics.get('mean_confidence', 0):.1f}%",
-                ", ".join(result.get("tags", [])),
+                ", ".join(result.get("tags", [])) + (" · Ошибка: " + result["error"] if result.get("error") else ""),
             ])
             item.setData(0, Qt.ItemDataRole.UserRole, result)
             self.file_list.addTopLevelItem(item)
@@ -277,6 +282,7 @@ class RecognitionResultsDialog(QDialog):
 
     def _display_result(self, result: dict[str, Any]):
         self.text.setPlainText(result.get("text", ""))
+        self.text.setPlaceholderText(result.get("error") or "; ".join(result.get("details", [])) or "Текст не обнаружен. Попробуйте автоподбор или другой язык.")
         rows = result.get("regions", [])
         self.regions.setRowCount(len(rows))
         for row, region in enumerate(rows):
@@ -393,7 +399,7 @@ class OCRWorker(QThread):
         cv2 = None
         face_cascade = None
         hog = None
-        if self.options.get("faces") or self.options.get("people") or self.options.get("documents"):
+        if any(self.options.get(k) for k in ("faces","people","documents","qr","barcode","tables")):
             try:
                 import cv2 as _cv2
                 cv2 = _cv2
@@ -415,27 +421,31 @@ class OCRWorker(QThread):
                 }
                 try:
                     if self.options.get("ocr", True):
-                        ocr = recognize_image(
-                            asset["path"],
-                            language=self.options.get("language", "rus+eng"),
-                            psm=int(self.options.get("psm", 6)),
-                            auto_tune=bool(self.options.get("auto_tune", False)),
-                            cancel_event=self.cancel_event,
-                            progress=lambda i, n, name, metrics, current=index, total=len(self.assets):
-                                self.progress.emit(current, total, f"{asset.get('name', '')}: {name}", metrics),
-                        )
-                        result.update(ocr)
-                        result["asset_id"] = asset.get("id")
-                        result["mtime_ns"] = asset.get("mtime_ns", 0)
-                        result["root"] = asset.get("root", "")
-                        result["options"] = dict(self.options)
-                        if result.get("text", "").strip():
-                            result["tags"].append("Текст обнаружен")
-                    if self.options.get("faces") or self.options.get("people") or self.options.get("documents"):
+                        try:
+                            ocr = recognize_image(
+                                asset["path"],
+                                language=self.options.get("language", "rus+eng"),
+                                psm=int(self.options.get("psm", 6)),
+                                auto_tune=bool(self.options.get("auto_tune", False)),
+                                cancel_event=self.cancel_event,
+                                progress=lambda i, n, name, metrics, current=index, total=len(self.assets):
+                                    self.progress.emit(current, total, f"{asset.get('name', '')}: {name}", metrics),
+                            )
+                            result.update(ocr)
+                            result["asset_id"] = asset.get("id")
+                            result["mtime_ns"] = asset.get("mtime_ns", 0)
+                            result["root"] = asset.get("root", "")
+                            result["options"] = dict(self.options)
+                            if result.get("text", "").strip():
+                                result["tags"].append("Текст обнаружен")
+                        except OcrUnavailableError as exc:
+                            result["error"] = str(exc)
+                    if any(self.options.get(k) for k in ("faces","people","documents","qr","barcode","tables")):
                         if cv2 is None:
                             result["details"].append("OpenCV недоступен для распознавания объектов.")
                         else:
-                            image = cv2.imread(str(asset["path"]))
+                            import numpy as np
+                            image = cv2.imdecode(np.fromfile(asset["path"], dtype=np.uint8), cv2.IMREAD_COLOR)
                             if image is None:
                                 raise ValueError("OpenCV не смог декодировать изображение")
                             h, w = image.shape[:2]
@@ -444,6 +454,20 @@ class OCRWorker(QThread):
                             if scale < 1:
                                 image = cv2.resize(image, (max(1, int(w * scale)), max(1, int(h * scale))))
                             gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+                            if self.options.get("qr"):
+                                value, _, _ = cv2.QRCodeDetector().detectAndDecode(image)
+                                if value: result["tags"].append("QR: " + value)
+                            if self.options.get("barcode"):
+                                if hasattr(cv2, "barcode_BarcodeDetector"):
+                                    found, decoded, types, _ = cv2.barcode_BarcodeDetector().detectAndDecodeWithType(image)
+                                    if found: result["tags"].extend("Штрихкод: " + x for x in decoded if x)
+                                else: result["details"].append("Модуль штрихкодов недоступен.")
+                            if self.options.get("tables"):
+                                binary = cv2.adaptiveThreshold(gray,255,cv2.ADAPTIVE_THRESH_MEAN_C,cv2.THRESH_BINARY_INV,15,10)
+                                horizontal = cv2.morphologyEx(binary,cv2.MORPH_OPEN,cv2.getStructuringElement(cv2.MORPH_RECT,(max(12,gray.shape[1]//20),1)))
+                                vertical = cv2.morphologyEx(binary,cv2.MORPH_OPEN,cv2.getStructuringElement(cv2.MORPH_RECT,(1,max(12,gray.shape[0]//20))))
+                                intersections = cv2.bitwise_and(horizontal,vertical)
+                                if cv2.connectedComponents(intersections)[0] >= 7: result["tags"].append("Возможная табличная сетка")
                             if self.options.get("faces") and face_cascade is not None and not face_cascade.empty():
                                 faces = face_cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=int(self.options.get("min_neighbors", 5)), minSize=(24, 24))
                                 if len(faces):
@@ -466,12 +490,10 @@ class OCRWorker(QThread):
                                         result["tags"].append("Документ/лист")
                                         break
                 except OcrUnavailableError as exc:
-                    self.failed.emit(str(exc))
-                    return
+                    result["error"] = str(exc)
                 except Exception as exc:
                     result["error"] = str(exc)
-                if result.get("text") or result.get("tags") or result.get("error") or result.get("details"):
-                    results.append(result)
+                if not result.get("cancelled"): results.append(result)
                 self.progress.emit(index, len(self.assets), asset.get("name", ""), result.get("metrics", {}))
             self.result.emit(results)
         except Exception as exc:
@@ -487,7 +509,7 @@ class ImageEditDialogV04(QDialog):
         with Image.open(asset["path"]) as opened:
             self.source = ImageOps.exif_transpose(opened).convert("RGBA")
         self.last_action = "Оригинал загружен; исходный файл не изменяется."
-        self.setWindowTitle("Редактор изображения — 0.4.0")
+        self.setWindowTitle("Редактор изображения — 0.4.1")
         self.resize(820, 720)
         root = QVBoxLayout(self)
         form = QFormLayout()
@@ -526,6 +548,17 @@ class ImageEditDialogV04(QDialog):
         ]:
             form.addRow(label, widget)
         root.addLayout(form)
+        filters = QHBoxLayout()
+        self.filter_list = QListWidget(); self.filter_list.setMaximumHeight(110)
+        self.filter_combo = QComboBox(); self.filter_combo.addItems(list(FILTERS))
+        add_filter = QPushButton("Добавить эффект"); add_filter.clicked.connect(lambda: self.filter_list.addItem(self.filter_combo.currentText()))
+        undo_filter = QPushButton("Убрать последний"); undo_filter.clicked.connect(lambda: self.filter_list.takeItem(self.filter_list.count()-1) if self.filter_list.count() else None)
+        clear_filter = QPushButton("Очистить эффекты"); clear_filter.clicked.connect(self.filter_list.clear)
+        self.filter_combo.currentTextChanged.connect(lambda name: self.filter_combo.setToolTip(FILTERS[name][0]))
+        self.filter_combo.setToolTip(FILTERS[self.filter_combo.currentText()][0])
+        for item in (self.filter_combo, add_filter, undo_filter, clear_filter): filters.addWidget(item)
+        root.addLayout(filters); root.addWidget(self.filter_list)
+        self.filter_list.model().rowsInserted.connect(self._update_action); self.filter_list.model().rowsRemoved.connect(self._update_action)
         actions = QHBoxLayout()
         self.ocr_button = QPushButton("Распознать текст")
         self.ocr_button.clicked.connect(lambda: self.ocrRequested.emit(self.asset))
@@ -570,6 +603,7 @@ class ImageEditDialogV04(QDialog):
         if self.auto_contrast.isChecked(): actions.append("автоконтраст")
         if self.grayscale.isChecked(): actions.append("чёрно-белый режим")
         if self.watermark.text().strip(): actions.append("водяной знак")
+        if hasattr(self,"filter_list") and self.filter_list.count(): actions.append("эффекты: "+", ".join(self.filter_list.item(i).text() for i in range(self.filter_list.count())))
         self.last_action = "Последнее действие: " + (", ".join(actions) if actions else "изменения не внесены")
         self.status_line.setText(self.last_action)
 
@@ -607,6 +641,8 @@ class ImageEditDialogV04(QDialog):
             x, y = margin, image.height - (box[3] - box[1]) - margin
             draw.rectangle((x-5, y-4, x+(box[2]-box[0])+5, y+(box[3]-box[1])+4), fill=(0,0,0,120))
             draw.text((x, y), text, font=font, fill=(255,255,255,220))
+        image = apply_filters(image, [self.filter_list.item(i).text() for i in range(self.filter_list.count())])
+        if target.resolve() == Path(self.asset["path"]).resolve(): raise ValueError("Нельзя заменить оригинал.")
         if fmt.upper() in ("JPEG", "JPG"): image = image.convert("RGB")
         image.save(target, format=fmt.upper(), **({"quality": 93} if fmt.upper() in ("JPEG", "WEBP") else {}))
         self.last_action = "Изображение обработано и сохранено в новую копию: " + ", ".join(
@@ -619,13 +655,14 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.settings = settings
         self.setWindowTitle("Настройки Image Explorer Professional")
-        self.resize(760, 620)
+        self.resize(900, 760)
         root = QVBoxLayout(self)
-        tabs = QTabWidget()
-        root.addWidget(tabs, 1)
+        scroll = QScrollArea(); scroll.setWidgetResizable(True)
+        page_all = QWidget(); sections = QVBoxLayout(page_all)
+        scroll.setWidget(page_all); root.addWidget(scroll, 1)
         self.controls = {}
         def add_tab(title, fields):
-            page = QWidget()
+            page = QGroupBox(title)
             form = QFormLayout(page)
             for key, label, kind, default, choices, minimum, maximum in fields:
                 if kind == "combo":
@@ -642,7 +679,7 @@ class SettingsDialog(QDialog):
                     continue
                 self.controls[key] = widget
                 form.addRow(label, widget)
-            tabs.addTab(page, title)
+            sections.addWidget(page)
         add_tab("Интерфейс", [
             ("language","Язык","combo","ru",[("Русский","ru"),("English","en")],0,0),
             ("theme","Тема","combo","system",[("Системная","system"),("Тёмная","dark"),("Светлая","light")],0,0),
@@ -719,6 +756,22 @@ class HelpDialog(QDialog):
         for title, description in action_help.items():
             child = QTreeWidgetItem([title]); child.setData(0, Qt.ItemDataRole.UserRole, description); actions.addChild(child)
         self.tree.addTopLevelItem(actions); actions.setExpanded(True)
+        if parent and hasattr(parent,"_actions"):
+            from PySide6.QtCore import QByteArray, QBuffer, QIODevice
+            from html import escape
+            live=QTreeWidgetItem(["Кнопки главного окна (из интерфейса)"])
+            for action in parent._actions.values():
+                if not action.text(): continue
+                icon=action.icon()
+                widget=QToolButton(); widget.setDefaultAction(action); widget.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon); widget.resize(widget.sizeHint())
+                pix=widget.grab(); payload=QByteArray(); buffer=QBuffer(payload); buffer.open(QIODevice.OpenModeFlag.WriteOnly); pix.save(buffer,"PNG")
+                desc=escape(action.toolTip() or action.text())
+                child=QTreeWidgetItem([action.text()]); child.setData(0,Qt.ItemDataRole.UserRole,f'<img src="data:image/png;base64,{bytes(payload.toBase64()).decode()}"><p>{desc}</p><p>Выберите нужные изображения и нажмите кнопку. Если операция недоступна, проверьте выбор и права доступа. Перед сохранением проверяйте папку результата.</p>'); live.addChild(child)
+            self.tree.addTopLevelItem(live)
+        effects=QTreeWidgetItem(["Эффекты редактора"])
+        for name,(desc,_) in FILTERS.items():
+            item=QTreeWidgetItem([name]); item.setData(0,Qt.ItemDataRole.UserRole,desc+" В редакторе выберите эффект и нажмите «Добавить эффект». Убрать его можно до сохранения. Оригинал не меняется."); effects.addChild(item)
+        self.tree.addTopLevelItem(effects)
         self.tree.itemSelectionChanged.connect(self._show_topic)
         self.search.textChanged.connect(self._filter)
         if self.tree.topLevelItemCount(): self.tree.setCurrentItem(self.tree.topLevelItem(0))
@@ -737,7 +790,7 @@ class HelpDialog(QDialog):
         needle = text.casefold().strip()
         for i in range(self.tree.topLevelItemCount()):
             parent = self.tree.topLevelItem(i)
-            visible_parent = not needle or needle in parent.text(0).casefold()
+            visible_parent = not needle or needle in parent.text(0).casefold() or needle in str(parent.data(0,Qt.ItemDataRole.UserRole)).casefold()
             any_child = False
             for j in range(parent.childCount()):
                 child = parent.child(j)
@@ -794,9 +847,13 @@ class BatchProcessingDialog(QDialog):
         output_widget = QWidget(); output_widget.setLayout(output_row)
         form.addRow("Папка результата", output_widget)
         self.format_combo = QComboBox()
-        for label, value in [("Оригинальный формат", "ORIGINAL"), ("PNG", "PNG"), ("JPEG", "JPEG"), ("WebP", "WEBP"), ("TIFF", "TIFF"), ("BMP", "BMP")]:
-            self.format_combo.addItem(label, value)
+        Image.init()
+        for value in FORMATS:
+            if value == "ORIGINAL" or value in Image.SAVE: self.format_combo.addItem(value, value)
         form.addRow("Формат", self.format_combo)
+        description = QLabel(); description.setWordWrap(True)
+        self.format_combo.currentIndexChanged.connect(lambda: description.setText(FORMATS[self.format_combo.currentData()]))
+        description.setText(FORMATS[self.format_combo.currentData()]); form.addRow("Описание", description)
         self.width_box = QSpinBox(); self.width_box.setRange(0, 30000); self.width_box.setSpecialValueText("Без ограничения"); self.width_box.setValue(0)
         self.height_box = QSpinBox(); self.height_box.setRange(0, 30000); self.height_box.setSpecialValueText("Без ограничения"); self.height_box.setValue(0)
         size_row = QHBoxLayout(); size_row.addWidget(QLabel("Ширина")); size_row.addWidget(self.width_box); size_row.addWidget(QLabel("Высота")); size_row.addWidget(self.height_box)
@@ -1202,8 +1259,114 @@ class MetadataEditorDialog(QDialog):
         if successes: self.accept()
 
 
+class SimilarWorker(QThread):
+    result=Signal(dict); failed=Signal(str)
+    def __init__(self, root, threshold, reference):
+        super().__init__(); self.root=root; self.threshold=threshold; self.reference=reference
+    def run(self):
+        try:
+            assets=DB.get_all_ok(self.root)
+            self.result.emit(reference_matches(assets,self.reference,self.threshold) if self.reference else find_similar_images(assets,self.threshold))
+        except Exception as exc: self.failed.emit(str(exc))
+
+
+class CollageSource(QListWidget):
+    def mimeData(self, items):
+        mime=QMimeData()
+        mime.setUrls([QUrl.fromLocalFile(item.data(Qt.ItemDataRole.UserRole)) for item in items])
+        return mime
+
+
+class CollageQueue(QListWidget):
+    def dragEnterEvent(self,event):
+        if event.source()==self or event.mimeData().hasUrls(): event.acceptProposedAction()
+        else: event.ignore()
+    def dragMoveEvent(self,event):
+        if event.source()==self or event.mimeData().hasUrls(): event.acceptProposedAction()
+        else: event.ignore()
+    def dropEvent(self,event):
+        if event.source()==self: super().dropEvent(event); return
+        if event.mimeData().hasUrls():
+            for url in event.mimeData().urls():
+                if url.isLocalFile(): self.add_path(url.toLocalFile())
+            event.setDropAction(Qt.DropAction.CopyAction); event.accept()
+    def add_path(self,path):
+        if self.count()>=200 or not Path(path).is_file(): return
+        item=QListWidgetItem(Path(path).name); item.setToolTip(path); item.setData(Qt.ItemDataRole.UserRole,path)
+        self.addItem(item)
+
+
+class CollageWorker(QThread):
+    ready=Signal(tuple); failed=Signal(str)
+    def __init__(self, paths, target, columns, gap, cell):
+        super().__init__(); self.args=(paths,target,columns,gap,cell)
+    def run(self):
+        try: self.ready.emit(compose_images(*self.args))
+        except Exception as exc: self.failed.emit(str(exc))
+
+
+class CollageDialog(QDialog):
+    def __init__(self, assets, selected, parent=None):
+        super().__init__(parent); self.worker=None
+        self.setWindowTitle("Склейка изображений / Image collage"); self.resize(880,660)
+        root=QVBoxLayout(self)
+        root.addWidget(QLabel("Перетащите файлы из библиотеки в правый список. Меняйте порядок перетаскиванием. Оригиналы не изменяются."))
+        self.search=QLineEdit(); self.search.setPlaceholderText("Поиск в библиотеке")
+        root.addWidget(self.search)
+        lists=QHBoxLayout(); left=QVBoxLayout(); right=QVBoxLayout()
+        left.addWidget(QLabel("Библиотека")); right.addWidget(QLabel("Порядок в коллаже"))
+        self.source=CollageSource(); self.source.setDragEnabled(True); self.source.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.queue=CollageQueue(); self.queue.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop); self.queue.setDefaultDropAction(Qt.DropAction.MoveAction); self.queue.setAcceptDrops(True)
+        left.addWidget(self.source); right.addWidget(self.queue)
+        lists.addLayout(left); lists.addLayout(right); root.addLayout(lists,1)
+        for asset in assets:
+            path=asset["path"]; item=QListWidgetItem(asset.get("name") or Path(path).name)
+            item.setData(Qt.ItemDataRole.UserRole,path); item.setToolTip(path)
+            if parent and int(asset["id"]) in parent.thumb_items: item.setIcon(parent.thumb_items[int(asset["id"])].icon())
+            self.source.addItem(item)
+        for asset in selected: self.queue.add_path(asset["path"])
+        self.search.textChanged.connect(lambda text:[self.source.item(i).setHidden(text.casefold() not in self.source.item(i).toolTip().casefold()) for i in range(self.source.count())])
+        row=QHBoxLayout()
+        for name,fn in [("Добавить выбранные",lambda:[self.queue.add_path(i.data(Qt.ItemDataRole.UserRole)) for i in self.source.selectedItems()]),("Удалить из списка",lambda:self.queue.takeItem(self.queue.currentRow()) if self.queue.currentRow()>=0 else None),("Выше",lambda:self.move_item(-1)),("Ниже",lambda:self.move_item(1)),("Очистить список",self.queue.clear)]:
+            button=QPushButton(name); button.clicked.connect(fn); row.addWidget(button)
+        root.addLayout(row)
+        form=QFormLayout()
+        self.cols=QSpinBox(); self.cols.setRange(1,20); self.cols.setValue(2)
+        self.gap=QSpinBox(); self.gap.setRange(0,100); self.gap.setValue(8)
+        self.cell=QSpinBox(); self.cell.setRange(64,2048); self.cell.setValue(512)
+        form.addRow("Столбцы (1 — вертикально)",self.cols); form.addRow("Промежуток, пикс.",self.gap); form.addRow("Размер ячейки, пикс.",self.cell)
+        root.addLayout(form)
+        self.status=QLabel("PNG; до 200 файлов; до 40 млн пикселей. GIF — первый кадр."); root.addWidget(self.status)
+        self.save=QPushButton("Создать PNG…"); self.save.clicked.connect(self.create); root.addWidget(self.save)
+        close=QPushButton("Закрыть"); close.clicked.connect(self.close); root.addWidget(close)
+    def move_item(self,delta):
+        index=self.queue.currentRow(); end=index+delta
+        if index>=0 and 0<=end<self.queue.count():
+            item=self.queue.takeItem(index); self.queue.insertItem(end,item); self.queue.setCurrentRow(end)
+    def create(self):
+        paths=[self.queue.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.queue.count())]
+        if len(paths)<2: self.status.setText("Добавьте минимум два файла."); return
+        target,_=QFileDialog.getSaveFileName(self,"Сохранить коллаж",str(EXPORT_DIR/"collage.png"),"PNG (*.png)")
+        if not target: return
+        self.save.setEnabled(False); self.status.setText("Создание…")
+        self.worker=CollageWorker(paths,target,self.cols.value(),self.gap.value(),self.cell.value())
+        self.worker.ready.connect(lambda size:self.status.setText(f"Готово: {size[0]} × {size[1]} · {target}"))
+        self.worker.failed.connect(lambda error:self.status.setText("Ошибка: "+error))
+        self.worker.finished.connect(lambda:self.save.setEnabled(True)); self.worker.start()
+    def reject(self):
+        if self.worker and self.worker.isRunning(): return
+        super().reject()
+    def closeEvent(self,event):
+        if self.worker and self.worker.isRunning(): event.ignore(); return
+        super().closeEvent(event)
+
+
 class MainWindow(MainWindowV03):
     def __init__(self):
+        self.current_asset = None
+        self._movie = None
+        self._quick_source = QImage()
+        self._quick_ops = {"brightness":100,"contrast":100,"angle":0,"mirror":False}
         self._fullscreen_window = None
         self._ocr_worker = None
         self._editor_dialog = None
@@ -1211,6 +1374,8 @@ class MainWindow(MainWindowV03):
         self._slideshow_active = False
         self._context_asset = None
         super().__init__()
+        self.setWindowTitle(f"{APP_NAME} — {__version__} Ultimate")
+        self.toolbar.setObjectName("IEPMainToolbar")
         self._slideshow_timer = QTimer(self)
         self._slideshow_timer.timeout.connect(self._slideshow_advance)
         self.thumb_dock.dockLocationChanged.connect(self._update_thumb_position_button)
@@ -1230,6 +1395,14 @@ class MainWindow(MainWindowV03):
         self.slide_btn.clicked.connect(self.toggle_slideshow)
         center_layout = self.prev_btn.parentWidget().layout()
         header_layout = center_layout.itemAt(0).layout()
+        for label,tip,callback in [
+            ("☀ Яркость","Яркость только в просмотре",lambda: self._quick_adjust("brightness")),
+            ("◐ Контраст","Контраст только в просмотре",lambda: self._quick_adjust("contrast")),
+            ("↻ 90°","Поворот направо на 90°",lambda: self._quick_adjust("angle")),
+            ("⇆ Отразить","Отражение по горизонтали",lambda: self._quick_adjust("mirror")),
+            ("↺ Сброс","Сброс визуальных поправок",lambda: self._quick_adjust("reset"))]:
+            button=QToolButton(); button.setText(label); button.setToolTip(tip); button.clicked.connect(callback)
+            header_layout.insertWidget(header_layout.indexOf(self.prev_btn),button)
         next_index = header_layout.indexOf(self.next_btn)
         header_layout.insertWidget(next_index, self.slide_btn)
         self.search_edit.setPlaceholderText("Поиск… fav:1 rating:4+ tag:invoice album:2026 ext:png ocr:1")
@@ -1250,6 +1423,7 @@ class MainWindow(MainWindowV03):
         self.contact_sheet_action.setToolTip("Создаёт лист миниатюр с подписями файлов.")
         self.contact_sheet_action.triggered.connect(self.create_contact_sheet)
         self.menu_tools.addAction(self.contact_sheet_action)
+        collage_action = QAction("Склеить изображения…", self); collage_action.triggered.connect(self.open_collage); self.menu_tools.addAction(collage_action)
         self.histogram_action = QAction("Гистограмма…", self)
         self.histogram_action.triggered.connect(self.show_histogram)
         self.menu_tools.addAction(self.histogram_action)
@@ -1414,19 +1588,95 @@ class MainWindow(MainWindowV03):
             self.status_label.setText("Папка добавлена в библиотеку. Сканирование можно запустить вручную.")
 
     def _show_asset(self, asset: dict[str, Any]):
+        self.current_asset=asset
+        if self._movie:
+            self._movie.stop(); self._movie.deleteLater(); self._movie=None
+        self._quick_source=QImage(); self._quick_ops={"brightness":100,"contrast":100,"angle":0,"mirror":False}
         super()._show_asset(asset)
+        if Path(asset["path"]).suffix.lower()==".gif":
+            movie = QMovie(asset["path"], parent=self)
+            if movie.isValid():
+                w,h=int(asset.get("width") or 0),int(asset.get("height") or 0)
+                if max(w,h)>2200: movie.setScaledSize(QSize(max(1,int(w*2200/max(w,h))),max(1,int(h*2200/max(w,h)))))
+                self._preview_token += 1  # invalidate static preview in flight
+                self._movie=movie; movie.frameChanged.connect(self._gif_frame); movie.start()
+            else: movie.deleteLater()
         if not self.preview.image.isNull():
+            if self._quick_source.isNull(): self._quick_source=self.preview.image.copy()
             zoom = max(10, min(500, int(self.settings.value("default_zoom", 100))))
             self.zoom_slider.setValue(zoom)
 
     def _preview_ready(self, token: int, asset_id: int, data: bytes, error: str):
         super()._preview_ready(token, asset_id, data, error)
         if token == self._preview_token and data:
+            self._quick_source=self.preview.image.copy()
             zoom = max(10, min(500, int(self.settings.value("default_zoom", 100))))
             self.zoom_slider.setValue(zoom)
             cache_limit = max(2, min(100, int(self.settings.value("preview_cache_size", 12))))
             while len(self._preview_cache) > cache_limit:
                 self._preview_cache.popitem(last=False)
+
+    def _gif_frame(self, *_):
+        if not self._movie: return
+        self._quick_source=self._movie.currentImage()
+        self._apply_quick()
+
+    def _quick_adjust(self, name):
+        if self.preview.image.isNull(): return
+        if self._quick_source.isNull(): self._quick_source=self.preview.image.copy()
+        if name in ("brightness","contrast"):
+            value,ok=QInputDialog.getInt(self, "Яркость" if name=="brightness" else "Контраст", "100% — оригинал", self._quick_ops[name], 0, 200)
+            if not ok: return
+            self._quick_ops[name]=value
+        elif name=="angle": self._quick_ops[name]=(self._quick_ops[name]+90)%360
+        elif name=="mirror": self._quick_ops[name]=not self._quick_ops[name]
+        else: self._quick_ops={"brightness":100,"contrast":100,"angle":0,"mirror":False}
+        self._apply_quick()
+
+    def _apply_quick(self):
+        q=self._quick_source.convertToFormat(QImage.Format.Format_RGBA8888)
+        if q.isNull(): return
+        ops=self._quick_ops
+        if ops["brightness"]!=100 or ops["contrast"]!=100:
+            im=Image.frombytes("RGBA",(q.width(),q.height()),bytes(q.constBits()),"raw","RGBA",q.bytesPerLine())
+            im=ImageEnhance.Brightness(im).enhance(ops["brightness"]/100)
+            im=ImageEnhance.Contrast(im).enhance(ops["contrast"]/100)
+            raw=im.tobytes(); q=QImage(raw,im.width,im.height,im.width*4,QImage.Format.Format_RGBA8888).copy()
+        if ops["mirror"]: q=q.mirrored(True,False)
+        if ops["angle"]: q=q.transformed(QTransform().rotate(ops["angle"]))
+        self.preview.image=q; self.preview.update()
+        if self._fullscreen_window:
+            self._fullscreen_window._image=q; self._fullscreen_window.update()
+
+    def ask_similar(self):
+        dialog=QDialog(self); dialog.setWindowTitle("Похожие изображения")
+        form=QFormLayout(dialog)
+        mode=QComboBox(); mode.addItems(["Все пары / группы","Только похожие на текущее изображение"])
+        scope=QComboBox(); scope.addItems(["Вся библиотека","Текущая папка"])
+        threshold=QSpinBox(); threshold.setRange(50,99); threshold.setValue(88); threshold.setSuffix("%")
+        for label,widget in [("Режим",mode),("Где искать",scope),("Сходство",threshold)]: form.addRow(label,widget)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept); buttons.rejected.connect(dialog.reject); form.addRow(buttons)
+        if dialog.exec()!=QDialog.DialogCode.Accepted: return
+        ref=self.current_asset if mode.currentIndex()==1 else None
+        if mode.currentIndex()==1 and not ref:
+            QMessageBox.warning(self,APP_NAME,"Сначала выберите изображение."); return
+        if self.analysis_worker and self.analysis_worker.isRunning(): return
+        self._set_busy(True,"Поиск похожих изображений…")
+        self.analysis_worker=SimilarWorker(self.current_root if scope.currentIndex()==1 else "",threshold.value(),ref)
+        self.analysis_worker.result.connect(lambda result:self._analysis_done(result,"similar"))
+        self.analysis_worker.failed.connect(self._analysis_failed); self.analysis_worker.start()
+
+    def convert_selected(self):
+        mode,ok=QInputDialog.getItem(self,"Конвертация","Какие изображения обработать?",["Выборочная — отмеченные миниатюры","Пакетная — текущая папка","Пакетная — вся библиотека"],0,False)
+        if not ok: return
+        assets=(self.selected_assets() or ([self.current_asset] if self.current_asset else [])) if mode.startswith("Выборочная") else DB.get_all_ok(self.current_root if "текущая" in mode else "")
+        if not assets: QMessageBox.information(self,APP_NAME,"Нет изображений для конвертации."); return
+        BatchProcessingDialog([a["path"] for a in assets],self.settings,self).exec()
+
+    def open_collage(self):
+        assets=DB.get_all_ok("")
+        CollageDialog(assets,self.selected_assets(),self).exec()
 
     def show_all_images(self):
         self.current_root = ""
@@ -1591,7 +1841,7 @@ class MainWindow(MainWindowV03):
     def show_about(self):
         QMessageBox.about(
             self, f"О программе — {APP_NAME}",
-            f"<b>{APP_NAME}</b><br>Версия 0.4.0 Ultimate<br><br>Нативное приложение Windows. Qt Widgets. Локальная обработка без браузера и localhost."
+            f"<b>{APP_NAME}</b><br>Версия 0.4.1 Ultimate<br><br>Нативное приложение Windows. Qt Widgets. Локальная обработка без браузера и localhost."
         )
 
     def edit_selected(self):
@@ -1659,6 +1909,15 @@ class MainWindow(MainWindowV03):
         root.addWidget(faces_enabled)
         root.addWidget(people_enabled)
         root.addWidget(documents_enabled)
+        qr = QCheckBox("QR-коды"); barcode = QCheckBox("Штрихкоды"); tables = QCheckBox("Табличные сетки (приблизительно)")
+        for box in (qr,barcode,tables): root.addWidget(box)
+        status = QLabel(); status.setWordWrap(True)
+        try:
+            import pytesseract
+            configure_tesseract(pytesseract)
+            status.setText("OCR готов: " + str(pytesseract.get_tesseract_version()) + " · языки: " + ", ".join(pytesseract.get_languages(config="")))
+        except Exception as exc: status.setText("OCR недоступен: " + str(exc))
+        root.addWidget(status)
         form = QFormLayout()
         language = QComboBox()
         for label, value in [("Русский + английский","rus+eng"),("Русский","rus"),("English","eng"),("Немецкий + английский","deu+eng"),("Французский + английский","fra+eng")]:
@@ -1670,8 +1929,7 @@ class MainWindow(MainWindowV03):
         psm.setCurrentIndex(max(0, psm.findData(str(self.settings.value("ocr_psm","6")))))
         auto = QCheckBox("Автоматически подобрать лучшие параметры OCR")
         auto.setChecked(str(self.settings.value("ocr_auto_tune","true")).lower() in ("1","true","yes"))
-        selected = QCheckBox("Только выбранные изображения")
-        selected.setChecked(bool(self.selected_assets()))
+        selected = QComboBox(); selected.addItems(["Текущее изображение","Выбранные миниатюры","Текущая папка","Вся библиотека"])
         form.addRow("Язык OCR", language)
         form.addRow("PSM", psm)
         root.addLayout(form)
@@ -1682,17 +1940,18 @@ class MainWindow(MainWindowV03):
         root.addWidget(buttons)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
-        if not any(box.isChecked() for box in (ocr_enabled, faces_enabled, people_enabled, documents_enabled)):
+        if not any(box.isChecked() for box in (ocr_enabled, faces_enabled, people_enabled, documents_enabled, qr, barcode, tables)):
             QMessageBox.information(self, APP_NAME, "Выберите хотя бы один вид распознавания.")
             return
         self.settings.setValue("ocr_language", language.currentData())
         self.settings.setValue("ocr_psm", psm.currentData())
         self.settings.setValue("ocr_auto_tune", auto.isChecked())
-        assets = self.selected_assets() if selected.isChecked() else DB.get_all_ok(self.current_root)
+        assets = ([self.current_asset] if self.current_asset else []) if selected.currentIndex()==0 else self.selected_assets() if selected.currentIndex()==1 else DB.get_all_ok(self.current_root if selected.currentIndex()==2 else "")
         if not assets:
             QMessageBox.information(self, APP_NAME, "Нет изображений для распознавания.")
             return
         self._start_ocr(assets, {
+            "qr": qr.isChecked(), "barcode": barcode.isChecked(), "tables": tables.isChecked(),
             "ocr": ocr_enabled.isChecked(), "faces": faces_enabled.isChecked(),
             "people": people_enabled.isChecked(), "documents": documents_enabled.isChecked(),
             "language": language.currentData(), "psm": int(psm.currentData()),
@@ -1706,15 +1965,14 @@ class MainWindow(MainWindowV03):
         self._set_busy(False)
         valid = []
         for result in results:
-            if result.get("asset_id") and result.get("engine") and hasattr(DB, "save_recognition_result"):
+            if result.get("asset_id") and result.get("engine") and not result.get("error") and not result.get("cancelled") and hasattr(DB, "save_recognition_result"):
                 DB.save_recognition_result(
                     int(result["asset_id"]), int(result.get("mtime_ns",0)),
                     result.get("engine","Tesseract"), result.get("language",""),
                     result.get("options",{}), result.get("text",""),
                     result.get("metrics",{}), result.get("regions",[])
                 )
-            if result.get("text") or result.get("regions") or result.get("tags") or result.get("error"):
-                valid.append(result)
+            valid.append(result)
         self.status_label.setText(f"OCR завершён. Файлов с результатами: {len(valid)}")
         if valid:
             RecognitionResultsDialog(valid, self).exec()
@@ -1761,6 +2019,7 @@ class MainWindow(MainWindowV03):
         add("Конвертировать", self.convert_selected)
         add("Пакетная обработка", self.open_batch_processing)
         add("Создать контактный лист", self.create_contact_sheet)
+        add("Склеить изображения…", self.open_collage)
         add("Гистограмма", self.show_histogram)
         add("Редактировать EXIF", self.edit_metadata)
         add("Сравнить до четырёх изображений", self.compare_selected)
@@ -1854,19 +2113,11 @@ class MainWindow(MainWindowV03):
             if permanent:
                 path.unlink()
             else:
-                try:
-                    from send2trash import send2trash
-                    send2trash(str(path))
-                except ImportError:
-                    if os.name != "nt": raise RuntimeError("Для корзины требуется send2trash.")
-                    import ctypes
-                    class SHFILEOPSTRUCTW(ctypes.Structure):
-                        _fields_ = [("hwnd", ctypes.c_void_p), ("wFunc", ctypes.c_uint), ("pFrom", ctypes.c_wchar_p),
-                                    ("pTo", ctypes.c_wchar_p), ("fFlags", ctypes.c_ushort), ("fAnyOperationsAborted", ctypes.c_bool),
-                                    ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", ctypes.c_wchar_p)]
-                    operation = SHFILEOPSTRUCTW(None, 3, str(path) + "\0\0", None, 0x40 | 0x10, False, None, None)
-                    result = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(operation))
-                    if result != 0 or operation.fAnyOperationsAborted: raise OSError(f"SHFileOperationW: {result}")
+                file = QFile(os.path.normpath(str(path.absolute())))
+                if not file.moveToTrash():
+                    raise OSError("Корзина недоступна для этого файла/диска. Файл не удалён. " + file.errorString())
+                if path.exists():
+                    raise OSError("Не удалось подтвердить перемещение в корзину. Запись сохранена.")
             with DB.connection() as conn:
                 conn.execute("UPDATE assets SET status='missing', error=? WHERE id=?", ("Удалён пользователем", int(asset["id"])))
             self.reload_assets(reset=True)
@@ -2013,7 +2264,11 @@ class MainWindow(MainWindowV03):
         if self._slideshow_timer and self._slideshow_timer.isActive(): self._slideshow_timer.stop()
         if self._ocr_worker and self._ocr_worker.isRunning():
             self._ocr_worker.cancel()
-            self._ocr_worker.wait(3000)
+            self.status_label.setText("Остановка OCR. Закройте окно после завершения текущего варианта.")
+            event.ignore(); return
+        if self.analysis_worker and self.analysis_worker.isRunning():
+            event.ignore(); return
+        if self._movie: self._movie.stop()
         if self._fullscreen_window is not None:
             self._fullscreen_window.closed.disconnect(self._restore_main_after_fullscreen)
             self._fullscreen_window.close_from_parent()
@@ -2033,8 +2288,22 @@ def main() -> int:
     qt_args = [sys.argv[0], *[arg for arg in args if arg != "--smoke-test"]]
     app = QApplication(qt_args)
     app.setApplicationName(APP_NAME)
+    icon_path = Path(__file__).resolve().parent.parent / "app.ico"
+    if icon_path.is_file(): app.setWindowIcon(QIcon(str(icon_path)))
     app.setOrganizationName("IEP")
     try:
+        if os.environ.get("IEP_REQUIRE_BUNDLED_OCR") == "1":
+            import pytesseract
+            engine=configure_tesseract(pytesseract)
+            if not engine or "ocr_runtime" not in engine or not {"rus","eng"} <= set(pytesseract.get_languages(config="")):
+                raise RuntimeError("Bundled OCR runtime validation failed")
+            import tempfile
+            with tempfile.TemporaryDirectory() as tmp:
+                sample=Path(tmp)/"smoke.png"
+                image=Image.new("RGB",(600,180),"white")
+                font=ImageFont.truetype(str(Path(os.environ.get("WINDIR","C:/Windows"))/"Fonts"/"arial.ttf"),48)
+                ImageDraw.Draw(image).text((20,50),"Тест 12345",fill="black",font=font); image.save(sample)
+                if "12345" not in recognize_image(sample,language="rus+eng",psm=6)["text"]: raise RuntimeError("Bundled OCR failed on text")
         window = MainWindow()
         geometry = window.settings.value("geometry")
         if geometry: window.restoreGeometry(geometry)

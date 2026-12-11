@@ -59,7 +59,7 @@ def create_contact_sheet(
                 label = path.name
                 max_width = thumb_width
                 while label and draw.textbbox((0, 0), label, font=font)[2] > max_width:
-                    label = label[:-4] + "…" if len(label) > 4 else label[:-1]
+                    label = label[:-2] + "…" if len(label) > 2 else label[:-1]
                 tx = spacing + col * (thumb_width + spacing)
                 ty = spacing + row * (cell_height + spacing) + thumb_height + 3
                 draw.text((tx, ty), label, font=font, fill="#f1f5f9")
@@ -98,6 +98,7 @@ def process_batch(
             with Image.open(source) as opened:
                 image = ImageOps.exif_transpose(opened).copy()
                 exif = opened.getexif()
+                if 274 in exif: del exif[274]
             if rotate:
                 image = image.rotate(-rotate, expand=True)
             if options.get("flip_h"):
@@ -130,13 +131,13 @@ def process_batch(
                 suffix = source.suffix.lower() or ".png"
                 save_format = None
             else:
-                suffix = {"JPG": ".jpg", "JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp", "TIFF": ".tif", "BMP": ".bmp"}.get(fmt, "." + fmt.lower())
+                suffix = {"JPG": ".jpg", "JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp", "TIFF": ".tif", "BMP": ".bmp", "JPEG2000": ".jp2"}.get(fmt, "." + fmt.lower())
                 save_format = "JPEG" if fmt in ("JPG", "JPEG") else fmt
             name = template.format(name=source.stem, index=index, ext=source.suffix.lstrip("."))
             safe_name = "".join(ch for ch in name if ch not in '<>:"/\\|?*').strip(" .") or f"image_{index}"
             target = _unique_target(output, safe_name, suffix)
             save_kwargs = {}
-            if save_format == "JPEG" or suffix.lower() in (".jpg", ".jpeg"):
+            if save_format in ("JPEG", "PDF") or suffix.lower() in (".jpg", ".jpeg"):
                 image = image.convert("RGB")
                 if fmt in ("JPEG", "JPG"):
                     save_kwargs["quality"] = quality
