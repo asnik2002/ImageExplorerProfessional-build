@@ -1,4 +1,5 @@
 #include "iep/core/Database.h"
+#include "iep/app/AssetListModel.h"
 #include "iep/core/FileScanner.h"
 #include "iep/core/ImageDecoder.h"
 #include "iep/core/SafeFileOps.h"
@@ -26,6 +27,7 @@ private slots:
     void sqliteFts5FeatureIsAvailable();
     void databaseCreatesAndPersistsAssets();
     void databaseMigratesLegacyRowsWithoutDroppingData();
+    void assetModelLoadsCatalogByKeysetPages();
     void verifiedCopyPreservesOriginalAndRejectsOverwrite();
     void atomicWriteCreatesNewFile();
     void sessionJournalIsTimestampedBoundedAndVolatile();
@@ -171,6 +173,42 @@ void NativeCoreTests::databaseMigratesLegacyRowsWithoutDroppingData() {
     const auto backups = QDir(temporary.path()).entryList(
         {QStringLiteral("legacy.sqlite3.pre_cpp20_*.bak")}, QDir::Files);
     QVERIFY2(!backups.isEmpty(), "Pre-migration backup was not created.");
+}
+
+void NativeCoreTests::assetModelLoadsCatalogByKeysetPages() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const auto dbPath = std::filesystem::path(
+        QDir(temporary.path()).filePath(QStringLiteral("paged.sqlite3")).toStdWString());
+    Database database(dbPath);
+    QVERIFY2(database.open(), database.lastError().c_str());
+
+    for (int i = 0; i < 7; ++i) {
+        AssetRecord asset;
+        const QString fileName = QStringLiteral("%1.png").arg(i, 3, 10, QChar('0'));
+        asset.pathUtf8 = "C:/Paged/" + fileName.toStdString();
+        asset.rootUtf8 = "C:/Paged";
+        asset.nameUtf8 = fileName.toStdString();
+        asset.extension = ".png";
+        asset.format = "png";
+        asset.width = 10;
+        asset.height = 10;
+        QVERIFY2(database.upsertAsset(asset), database.lastError().c_str());
+    }
+
+    iep::app::AssetListModel model(&database, 3);
+    model.reload();
+    QCOMPARE(model.rowCount(), 3);
+    QVERIFY(model.canFetchMore(QModelIndex()));
+    QCOMPARE(model.data(model.index(0, 0), Qt::DisplayRole).toString(), QStringLiteral("000.png"));
+
+    model.fetchMore(QModelIndex());
+    QCOMPARE(model.rowCount(), 6);
+    QVERIFY(model.canFetchMore(QModelIndex()));
+    model.fetchMore(QModelIndex());
+    QCOMPARE(model.rowCount(), 7);
+    QVERIFY(!model.canFetchMore(QModelIndex()));
+    QCOMPARE(database.assetCount(), std::int64_t(7));
 }
 
 void NativeCoreTests::verifiedCopyPreservesOriginalAndRejectsOverwrite() {
