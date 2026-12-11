@@ -1,0 +1,78 @@
+name: IEP Native Language Benchmark
+on:
+  workflow_dispatch:
+  push:
+    branches: [native-rewrite-benchmark-2026-12]
+    paths: ['native-benchmark/**','.github/workflows/native-language-benchmark.yml']
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.13', architecture: 'x64'}
+      - uses: dtolnay/rust-toolchain@stable
+        with: {targets: x86_64-pc-windows-msvc}
+      - uses: mlugg/setup-zig@v2
+        with: {version: 0.14.1}
+      - name: Create common 64 MiB input
+        shell: pwsh
+        run: |
+          $b = New-Object byte[] (64MB)
+          $rng = [System.Random]::new(20261211)
+          $rng.NextBytes($b)
+          [IO.File]::WriteAllBytes('benchmark-input.bin',$b)
+      - name: Build C and C++
+        shell: pwsh
+        run: |
+          cl /nologo /O2 /MT /W4 /Fe:bench-c.exe native-benchmark/c/bench.c
+          if ($LASTEXITCODE -ne 0) { throw 'C build failed' }
+          cl /nologo /std:c++20 /O2 /MT /W4 /Fe:bench-cpp.exe native-benchmark/cpp/bench.cpp
+          if ($LASTEXITCODE -ne 0) { throw 'C++ build failed' }
+      - name: Build Rust and Zig
+        shell: pwsh
+        run: |
+          $env:RUSTFLAGS='-C target-feature=+crt-static'
+          cargo build --manifest-path native-benchmark/rust/Cargo.toml --release --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'Rust build failed' }
+          zig build-exe native-benchmark/zig/bench.zig -O ReleaseSmall -target x86_64-windows-gnu -femit-bin=bench-zig.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Zig build failed' }
+      - name: Verify identical results and measure five runs
+        shell: pwsh
+        run: |
+          $bins = @('bench-c.exe','bench-cpp.exe','native-benchmark/rust/target/x86_64-pc-windows-msvc/release/iep-native-bench.exe','bench-zig.exe')
+          $names = @('C','C++20','Rust','Zig')
+          $rows = @()
+          for ($i=0; $i -lt $bins.Count; $i++) {
+            $exe = (Resolve-Path $bins[$i]).Path
+            $item = Get-Item $exe
+            $outs = @()
+            for ($j=0; $j -lt 5; $j++) {
+              $out = & $exe (Resolve-Path 'benchmark-input.bin').Path
+              if ($LASTEXITCODE -ne 0) { throw "$($names[$i]) runtime failed" }
+              $outs += ($out -join ' ')
+            }
+            $hashes = @($outs | ForEach-Object { if ($_ -match 'hash=([0-9a-f]+)') { $Matches[1] } else { throw "Invalid output: $_" } } | Select-Object -Unique)
+            if ($hashes.Count -ne 1) { throw "$($names[$i]) inconsistent hash" }
+            $rows += [pscustomobject]@{Language=$names[$i];ExeBytes=$item.Length;SHA256=(Get-FileHash $exe -Algorithm SHA256).Hash;Hash=$hashes[0];Runs=($outs -join ' | ')}
+          }
+          $rows | ConvertTo-Json -Depth 4 | Set-Content benchmark-results.json
+          $rows | Format-Table -AutoSize | Out-String | Set-Content benchmark-results.txt
+          $expected = $rows[0].Hash
+          if (@($rows | Where-Object {$_.Hash -ne $expected}).Count -ne 0) { throw 'Cross-language checksum mismatch' }
+          Get-Content benchmark-results.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IEP-Native-Language-Benchmark-Windows-x64
+          path: |
+            benchmark-results.json
+            benchmark-results.txt
+            bench-c.exe
+            bench-cpp.exe
+            bench-zig.exe
+            native-benchmark/rust/target/x86_64-pc-windows-msvc/release/iep-native-bench.exe
+          retention-days: 30
