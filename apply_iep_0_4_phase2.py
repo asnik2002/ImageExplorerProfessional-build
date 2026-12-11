@@ -1487,7 +1487,6 @@ class Phase5P0Tests(unittest.TestCase):
     Output=types.SimpleNamespace(DICT="dict"),
     image_to_data=lambda image,**kwargs:{"text":["HELLO"],"conf":["95"],"left":[5],"top":[7],"width":[25],"height":[9],
       "block_num":[1],"par_num":[1],"line_num":[1],"word_num":[1]})
-   )
    with patch.dict(sys.modules,{"pytesseract":fake}):
     result=recognize_image(path,lang="eng",psm=6)
    self.assertEqual(result["text"],"HELLO")
