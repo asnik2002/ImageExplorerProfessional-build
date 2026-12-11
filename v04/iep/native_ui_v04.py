@@ -619,7 +619,7 @@ class ImageEditDialogV04(QDialog):
             w.blockSignals(True);w.setValue(max(1,value));w.blockSignals(False)
         width,height=self.width_box.value(),self.height_box.value()
         self.dim_label.setText(f"{self.source.width} × {self.source.height} → {width} × {height} пикс. ({width*height/1e6:.2f} Мп)")
-        image=self.source;ratio=min(210/width,95/height);image=image.resize((max(1,int(width*ratio)),max(1,int(height*ratio))),Image.Resampling.BILINEAR);self.dimension_preview.setPixmap(pixmap(image))
+        image=self.source.crop((self.crop_left.value(),self.crop_top.value(),max(self.crop_left.value()+1,self.crop_right.value()),max(self.crop_top.value()+1,self.crop_bottom.value())));angle=int(self.rotate.currentText().replace("°",""));image=image.rotate(-angle,expand=True) if angle else image;ratio=min(210/width,95/height);image=image.resize((max(1,int(width*ratio)),max(1,int(height*ratio))),Image.Resampling.BILINEAR);self.dimension_preview.setPixmap(pixmap(image))
 
     def _update_action(self, *_):
         actions = []
@@ -813,7 +813,8 @@ class HelpDialog(QDialog):
         from html import escape
         catalog=QTreeWidgetItem(["Иллюстрированный справочник диалогов"])
         def add_control(group, title, description, widget=None):
-            widget=widget or QPushButton(title); widget.resize(widget.sizeHint())
+            if widget is None:
+                widget=QPushButton(title);widget.resize(widget.sizeHint())
             payload=QByteArray(); buffer=QBuffer(payload); buffer.open(QIODevice.OpenModeFlag.WriteOnly); widget.grab().save(buffer,"PNG")
             child=QTreeWidgetItem([title]); child.setData(0,Qt.ItemDataRole.UserRole,f'<img src="data:image/png;base64,{bytes(payload.toBase64()).decode()}"><p>{escape(description)}</p>');group.addChild(child)
         for title,desc in HELP.items():add_control(catalog,title,desc)
@@ -821,7 +822,7 @@ class HelpDialog(QDialog):
         if parent:
             current=QTreeWidgetItem(["Кнопки открытого окна"])
             for w in parent.findChildren(QAbstractButton):
-                if w.text().strip() and w.isVisible():add_control(current,w.text(),describe(w.text(),w.toolTip()))
+                if w.text().strip() and w.isVisible():add_control(current,w.text(),describe(w.text(),w.toolTip()),w)
             if current.childCount():self.tree.addTopLevelItem(current)
         effects=QTreeWidgetItem(["Эффекты редактора"])
         for name,(desc,_) in FILTERS.items():
@@ -1765,7 +1766,7 @@ class MainWindow(MainWindowV03):
     def _ask_matches(self,exact):
         dialog=QDialog(self); dialog.setWindowTitle("Точные дубликаты" if exact else "Похожие изображения")
         form=QFormLayout(dialog)
-        mode=QComboBox(); mode.addItems(["Все фото во всех папках","Только текущее фото"])
+        mode=QComboBox(); mode.addItems(["Все фото","Только текущее фото"])
         scope=QComboBox(); scope.addItems(["Вся библиотека","Текущая папка"])
         threshold=QSpinBox(); threshold.setRange(50,99); threshold.setValue(88); threshold.setSuffix("%")
         form.addRow("Режим",mode);form.addRow("Область",scope)
@@ -1815,6 +1816,11 @@ class MainWindow(MainWindowV03):
                 reader=QImageReader(path);reader.setAutoTransform(True);size=reader.size()
                 if size.isValid() and max(size.width(),size.height())>2200:size.scale(2200,2200,Qt.AspectRatioMode.KeepAspectRatio);reader.setScaledSize(size)
                 im=reader.read()
+                if im.isNull():
+                    try:
+                        from .image_engine import render_image
+                        im=QImage.fromData(render_image(Path(path),2200,"PNG"))
+                    except Exception:pass
                 if im.isNull():canvas.set_message("Не удалось открыть изображение.")
                 else:canvas.set_image(im);title.setText(Path(path).name)
             pin.clicked.connect(lambda checked=False,load=load:load(self.current_asset["path"]) if self.current_asset else None)
@@ -1875,7 +1881,13 @@ class MainWindow(MainWindowV03):
                 reader=QImageReader(str(asset.get("path","")));size=reader.size()
                 if size.isValid():size.scale(96,64,Qt.AspectRatioMode.KeepAspectRatio);reader.setScaledSize(size)
                 im=reader.read()
+                if im.isNull():
+                    try:
+                        from .image_engine import render_image
+                        im=QImage.fromData(render_image(Path(asset.get("path","")),96,"PNG"))
+                    except Exception:pass
                 if not im.isNull():child.setIcon(0,QIcon(QPixmap.fromImage(im)))
+                if "similarity" in asset:child.setText(1,f"{asset['similarity']}%")
             if index+12<len(items):QTimer.singleShot(10,lambda:step(index+12))
         step()
 
