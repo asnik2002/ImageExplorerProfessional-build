@@ -1,0 +1,186 @@
+#include "iep/core/Database.h"
+#include "iep/core/FileScanner.h"
+#include "iep/core/ImageDecoder.h"
+#include "iep/core/SafeFileOps.h"
+
+#include <QDir>
+#include <QFile>
+#include <QImage>
+#include <QTemporaryDir>
+#include <QtTest>
+#include <sqlite3.h>
+
+#include <filesystem>
+#include <cstdint>
+
+using namespace iep::core;
+
+class NativeCoreTests final : public QObject {
+    Q_OBJECT
+private slots:
+    void imageProbeAndPreview();
+    void corruptImageIsRejected();
+    void scannerFindsNestedImages();
+    void databaseCreatesAndPersistsAssets();
+    void databaseMigratesLegacyRowsWithoutDroppingData();
+    void verifiedCopyPreservesOriginalAndRejectsOverwrite();
+    void atomicWriteCreatesNewFile();
+};
+
+void NativeCoreTests::imageProbeAndPreview() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString imagePath = temporary.filePath(QStringLiteral("sample.png"));
+    QImage source(320, 180, QImage::Format_ARGB32);
+    source.fill(Qt::blue);
+    QVERIFY(source.save(imagePath, "PNG"));
+
+    const auto info = ImageDecoder::probe(std::filesystem::path(imagePath.toStdWString()));
+    QVERIFY2(info.ok, qPrintable(info.error));
+    QCOMPARE(info.width, 320);
+    QCOMPARE(info.height, 180);
+    const auto preview = ImageDecoder::decodePreview(
+        std::filesystem::path(imagePath.toStdWString()), QSize(100, 100));
+    QVERIFY2(preview.ok(), qPrintable(preview.error));
+    QCOMPARE(preview.image.size(), QSize(100, 56));
+}
+
+void NativeCoreTests::corruptImageIsRejected() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString imagePath = temporary.filePath(QStringLiteral("corrupt.png"));
+    QFile file(imagePath);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("not an image");
+    file.close();
+    const auto info = ImageDecoder::probe(std::filesystem::path(imagePath.toStdWString()));
+    QVERIFY(!info.ok);
+    const auto preview = ImageDecoder::decodePreview(std::filesystem::path(imagePath.toStdWString()));
+    QVERIFY(!preview.ok());
+}
+
+void NativeCoreTests::scannerFindsNestedImages() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString root = temporary.path();
+    QVERIFY(QDir().mkpath(QDir(root).filePath(QStringLiteral("nested"))));
+    QImage image(16, 16, QImage::Format_RGB32);
+    image.fill(Qt::red);
+    QVERIFY(image.save(QDir(root).filePath(QStringLiteral("one.png")), "PNG"));
+    QVERIFY(image.save(QDir(root).filePath(QStringLiteral("nested/two.png")), "PNG"));
+    QFile textFile(QDir(root).filePath(QStringLiteral("readme.txt")));
+    QVERIFY(textFile.open(QIODevice::WriteOnly));
+    textFile.write("not an image");
+    textFile.close();
+
+    FileScanner scanner;
+    std::uint64_t handled = 0;
+    const auto summary = scanner.scan(std::filesystem::path(root.toStdWString()),
+        [&handled](const std::filesystem::path& path) {
+            ++handled;
+            return ImageDecoder::probe(path).ok;
+        });
+    QCOMPARE(summary.candidateImages, std::uint64_t(2));
+    QCOMPARE(summary.indexedImages, std::uint64_t(2));
+    QCOMPARE(handled, std::uint64_t(2));
+    QCOMPARE(summary.errors, std::uint64_t(0));
+}
+
+void NativeCoreTests::databaseCreatesAndPersistsAssets() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const auto dbPath = std::filesystem::path(
+        QDir(temporary.path()).filePath(QStringLiteral("catalog.sqlite3")).toStdWString());
+    Database database(dbPath);
+    QVERIFY2(database.open(), database.lastError().c_str());
+    QCOMPARE(database.userVersion(), 2);
+
+    AssetRecord asset;
+    asset.pathUtf8 = "C:/Images/пример.png";
+    asset.rootUtf8 = "C:/Images";
+    asset.nameUtf8 = "пример.png";
+    asset.extension = ".png";
+    asset.format = "png";
+    asset.size = 1234;
+    asset.mtimeNs = 5678;
+    asset.width = 320;
+    asset.height = 180;
+    QVERIFY2(database.upsertAsset(asset), database.lastError().c_str());
+    QCOMPARE(database.assetCount(), std::int64_t(1));
+    const auto rows = database.listAssets();
+    QCOMPARE(rows.size(), std::size_t(1));
+    QCOMPARE(QString::fromStdString(rows.front().nameUtf8), QStringLiteral("пример.png"));
+}
+
+void NativeCoreTests::databaseMigratesLegacyRowsWithoutDroppingData() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString dbPath = QDir(temporary.path()).filePath(QStringLiteral("legacy.sqlite3"));
+    sqlite3* legacy = nullptr;
+    QCOMPARE(sqlite3_open(dbPath.toUtf8().constData(), &legacy), SQLITE_OK);
+    const char* sql =
+        "CREATE TABLE assets(id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT 'ok');"
+        "CREATE TABLE app_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);"
+        "INSERT INTO assets(id,path,status) VALUES(7,'C:/Legacy/old.png','ok');"
+        "INSERT INTO app_settings(key,value) VALUES('theme','dark');"
+        "PRAGMA user_version=1;";
+    char* error = nullptr;
+    QCOMPARE(sqlite3_exec(legacy, sql, nullptr, nullptr, &error), SQLITE_OK);
+    sqlite3_free(error);
+    sqlite3_close(legacy);
+
+    Database database(std::filesystem::path(dbPath.toStdWString()));
+    QVERIFY2(database.open(), database.lastError().c_str());
+    QCOMPARE(database.userVersion(), 2);
+    QCOMPARE(database.assetCount(), std::int64_t(1));
+    const auto rows = database.listAssets();
+    QCOMPARE(rows.size(), std::size_t(1));
+    QCOMPARE(QString::fromStdString(rows.front().pathUtf8), QStringLiteral("C:/Legacy/old.png"));
+}
+
+void NativeCoreTests::verifiedCopyPreservesOriginalAndRejectsOverwrite() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString sourcePath = temporary.filePath(QStringLiteral("original.bin"));
+    const QString destinationPath = temporary.filePath(QStringLiteral("copy.bin"));
+    QFile source(sourcePath);
+    QVERIFY(source.open(QIODevice::WriteOnly));
+    const QByteArray original("original confidential drawing data");
+    QCOMPARE(source.write(original), qint64(original.size()));
+    source.close();
+
+    const auto first = SafeFileOps::copyVerified(
+        std::filesystem::path(sourcePath.toStdWString()),
+        std::filesystem::path(destinationPath.toStdWString()));
+    QVERIFY2(first.ok, first.message.c_str());
+    QFile originalCheck(sourcePath);
+    QVERIFY(originalCheck.open(QIODevice::ReadOnly));
+    QCOMPARE(originalCheck.readAll(), original);
+
+    const auto second = SafeFileOps::copyVerified(
+        std::filesystem::path(sourcePath.toStdWString()),
+        std::filesystem::path(destinationPath.toStdWString()));
+    QVERIFY(!second.ok);
+    QFile destination(destinationPath);
+    QVERIFY(destination.open(QIODevice::ReadOnly));
+    QCOMPARE(destination.readAll(), original);
+}
+
+void NativeCoreTests::atomicWriteCreatesNewFile() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString path = temporary.filePath(QStringLiteral("new-project.json"));
+    const QByteArray content("{\"version\":1}");
+    const auto result = SafeFileOps::writeNewAtomically(
+        std::filesystem::path(path.toStdWString()), content);
+    QVERIFY2(result.ok, result.message.c_str());
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), content);
+    const auto overwrite = SafeFileOps::writeNewAtomically(
+        std::filesystem::path(path.toStdWString()), QByteArray("changed"));
+    QVERIFY(!overwrite.ok);
+}
+
+QTEST_GUILESS_MAIN(NativeCoreTests)
+#include "test_core.moc"
