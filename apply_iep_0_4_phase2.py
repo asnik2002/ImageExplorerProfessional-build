@@ -312,7 +312,7 @@ help_system=r'''HELP_TOPICS=[
 ("formats","Реестр форматов","Format registry","Реестр показывает известные форматы и сведения о декодерах. Поддержка зависит от установленных библиотек и должна подтверждаться тестовыми файлами.","The registry lists known formats and decoder information. Support depends on installed libraries and must be verified with test files."),
 ("conversion","Конвертация","Conversion","Выберите несколько изображений, целевой формат и папку. При ошибке конкретного файла она отображается отдельно; исходные изображения не меняются.","Select images, an output format and a destination folder. Per-file failures are reported separately; source images remain unchanged."),
 ("metadata","Метаданные","Metadata","Панель свойств показывает размеры, формат и извлечённые метаданные. Наличие GPS или EXIF зависит от исходного файла.","The properties panel shows dimensions, format and extracted metadata. GPS and EXIF are only present when stored in the source file."),
-("ocr","Распознавание текста OCR","OCR text recognition","OCR выполняется локально через Tesseract. Требуются pytesseract, исполняемый файл Tesseract и соответствующие языковые пакеты.","OCR runs locally through Tesseract. pytesseract, the Tesseract executable and the relevant language packs are required."),
+("ocr","Распознавание текста OCR","OCR text recognition","OCR выполняется локально через Tesseract. Требуются pytesseract, исполняемый файл Tesseract и соответствующие языковые пакеты. QR-коды и штрихкоды декодируются локально через доступные модули OpenCV.","OCR runs locally through Tesseract. pytesseract, the Tesseract executable and language packs are required. QR codes and barcodes are decoded locally through available OpenCV modules."),
 ("ocr_results","Результаты распознавания","Recognition results","Окно результатов показывает текст, число слов, среднюю уверенность и координаты слов. Доступны копирование, экспорт и поиск текста в библиотеке.","The results window shows text, word count, mean confidence and word coordinates. Copy, export and library text search are available."),
 ("ocr_editor","OCR из редактора","OCR from the editor","Кнопка распознавания в редакторе запускает тот же движок, что и основное распознавание. Задача выполняется в фоновом потоке.","The editor OCR button uses the same engine as the main recognition workflow. Processing runs in a worker thread."),
 ("faces","Обнаружение лиц и людей","Face and people detection","Обнаружение объектов выполняется локально через OpenCV, если модуль установлен. Результат является подсказкой, а не биометрической идентификацией.","Local object detection uses OpenCV when installed. Results are suggestions, not biometric identification."),
@@ -888,6 +888,9 @@ new_skip="""                if self._slideshow_timer.isActive() and self.setting
 """
 if old_skip in ui: ui=ui.replace(old_skip,new_skip,1)
 
+ui=replace_once(ui,"""DB.save_ocr_result(int(result["id"]),result.get("path",""),result.get("ocr_data",{}).get("language",str(self.settings.value("ocr_lang","rus+eng"))),result.get("ocr_text",""),result.get("ocr_data",{}))""",
+"""DB.save_ocr_result(int(result["id"]),result.get("path",""),result.get("ocr_data",{}).get("language",str(self.settings.value("ocr_lang","rus+eng"))),result.get("ocr_text",""),{"ocr_data":result.get("ocr_data",{}),"codes":result.get("codes",[])})""","persist OCR and decoded codes")
+write("iep/native_ui_v03.py",ui)
 write("iep/native_ui_v03.py",ui)
 
 # Database: backup-before-additive-schema migration, persistent OCR results and OCR-aware search.
@@ -1423,7 +1426,7 @@ class Phase4P0Tests(unittest.TestCase):
    self.assertIn(token,UI)
  def test_codes_persist_in_searchable_text_and_results(self):
   self.assertIn('found["codes"]',UI); self.assertIn("Декодированные коды",REC)
-  self.assertIn("QR/штрихкоды",REC); self.assertIn("export QR",REC) if "export QR" in REC else self.assertIn("result.get('codes',[])",REC)
+  self.assertIn("QR/штрихкоды",REC); self.assertIn("export QR",REC) if "export QR" in REC else self.assertIn('result.get("codes",[])',REC)
  def test_slideshow_has_stop_skip_and_shuffle_exhaustion(self):
   self.assertIn("Остановить",UI); self.assertIn("Следующее изображение",UI)
   self.assertIn("if not choices: self.stop_slideshow(); return",UI)
