@@ -1,7 +1,7 @@
 from pathlib import Path
-import ast
+import ast, sys
 
-root=Path(__file__).resolve().parent
+root=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else Path(__file__).resolve().parent
 ui=root/"iep"/"native_ui_v03.py"
 s=ui.read_text(encoding="utf-8")
 
