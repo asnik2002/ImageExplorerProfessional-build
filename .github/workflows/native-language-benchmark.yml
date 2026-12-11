@@ -1,0 +1,214 @@
+name: Native language benchmark — IEP
+
+on:
+  push:
+    branches:
+      - native-benchmark-rust-cpp-zig-c
+    paths:
+      - 'native-benchmark/**'
+      - '.github/workflows/native-language-benchmark.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64-benchmark:
+    name: Build and compare C / C++20 / Rust / Zig
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout benchmark branch
+        uses: actions/checkout@v4
+
+      - name: Configure MSVC x64
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Install Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.13.0
+
+      - name: Download pinned SQLite amalgamation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force build | Out-Null
+          Invoke-WebRequest 'https://www.sqlite.org/2024/sqlite-amalgamation-3460100.zip' -OutFile 'build/sqlite.zip'
+          Expand-Archive -LiteralPath 'build/sqlite.zip' -DestinationPath 'build/sqlite-src' -Force
+          $sqlite = Get-ChildItem 'build/sqlite-src' -Filter 'sqlite3.c' -Recurse | Select-Object -First 1
+          if (!$sqlite) { throw 'SQLite amalgamation source was not found.' }
+          Copy-Item $sqlite.FullName 'build/sqlite3.c' -Force
+          Copy-Item (Join-Path $sqlite.DirectoryName 'sqlite3.h') 'build/sqlite3.h' -Force
+          "SQLite source: $((Get-FileHash 'build/sqlite3.c' -Algorithm SHA256).Hash.ToLower())" | Tee-Object -FilePath build/DEPENDENCY_HASHES.txt
+
+      - name: Build C, C++20, Rust and Zig console and GUI executables
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $common = @(
+            '/nologo','/O2','/MT','/DNDEBUG','/DWIN32_LEAN_AND_MEAN',
+            '/DUNICODE','/D_UNICODE','/D_CRT_SECURE_NO_WARNINGS',
+            '/Ibuild'
+          )
+          $platform = 'native-benchmark/common/platform.c'
+          $sqlite = 'build/sqlite3.c'
+          $main = 'native-benchmark/common/bench_main.c'
+          $gui = 'native-benchmark/common/win32_host.c'
+          $libs = @('bcrypt.lib','windowscodecs.lib','ole32.lib')
+
+          # C
+          & cl.exe @common "/Febuild\IEPBenchmark-C.exe" $main 'native-benchmark/c/backend.c' $platform $sqlite /link @libs
+          if ($LASTEXITCODE -ne 0) { throw 'C console build failed.' }
+          & cl.exe @common "/Febuild\IEPBenchmark-C-GUI.exe" $gui 'native-benchmark/c/backend.c' $platform $sqlite /link '/SUBSYSTEM:WINDOWS' @libs 'user32.lib' 'gdi32.lib' 'shell32.lib'
+          if ($LASTEXITCODE -ne 0) { throw 'C GUI build failed.' }
+
+          # C++20
+          $cpp = @($common) + @('/std:c++20','/EHsc')
+          & cl.exe @cpp "/Febuild\IEPBenchmark-Cpp.exe" $main 'native-benchmark/cpp/backend.cpp' $platform $sqlite /link @libs
+          if ($LASTEXITCODE -ne 0) { throw 'C++ console build failed.' }
+          & cl.exe @cpp "/Febuild\IEPBenchmark-Cpp-GUI.exe" $gui 'native-benchmark/cpp/backend.cpp' $platform $sqlite /link '/SUBSYSTEM:WINDOWS' @libs 'user32.lib' 'gdi32.lib' 'shell32.lib'
+          if ($LASTEXITCODE -ne 0) { throw 'C++ GUI build failed.' }
+
+          # Rust: language-specific backend as a static library, same C host and OS adapters.
+          & rustc --edition=2021 --crate-type staticlib -C opt-level=3 -C codegen-units=1 -C panic=abort -C target-feature=+crt-static 'native-benchmark/rust/backend.rs' -o 'build/rust_backend.lib'
+          if ($LASTEXITCODE -ne 0) { throw 'Rust backend build failed.' }
+          & cl.exe @common "/Febuild\IEPBenchmark-Rust.exe" $main $platform $sqlite 'build/rust_backend.lib' /link @libs
+          if ($LASTEXITCODE -ne 0) { throw 'Rust console link failed.' }
+          & cl.exe @common "/Febuild\IEPBenchmark-Rust-GUI.exe" $gui $platform $sqlite 'build/rust_backend.lib' /link '/SUBSYSTEM:WINDOWS' @libs 'user32.lib' 'gdi32.lib' 'shell32.lib'
+          if ($LASTEXITCODE -ne 0) { throw 'Rust GUI link failed.' }
+
+          # Zig: MSVC ABI static library, same C host and OS adapters.
+          & zig build-lib 'native-benchmark/zig/backend.zig' -target x86_64-windows-msvc -O ReleaseFast -static '-femit-bin=build/zig_backend.lib'
+          if ($LASTEXITCODE -ne 0) { throw 'Zig backend build failed.' }
+          & cl.exe @common "/Febuild\IEPBenchmark-Zig.exe" $main $platform $sqlite 'build/zig_backend.lib' /link @libs
+          if ($LASTEXITCODE -ne 0) { throw 'Zig console link failed.' }
+          & cl.exe @common "/Febuild\IEPBenchmark-Zig-GUI.exe" $gui $platform $sqlite 'build/zig_backend.lib' /link '/SUBSYSTEM:WINDOWS' @libs 'user32.lib' 'gdi32.lib' 'shell32.lib'
+          if ($LASTEXITCODE -ne 0) { throw 'Zig GUI link failed.' }
+
+      - name: Generate deterministic image workload
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $PWD 'build/dataset'
+          New-Item -ItemType Directory -Force $root | Out-Null
+          for ($i = 0; $i -lt 10000; $i++) {
+            $folder = Join-Path $root ('set_{0:D3}' -f ($i % 100))
+            if (!(Test-Path $folder)) { New-Item -ItemType Directory -Path $folder | Out-Null }
+            $unique = $i % 1000
+            [byte[]]$bmp = [byte[]]::new(70)
+            $bmp[0] = 0x42; $bmp[1] = 0x4D
+            [BitConverter]::GetBytes([int]70).CopyTo($bmp, 2)
+            [BitConverter]::GetBytes([int]54).CopyTo($bmp, 10)
+            [BitConverter]::GetBytes([int]40).CopyTo($bmp, 14)
+            [BitConverter]::GetBytes([int]2).CopyTo($bmp, 18)
+            [BitConverter]::GetBytes([int]2).CopyTo($bmp, 22)
+            [BitConverter]::GetBytes([short]1).CopyTo($bmp, 26)
+            [BitConverter]::GetBytes([short]24).CopyTo($bmp, 28)
+            [BitConverter]::GetBytes([int]16).CopyTo($bmp, 34)
+            $bmp[54] = [byte]($unique -band 255)
+            $bmp[55] = [byte](($unique -shr 8) -band 255)
+            for ($j = 56; $j -lt 70; $j++) { $bmp[$j] = [byte](($unique * 13 + $j * 19) -band 255) }
+            if (($i % 2) -eq 0) { $name = 'Изображение_{0:D5}.bmp' -f $i }
+            else { $name = 'Image_{0:D5}.bmp' -f $i }
+            [IO.File]::WriteAllBytes((Join-Path $folder $name), $bmp)
+          }
+          $actual = (Get-ChildItem $root -Filter '*.bmp' -Recurse -File).Count
+          if ($actual -ne 10000) { throw "Dataset count mismatch: $actual" }
+          "Generated $actual BMP files (1,000 unique images, 10 copies each)." | Write-Host
+
+      - name: Run three measured trials and select a provisional winner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dataset = (Resolve-Path 'build/dataset').Path
+          $languages = @('C','Cpp','Rust','Zig')
+          $times = @{}
+          foreach ($language in $languages) { $times[$language] = @() }
+
+          for ($trial = 0; $trial -lt 3; $trial++) {
+            for ($offset = 0; $offset -lt 4; $offset++) {
+              $language = $languages[($offset + $trial) % 4]
+              $exe = "build/IEPBenchmark-$language.exe"
+              $sw = [Diagnostics.Stopwatch]::StartNew()
+              $output = & $exe $dataset 2>&1
+              $exitCode = $LASTEXITCODE
+              $sw.Stop()
+              $line = ($output | Out-String).Trim()
+              if ($exitCode -ne 0 -or $line -notmatch 'status=PASS') {
+                throw "$language failed correctness check: $line"
+              }
+              $mFiles = [regex]::Match($line, 'files=(\d+)')
+              $mRows = [regex]::Match($line, 'rows=(\d+)')
+              $mDup = [regex]::Match($line, 'duplicate_groups=(\d+)')
+              $mPixels = [regex]::Match($line, 'pixels=(\d+)')
+              $mElapsed = [regex]::Match($line, 'elapsed_ms=(\d+)')
+              if (!$mFiles.Success -or [int]$mFiles.Groups[1].Value -ne 10000) { throw "$language file count mismatch: $line" }
+              if (!$mRows.Success -or [int]$mRows.Groups[1].Value -ne 10000) { throw "$language SQLite row count mismatch: $line" }
+              if (!$mDup.Success -or [int]$mDup.Groups[1].Value -ne 1000) { throw "$language duplicate grouping mismatch: $line" }
+              if (!$mPixels.Success -or [int]$mPixels.Groups[1].Value -ne 40000) { throw "$language WIC decode mismatch: $line" }
+              if (!$mElapsed.Success) { throw "$language timing missing: $line" }
+              $times[$language] += [int]$mElapsed.Groups[1].Value
+              Write-Host "trial=$($trial+1) $line wall_ms=$($sw.ElapsedMilliseconds)"
+            }
+          }
+
+          $results = @()
+          foreach ($language in $languages) {
+            $sorted = @($times[$language] | Sort-Object)
+            $median = [int]$sorted[1]
+            $consoleSize = (Get-Item "build/IEPBenchmark-$language.exe").Length
+            $guiSize = (Get-Item "build/IEPBenchmark-$language-GUI.exe").Length
+            $results += [pscustomobject]@{
+              language = $language
+              median_core_ms = $median
+              trial_ms = @($times[$language])
+              console_exe_bytes = $consoleSize
+              gui_exe_bytes = $guiSize
+              correctness = 'PASS'
+            }
+          }
+
+          $fastest = ($results | Measure-Object -Property median_core_ms -Minimum).Minimum
+          $eligible = @($results | Where-Object { $_.median_core_ms -le ($fastest * 1.15) })
+          $winner = $eligible | Sort-Object gui_exe_bytes,median_core_ms | Select-Object -First 1
+          $report = [pscustomobject]@{
+            schema_version = 1
+            benchmark = 'IEP native core vertical slice'
+            generated_utc = (Get-Date).ToUniversalTime().ToString('o')
+            source_commit = $env:GITHUB_SHA
+            environment = 'GitHub Actions windows-latest x64; MSVC; Release'
+            sqlite_version = '3.46.1'
+            workload = [pscustomobject]@{ image_files = 10000; unique_images = 1000; copies_per_image = 10; expected_duplicate_groups = 1000; expected_pixels = 40000; trials = 3 }
+            selection_rule = 'Correctness PASS; median core time within 15% of fastest; smallest GUI EXE wins among eligible.'
+            fastest_core_ms = $fastest
+            provisional_winner = $winner.language
+            results = $results
+          }
+          $report | ConvertTo-Json -Depth 8 | Set-Content 'build/benchmark-results.json' -Encoding utf8
+          $nl = [Environment]::NewLine
+          $table = "| Язык | Медиана ядра, мс | Консольный EXE | GUI EXE | Проверка |$nl|---|---:|---:|---:|---|$nl"
+          foreach ($r in ($results | Sort-Object median_core_ms)) {
+            $table += "| $($r.language) | $($r.median_core_ms) | $([math]::Round($r.console_exe_bytes/1KB,1)) KiB | $([math]::Round($r.gui_exe_bytes/1KB,1)) KiB | $($r.correctness) |$nl"
+          }
+          $table += "$nlПредварительный победитель по заданному правилу: **$($winner.language)**. Это победитель только сравнительного вертикального среза; окончательное решение требует отдельной проверки редактора, OCR и расширенных кодеков.$nl"
+          Add-Content $env:GITHUB_STEP_SUMMARY $table
+          Write-Host $table
+
+      - name: Upload executable and measurement evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: IEP-Native-Language-Benchmark-Windows-x64
+          path: |
+            build/IEPBenchmark-*.exe
+            build/benchmark-results.json
+            build/DEPENDENCY_HASHES.txt
+          if-no-files-found: error
+          retention-days: 30
