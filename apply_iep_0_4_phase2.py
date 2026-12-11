@@ -866,11 +866,7 @@ ui=replace_once(ui,"""        source=Path(asset["path"]); target,_=QFileDialog.g
 ui=replace_once(ui,"""            dialog.export_image(Path(target),fmt); QMessageBox.information(self,APP_NAME,f"Копия сохранена:\\n{target}")
 ""","""            dialog.export_image(Path(target),fmt,int(self.settings.value("editor_jpeg_quality",93))); QMessageBox.information(self,APP_NAME,f"Копия сохранена:\\n{target}")
 ""","editor quality call")
-ui=replace_once(ui,"""        self.reload_assets(reset=True)
-        QMessageBox.information(self,APP_NAME,f"Обработано файлов: {done}. Ошибок: {len(errors)}."+("\\n"+"\\n".join(errors[:5]) if errors else ""))
-""","""        self._restore_roots(); self.reload_assets(reset=True)
-        QMessageBox.information(self,APP_NAME,f"Обработано файлов: {done}. Ошибок: {len(errors)}."+("\\n"+"\\n".join(errors[:5]) if errors else ""))
-""","move refresh roots")
+
 
 # Apply persisted settings at startup and seed OCR controls from those values.
 ui=replace_once(ui,"""        self._fullscreen_dialog = None
@@ -1203,7 +1199,7 @@ methods = r'''
                 else: shutil.copy2(src,target)
                 done+=1
             except Exception as exc: errors.append(f"{src.name}: {exc}")
-        self.reload_assets(reset=True)
+        self._restore_roots(); self.reload_assets(reset=True)
         QMessageBox.information(self,APP_NAME,f"Обработано файлов: {done}. Ошибок: {len(errors)}."+("\n"+"\n".join(errors[:5]) if errors else ""))
 
     def _context_recycle(self):
