@@ -157,13 +157,6 @@ class FullscreenViewer(QWidget):
         self.setStyleSheet("background:black;")
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._esc_requested = False
-        self._escape = QShortcut(QKeySequence("Esc"), self)
-        self._escape.setContext(Qt.ShortcutContext.ApplicationShortcut)
-        self._escape.activated.connect(self._close_from_escape)
-
-    def _close_from_escape(self):
-        self._esc_requested = True
-        self.close()
 
     def close_from_parent(self):
         self._esc_requested = True
