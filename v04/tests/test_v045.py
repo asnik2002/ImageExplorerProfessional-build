@@ -23,17 +23,17 @@ class SearchAndIndexV045Tests(unittest.TestCase):
 
     def test_natural_language_categories_and_ocr_intent(self):
         self.assertEqual(translate_local_query("Найди чеки за март 2026"),
-                         "tag:category:receipts date:2026-03")
+                         "smartcategory:receipts date:2026-03")
         self.assertEqual(translate_local_query("документы с подписью"),
-                         "tag:category:documents ocr:подпис")
+                         "smartcategory:documents ocr:подпис")
         self.assertEqual(translate_local_query("покажи скриншоты с ошибкой"),
-                         "tag:category:screenshots ocr:ошиб")
+                         "smartcategory:screenshots ocr:ошиб")
         self.assertEqual(translate_local_query("фото с животными"),
-                         "tag:category:animals")
+                         "smartcategory:animals")
         self.assertEqual(translate_local_query("find animal photos"),
-                         "tag:category:animals")
+                         "smartcategory:animals")
         self.assertEqual(translate_local_query("search for documents with signature"),
-                         "tag:category:documents ocr:signature")
+                         "smartcategory:documents ocr:signature")
 
     def test_categories_search_against_annotation_tags_and_fts_ocr(self):
         with tempfile.TemporaryDirectory() as tmp:
