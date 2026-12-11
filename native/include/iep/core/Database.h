@@ -18,6 +18,7 @@ public:
     [[nodiscard]] bool isOpen() const noexcept;
     [[nodiscard]] bool upsertAsset(const AssetRecord& asset);
     [[nodiscard]] std::vector<AssetRecord> listAssets(int offset = 0, int limit = 5000);
+    [[nodiscard]] std::vector<AssetRecord> listAssetsAfterId(std::int64_t lastId, int limit = 500);
     [[nodiscard]] std::int64_t assetCount();
     [[nodiscard]] int userVersion();
     [[nodiscard]] const std::string& lastError() const noexcept { return lastError_; }
