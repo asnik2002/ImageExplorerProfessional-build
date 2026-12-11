@@ -373,8 +373,15 @@ def apply(project: Path) -> None:
             expected = {
                 "recognition_results_fts_ai", "recognition_results_fts_ad", "recognition_results_fts_au"
             }
-            if not existing or not expected.issubset(trigger_names):
+            built = conn.execute(
+                "SELECT value FROM app_settings WHERE key='ocr_fts_built'"
+            ).fetchone()
+            if not existing or not expected.issubset(trigger_names) or not built or built[0] != "1":
                 conn.execute("INSERT INTO recognition_fts(recognition_fts) VALUES('rebuild')")
+                conn.execute(
+                    "INSERT INTO app_settings(key,value) VALUES('ocr_fts_built','1') "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+                )
             self._fts_available = True
         except sqlite3.OperationalError:
             # Older SQLite builds may lack FTS5; keep LIKE search available.
