@@ -1,13 +1,12 @@
 #include "iep/app/MainWindow.h"
 #include "iep/core/OcrEngine.h"
+#include "iep/core/OcrBitmapFixture.h"
 #include <QApplication>
 #include <QDir>
 #include <QFile>
 #include <QMessageBox>
 #include <QStandardPaths>
 #include <QImage>
-#include <QPainter>
-#include <QFont>
 #include <QTimer>
 #include <filesystem>
 #include <stdexcept>
@@ -78,15 +77,7 @@ int main(int argc, char* argv[]) {
             }
 
             QImage sample(1200, 180, QImage::Format_RGB32);
-            sample.fill(Qt::white);
-            {
-                QPainter painter(&sample);
-                painter.setRenderHint(QPainter::TextAntialiasing, false);
-                painter.setPen(Qt::black);
-                painter.setFont(QFont(QStringLiteral("Arial"), 48, QFont::Bold));
-                painter.drawText(sample.rect(), Qt::AlignCenter,
-                                 QStringLiteral("IMAGE EXPLORER 12345"));
-            }
+            iep::core::test::drawBitmapText(sample, QStringLiteral("IMAGE 12345"));
             iep::core::OcrOptions options;
             options.pageSegMode = 7;
             const auto recognized = ocrEngine->recognize(sample, options);

@@ -4,6 +4,7 @@
 #include "iep/core/ImageDecoder.h"
 #include "iep/core/PreviewCache.h"
 #include "iep/core/OcrEngine.h"
+#include "iep/core/OcrBitmapFixture.h"
 #include "iep/core/SafeFileOps.h"
 #include "iep/core/SessionJournal.h"
 
@@ -521,14 +522,7 @@ void NativeCoreTests::ocrEngineRecognizesEnglishAndRussianText() {
     options.pageSegMode = 7;
 
     QImage english(1200, 180, QImage::Format_RGB32);
-    english.fill(Qt::white);
-    {
-        QPainter painter(&english);
-        painter.setRenderHint(QPainter::TextAntialiasing, false);
-        painter.setPen(Qt::black);
-        painter.setFont(QFont(QStringLiteral("Arial"), 48, QFont::Bold));
-        painter.drawText(english.rect(), Qt::AlignCenter, QStringLiteral("IMAGE EXPLORER 12345"));
-    }
+    iep::core::test::drawBitmapText(english, QStringLiteral("IMAGE 12345"));
     const QString englishPath = QDir(temporary.path()).filePath(QStringLiteral("iep_ocr_english_test.png"));
     QVERIFY(english.save(englishPath, "PNG"));
     const auto englishResult = engine.recognizeFile(std::filesystem::path(englishPath.toStdWString()), options);
@@ -539,14 +533,7 @@ void NativeCoreTests::ocrEngineRecognizesEnglishAndRussianText() {
     QVERIFY(!englishResult.regions.empty());
 
     QImage russian(1200, 180, QImage::Format_RGB32);
-    russian.fill(Qt::white);
-    {
-        QPainter painter(&russian);
-        painter.setRenderHint(QPainter::TextAntialiasing, false);
-        painter.setPen(Qt::black);
-        painter.setFont(QFont(QStringLiteral("Arial"), 48, QFont::Bold));
-        painter.drawText(russian.rect(), Qt::AlignCenter, QStringLiteral("ПРИВЕТ МИР 67890"));
-    }
+    iep::core::test::drawBitmapText(russian, QStringLiteral("ПРИВЕТ МИР"));
     const auto russianResult = engine.recognize(russian, options);
     QVERIFY2(russianResult.ok, russianResult.error.c_str());
     const QString russianText = QString::fromUtf8(russianResult.text.c_str());
