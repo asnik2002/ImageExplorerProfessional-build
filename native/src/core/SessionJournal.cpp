@@ -21,12 +21,12 @@ QString SessionJournal::levelName(SessionLogLevel level) {
 
 void SessionJournal::log(QString event, QString details, SessionLogLevel level) {
     SessionLogEntry entry;
-    entry.timestamp = QDateTime::currentDateTime().toString(Qt::ISODateWithMs);
     entry.level = level;
     entry.event = std::move(event);
     entry.details = std::move(details);
 
     std::scoped_lock lock(mutex_);
+    entry.timestamp = QDateTime::currentDateTime().toString(Qt::ISODateWithMs);
     if (entries_.size() >= capacity_) entries_.pop_front();
     entries_.push_back(std::move(entry));
 }
