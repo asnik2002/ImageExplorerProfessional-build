@@ -17,7 +17,7 @@ from PIL import Image, ImageOps, ImageEnhance, ImageFilter, ImageDraw, ImageFont
 from PySide6.QtCore import Qt, QThread, Signal, QTimer, QSize, QRectF, QUrl, QMimeData
 from PySide6.QtGui import (
     QAction, QDesktopServices, QImage, QKeySequence, QPainter, QColor,
-    QPixmap, QShortcut, QIcon
+    QPixmap, QShortcut, QIcon, QPainterPath, QPen
 )
 from PySide6.QtWidgets import (
     QApplication, QWidget, QDialog, QMainWindow, QVBoxLayout, QHBoxLayout,
@@ -35,7 +35,8 @@ from .config import APP_NAME, DATA_DIR, EXPORT_DIR, THUMB_DIR
 from .native_app import DB
 from .native_ui_v03 import MainWindow as MainWindowV03
 from .ocr import recognize_image, OcrUnavailableError
-from .p1_tools import create_contact_sheet, process_batch
+from .p1_tools import (create_contact_sheet, process_batch, apply_color_adjustments,
+                      read_exif_fields, write_exif_copy, histogram_channels)
 
 
 HELP_TOPICS = [
