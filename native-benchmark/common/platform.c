@@ -157,7 +157,12 @@ int iep_sha256_file_utf8(const char *path, unsigned char digest[32]) {
 int iep_image_dimensions_w(const wchar_t *path, unsigned *width, unsigned *height) {
     IWICBitmapDecoder *decoder = NULL;
     IWICBitmapFrameDecode *frame = NULL;
+    IWICBitmapScaler *scaler = NULL;
+    IWICFormatConverter *converter = NULL;
     HRESULT hr;
+    UINT source_w = 0, source_h = 0, thumb_w = 0, thumb_h = 0;
+    BYTE pixels[64 * 64 * 4];
+    UINT stride = 0, buffer_size = 0;
     int ok = 0;
     if (!path || !width || !height || !g_wic) return 0;
 
@@ -168,10 +173,45 @@ int iep_image_dimensions_w(const wchar_t *path, unsigned *width, unsigned *heigh
     hr = IWICBitmapDecoder_GetFrame(decoder, 0, &frame);
     if (FAILED(hr) || !frame) goto cleanup;
 
-    hr = IWICBitmapFrameDecode_GetSize(frame, width, height);
-    if (SUCCEEDED(hr) && *width > 0 && *height > 0) ok = 1;
+    hr = IWICBitmapFrameDecode_GetSize(frame, &source_w, &source_h);
+    if (FAILED(hr) || source_w == 0 || source_h == 0) goto cleanup;
+
+    if (source_w >= source_h) {
+        thumb_w = source_w > 32 ? 32 : source_w;
+        thumb_h = (UINT)(((unsigned long long)source_h * thumb_w + source_w / 2) / source_w);
+    } else {
+        thumb_h = source_h > 32 ? 32 : source_h;
+        thumb_w = (UINT)(((unsigned long long)source_w * thumb_h + source_h / 2) / source_h);
+    }
+    if (thumb_w == 0) thumb_w = 1;
+    if (thumb_h == 0) thumb_h = 1;
+
+    hr = IWICImagingFactory_CreateBitmapScaler(g_wic, &scaler);
+    if (FAILED(hr) || !scaler) goto cleanup;
+    hr = IWICBitmapScaler_Initialize(scaler, (IWICBitmapSource *)frame,
+        thumb_w, thumb_h, WICBitmapInterpolationModeFant);
+    if (FAILED(hr)) goto cleanup;
+
+    hr = IWICImagingFactory_CreateFormatConverter(g_wic, &converter);
+    if (FAILED(hr) || !converter) goto cleanup;
+    hr = IWICFormatConverter_Initialize(converter, (IWICBitmapSource *)scaler,
+        &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, NULL, 0.0,
+        WICBitmapPaletteTypeCustom);
+    if (FAILED(hr)) goto cleanup;
+
+    stride = thumb_w * 4;
+    buffer_size = stride * thumb_h;
+    hr = IWICBitmapSource_CopyPixels((IWICBitmapSource *)converter, NULL,
+        stride, buffer_size, pixels);
+    if (FAILED(hr)) goto cleanup;
+
+    *width = source_w;
+    *height = source_h;
+    ok = 1;
 
 cleanup:
+    if (converter) IUnknown_Release((IUnknown *)converter);
+    if (scaler) IUnknown_Release((IUnknown *)scaler);
     if (frame) IUnknown_Release((IUnknown *)frame);
     if (decoder) IUnknown_Release((IUnknown *)decoder);
     return ok;
