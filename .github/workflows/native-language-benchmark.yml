@@ -62,7 +62,7 @@ jobs:
           $sqlite = 'build/sqlite3.c'
           $main = 'native-benchmark/common/bench_main.c'
           $gui = 'native-benchmark/common/win32_host.c'
-          $libs = @('bcrypt.lib','windowscodecs.lib','ole32.lib','kernel32.lib','ws2_32.lib','ntdll.lib','userenv.lib','advapi32.lib')
+          $libs = @('bcrypt.lib','windowscodecs.lib','ole32.lib','kernel32.lib','ws2_32.lib','ntdll.lib','userenv.lib','advapi32.lib','synchronization.lib')
 
           # C
           & cl.exe @common "/Febuild\IEPBenchmark-C.exe" $main 'native-benchmark/c/backend.c' $platform $sqlite /link @libs
