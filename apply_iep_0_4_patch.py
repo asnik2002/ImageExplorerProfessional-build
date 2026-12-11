@@ -127,7 +127,7 @@ spec.write_text(spec_text, encoding="utf-8")
 - Full-screen: separate frameless image-only window, Esc exit.
 - Slideshow: configurable 1–25 seconds.
 - Help: searchable RU/EN guide with 30+ topics and command reference.
-- P1: batch processing, contact sheets, 2–4 image compare, synchronized zoom/pan/overlay, advanced annotation search.
+- P1: batch processing, contact sheets, 2–4 image compare, synchronized zoom/pan/overlay, advanced annotation search, RGB histogram, basic EXIF-copy editing, gamma/exposure/temperature controls.
 - Build: PyInstaller one-file Windows x64.
 
 Only tests and CI steps explicitly recorded in QA_REPORT_RU.md may be considered verified. Clean Windows 11 interactive acceptance is separate from CI smoke testing.
@@ -135,7 +135,7 @@ Only tests and CI steps explicitly recorded in QA_REPORT_RU.md may be considered
 
 (project / "RELEASE_NOTES_RU.md").write_text("""# Image Explorer Professional 0.4.0 Ultimate — Release Candidate
 
-Нативная редакция Windows x64 расширяет 0.3.0: исправляет ошибку открытия редактора, добавляет полноэкранный просмотр только изображения, объединённую библиотеку, команды возврата из групп совпадений, автоматический просмотр, настройки, справку, контекстное меню и общий OCR с координатами распознанных слов. Дополнительно реализованы пакетная обработка, контактные листы, сравнение до четырёх изображений и фильтры библиотеки по аннотациям.
+Нативная редакция Windows x64 расширяет 0.3.0: исправляет ошибку открытия редактора, добавляет полноэкранный просмотр только изображения, объединённую библиотеку, команды возврата из групп совпадений, автоматический просмотр, настройки, справку, контекстное меню и общий OCR с координатами распознанных слов. Дополнительно реализованы пакетная обработка, контактные листы, сравнение до четырёх изображений, фильтры библиотеки по аннотациям, RGB-гистограмма, базовое редактирование EXIF в копиях и дополнительные цветовые настройки.
 
 Оригинальные изображения не перезаписываются редактором. Перед миграцией SQLite создаётся резервная копия. OCR выполняется локально при наличии Tesseract и языковых данных.
 
@@ -193,6 +193,8 @@ Only tests and CI steps explicitly recorded in QA_REPORT_RU.md may be considered
 - Пакетная конвертация и изменение размера с сохранением оригинала.
 - Сравнение четырёх изображений, overlay и синхронизация масштаба.
 - Поиск по избранному, рейтингу, тегам, альбомам, расширению и OCR.
+- RGB-гистограмма и базовые EXIF-поля в копии.
+- Цветовые корректировки: gamma, exposure и temperature.
 
 ## Не проверено / ограничения
 - Автоматические OCR-тесты используют fake Tesseract API и проверяют разбор координат/метрик и алгоритм автоподбора. Реальный Tesseract executable и языковые данные rus/eng в CI не устанавливались; end-to-end OCR на реальных фотографиях не проверен.
@@ -201,7 +203,7 @@ Only tests and CI steps explicitly recorded in QA_REPORT_RU.md may be considered
 - Полноэкранное окно и Escape проверяются Qt regression test; интерактивная приёмка на физическом Windows 11 мониторе не выполнена.
 - Контекстные команды файловой системы, установка обоев и работа с Windows Recycle Bin требуют ручной проверки на ПК пользователя.
 - Справка содержит 30+ тем и справочник основных команд; автоматическая сверка каждой кнопки и поля интерфейса со справкой ещё не реализована.
-- P1 реализован частично. Не завершены расширенный редактор/цветокоррекция и гистограмма, полноценное редактирование IPTC/XMP/GPS/ICC, дополнительные декодеры RAW/HEIC/AVIF/JXL и сохранение/восстановление очередей пакетных процессов.
+- P1 реализован частично. Не завершены полноценное редактирование IPTC/XMP/GPS/ICC, дополнительные декодеры RAW/HEIC/AVIF/JXL и сохранение/восстановление очередей пакетных процессов.
 - P2 не начинался.
 - Чистая интерактивная приёмка на Windows 11 пользователем не заменяется CI smoke test.
 """, encoding="utf-8")
