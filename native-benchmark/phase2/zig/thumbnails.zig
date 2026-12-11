@@ -81,7 +81,7 @@ export fn benchmark_thumbnails(list_file: [*:0]const u8, out_dir: [*:0]const u8,
         .completed = std.atomic.Value(usize).init(0),
         .failed = std.atomic.Value(usize).init(0),
     };
-    const timer = std.time.Timer.start() catch return 1;
+    var timer = std.time.Timer.start() catch return 1;
     const threads = allocator.alloc(std.Thread, workers) catch return 1;
     defer allocator.free(threads);
     var spawned: usize = 0;
