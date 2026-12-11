@@ -37,7 +37,7 @@ jobs:
           host: 'windows'
           target: 'desktop'
           arch: 'win64_msvc2022_64'
-          archives: 'qtbase qtsvg qtimageformats'
+          modules: 'qtimageformats'
           cache: true
 
       - name: Bootstrap pinned vcpkg baseline
