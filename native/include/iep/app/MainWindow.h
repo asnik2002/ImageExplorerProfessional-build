@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <vector>
 
 class QLabel;
 class QListView;
@@ -50,6 +51,7 @@ private:
     std::shared_ptr<std::atomic_bool> activePreviewCancel_;
     QFutureWatcher<iep::core::ScanSummary> scanWatcher_;
     std::uint64_t previewRequestId_{0};
+    std::vector<QFutureWatcher<PreviewTaskResult>*> previewWatchers_;
     QListView* assetList_{nullptr};
     iep::app::AssetListModel* assetModel_{nullptr};
     QLabel* previewLabel_{nullptr};

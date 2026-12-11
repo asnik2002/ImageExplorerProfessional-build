@@ -21,6 +21,7 @@
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
 
+#include <algorithm>
 #include <chrono>
 #include <stdexcept>
 #include <system_error>
@@ -88,10 +89,10 @@ MainWindow::MainWindow(std::filesystem::path databasePath, QWidget* parent)
 MainWindow::~MainWindow() {
     if (activePreviewCancel_) activePreviewCancel_->store(true, std::memory_order_relaxed);
     if (scanWatcher_.isRunning()) scanWatcher_.waitForFinished();
-    const auto previewWatchers = findChildren<QFutureWatcher<PreviewTaskResult>*>();
-    for (auto* watcher : previewWatchers) {
-        if (watcher->isRunning()) watcher->waitForFinished();
+    for (auto* watcher : previewWatchers_) {
+        if (watcher != nullptr && watcher->isRunning()) watcher->waitForFinished();
     }
+    previewWatchers_.clear();
 }
 
 void MainWindow::buildUi() {
@@ -231,8 +232,11 @@ void MainWindow::showImage(const std::filesystem::path& path) {
     detailLabel_->setText(iep::core::ImageDecoder::toQString(path));
 
     auto* watcher = new QFutureWatcher<PreviewTaskResult>(this);
+    previewWatchers_.push_back(watcher);
     connect(watcher, &QFutureWatcher<PreviewTaskResult>::finished, this, [this, watcher]() {
         const auto task = watcher->result();
+        const auto found = std::find(previewWatchers_.begin(), previewWatchers_.end(), watcher);
+        if (found != previewWatchers_.end()) previewWatchers_.erase(found);
         watcher->deleteLater();
         if (task.requestId != previewRequestId_) return;
         applyPreview(task.path, task.preview);
