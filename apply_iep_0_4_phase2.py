@@ -491,11 +491,22 @@ ui=replace_once(ui,"""                    while len(self._preview_cache)>12: sel
             elif token==self._preview_token:
                 self.preview.set_message(f"Предпросмотр недоступен: {error}")
                 if self._slideshow_timer.isActive() and self.settings.value("slideshow_skip_broken",True,type=bool):
-                    QTimer.singleShot(250,self._advance_slideshow)
+                    self._skip_broken_slideshow()
 ""","preview update")
 ui=replace_once(ui,"""        task=PreviewTask(token,asset,2200); task.signals.ready.connect(self._preview_ready); self.thread_pool.start(task)
 ""","""        task=PreviewTask(token,asset,self._preview_max_edge); task.signals.ready.connect(self._preview_ready); self.thread_pool.start(task)
 ""","preview edge setting")
+
+ui=replace_once(ui,"""        if cache_key in self._preview_cache:
+            image=self._preview_cache[cache_key]; self.preview.set_image(image); self.zoom_slider.setValue(100); return
+""","""        if cache_key in self._preview_cache:
+            image=self._preview_cache[cache_key]; self.preview.set_image(image)
+            if self._fullscreen_dialog is not None and self._fullscreen_dialog.isVisible(): self._fullscreen_dialog.set_image(image)
+            if self._slideshow_fullscreen_pending:
+                self._slideshow_fullscreen_pending=False; QTimer.singleShot(50,self._toggle_fullscreen)
+            if self.settings.value("slideshow_autofit",True,type=bool): self.zoom_slider.setValue(100)
+            return
+""","cached preview slideshow")
 
 # Replace simple slideshow toggle with full state machine.
 ui=replace_once(ui,"""    def toggle_slideshow(self):
@@ -522,9 +533,8 @@ ui=replace_once(ui,"""    def toggle_slideshow(self):
         current=self.thumb_list.currentItem()
         current_path=current.data(Qt.ItemDataRole.UserRole).get("path") if current and current.data(Qt.ItemDataRole.UserRole) else ""
         self._slideshow_index=next((i for i,a in enumerate(assets) if a.get("path")==current_path),0)
+        self._slideshow_fullscreen_pending=bool(self.settings.value("slideshow_fullscreen",False,type=bool) and not (self._fullscreen_dialog is not None and self._fullscreen_dialog.isVisible()))
         self._show_slideshow_asset(assets[self._slideshow_index])
-        if self.settings.value("slideshow_fullscreen",False,type=bool):
-            self._slideshow_fullscreen_pending=True
         self.resume_slideshow()
 
     def pause_slideshow(self):
@@ -562,9 +572,16 @@ ui=replace_once(ui,"""    def toggle_slideshow(self):
                 else: self.stop_slideshow(); return
         asset=self._slideshow_assets[self._slideshow_index]
         if not Path(asset.get("path","")).is_file() and self.settings.value("slideshow_skip_broken",True,type=bool):
-            QTimer.singleShot(0,self._advance_slideshow); return
+            self._skip_broken_slideshow(); return
+        self._slideshow_skip_attempts=0
         self._show_slideshow_asset(asset)
         self.status_label.setText(f"Автопросмотр: {self._slideshow_index+1}/{len(self._slideshow_assets)}")
+
+    def _skip_broken_slideshow(self):
+        self._slideshow_skip_attempts+=1
+        if self._slideshow_skip_attempts>=max(1,len(self._slideshow_assets)):
+            self.stop_slideshow(); self.status_label.setText("Автопросмотр остановлен: нет доступных изображений."); return
+        QTimer.singleShot(250,self._advance_slideshow)
 
     def skip_slideshow_item(self):
         if self._slideshow_assets: self._advance_slideshow()
