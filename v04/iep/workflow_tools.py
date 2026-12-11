@@ -4,7 +4,7 @@ import json, os, re, tempfile, time, uuid, threading
 from pathlib import Path
 from PIL import Image, ImageOps, ImageChops, ImageStat
 from .p1_tools import process_batch
-from .advanced_search import fts_match_expression, translate_local_query as _translate_local_query
+from .advanced_search import fts_match_expression, query_tokens, translate_local_query as _translate_local_query
 
 def atomic_json(path,value):
     path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
@@ -110,7 +110,7 @@ def format_probe(directory):
 
 def build_search(query, *, fts_available=False):
     """Return parameterized WHERE clauses, bound values and fixed SQL ordering."""
-    tokens=re.findall(r'(?:[^\s"]+|"[^"]*")+',translate_local_query(query))
+    tokens=query_tokens(translate_local_query(query))
     where=[];params=[];sort="name COLLATE NOCASE"
     def like(value):return "%"+value.casefold().replace("\\","\\\\").replace("%","\\%").replace("_","\\_")+"%"
     for raw in tokens:
