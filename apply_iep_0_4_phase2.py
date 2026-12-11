@@ -1275,6 +1275,56 @@ ui=replace_once(ui,"""QIODevice, QUrl
 ""","clipboard MIME import")
 write("iep/native_ui_v03.py",ui)  # Persist Phase 3 context-menu and settings wiring.
 
+# Slideshow: explicit stop/skip menu, correct shuffle exhaustion and consecutive-error guard.
+ui=replace_once(ui,"""        self._slideshow_index=0
+        self._slideshow_skip_attempts=0
+""","""        self._slideshow_index=0
+        self._slideshow_seen=set()
+        self._slideshow_skip_attempts=0
+""","slideshow seen state")
+ui=replace_once(ui,"""        self.slideshow_btn = QToolButton(); self.slideshow_btn.setText("▶ Авто"); self.slideshow_btn.setProperty("helpTopic","slideshow"); self.slideshow_btn.setToolTip("Запустить, приостановить или продолжить автоматический просмотр"); self.slideshow_btn.clicked.connect(self.toggle_slideshow); header.addWidget(self.slideshow_btn)
+""","""        self.slideshow_btn = QToolButton(); self.slideshow_btn.setText("▶ Авто"); self.slideshow_btn.setProperty("helpTopic","slideshow"); self.slideshow_btn.setToolTip("Запуск/пауза; меню — продолжить, остановить или пропустить"); self.slideshow_btn.clicked.connect(self.toggle_slideshow)
+        slide_menu=QMenu(self.slideshow_btn)
+        slide_menu.addAction("Запустить",self.start_slideshow); slide_menu.addAction("Пауза",self.pause_slideshow)
+        slide_menu.addAction("Продолжить",self.resume_slideshow); slide_menu.addAction("Остановить",self.stop_slideshow)
+        slide_menu.addAction("Следующее изображение",self.skip_slideshow_item)
+        self.slideshow_btn.setMenu(slide_menu); self.slideshow_btn.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup); header.addWidget(self.slideshow_btn)
+""","slideshow action menu")
+ui=replace_once(ui,"""        self._slideshow_index=next((i for i,a in enumerate(assets) if a.get("path")==current_path),0)
+        self._slideshow_fullscreen_pending=bool""","""        self._slideshow_index=next((i for i,a in enumerate(assets) if a.get("path")==current_path),0)
+        self._slideshow_seen={self._slideshow_index}; self._slideshow_skip_attempts=0
+        self._slideshow_fullscreen_pending=bool""","slideshow initial seen")
+ui=replace_once(ui,"""        self._slideshow_timer.stop(); self._slideshow_assets=[]; self._slideshow_index=0
+""","""        self._slideshow_timer.stop(); self._slideshow_assets=[]; self._slideshow_index=0; self._slideshow_seen=set(); self._slideshow_skip_attempts=0
+""","slideshow stop reset")
+ui=replace_once(ui,"""        if self.settings.value("slideshow_random",False,type=bool):
+            if len(self._slideshow_assets)>1:
+                choices=[i for i in range(len(self._slideshow_assets)) if i!=self._slideshow_index]
+                self._slideshow_index=random.choice(choices)
+""","""        if self.settings.value("slideshow_random",False,type=bool):
+            if not self.settings.value("slideshow_loop",True,type=bool):
+                choices=[i for i in range(len(self._slideshow_assets)) if i not in self._slideshow_seen]
+                if not choices: self.stop_slideshow(); return
+                self._slideshow_index=random.choice(choices); self._slideshow_seen.add(self._slideshow_index)
+            elif len(self._slideshow_assets)>1:
+                choices=[i for i in range(len(self._slideshow_assets)) if i!=self._slideshow_index]
+                self._slideshow_index=random.choice(choices)
+""","shuffle respects no-loop")
+ui=replace_once(ui,"""        self._slideshow_skip_attempts=0
+        self._show_slideshow_asset(asset)
+""","""        self._show_slideshow_asset(asset)
+""","preserve skip attempts until preview success")
+# Reset the consecutive error counter only when a preview was actually decoded.
+old_preview="""                    if token==self._preview_token:
+                        self.preview.set_image(image)
+"""
+new_preview="""                    if token==self._preview_token:
+                        self._slideshow_skip_attempts=0
+                        self.preview.set_image(image)
+"""
+if old_preview in ui: ui=ui.replace(old_preview,new_preview,1)
+write("iep/native_ui_v03.py",ui)
+
 # P0 context-menu and data-integrity tests.
 tests3=r'''from pathlib import Path
 import ast, tempfile, unittest
@@ -1356,7 +1406,7 @@ class Phase2P0Tests(unittest.TestCase):
    self.assertIn(key,src)
   self.assertIn("settings.sync()",src)
  def test_slideshow_modes_and_controls(self):
-  for key in ("start_slideshow","pause_slideshow","resume_slideshow","stop_slideshow","_advance_slideshow","slideshow_random","slideshow_loop","slideshow_skip_broken"):
+  for key in ("start_slideshow","pause_slideshow","resume_slideshow","stop_slideshow","_advance_slideshow","slideshow_random","slideshow_loop","slideshow_skip_broken","_slideshow_seen","Следующее изображение","setPopupMode"):
    self.assertIn(key,UI)
  def test_ocr_persisted_and_searchable(self):
   self.assertIn("save_ocr_result",DB); self.assertIn("ocr_results o WHERE",DB); self.assertIn("DB.save_ocr_result",UI)
