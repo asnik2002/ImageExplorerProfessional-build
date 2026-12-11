@@ -46,7 +46,7 @@
 - Legacy smoke marker: `ok|0.4.5|native-qt-window|no-http-server`.
 - Legacy EXE SHA-256: `68d20404b7bbad2f1c213db30ed7f92b8d34c0b823e5dc7cfb60aa9882aa2d57`.
 - Legacy artifact digest: `sha256:32c09b671c301744e17170f7c0353f30c12840a5c2c8dc100e558341faa6a3c8`.
-- Native C++20 workflow #48856315417 для commit bf007b8 запущен; на последней проверке ещё выполнялся pinned vcpkg install. Build/test/deploy/smoke для этого commit пока не подтверждены.
+- Native C++20 workflow #48856315417 для commit bf007b8: CMake configure и C++20 Release build прошли; pinned OCR data скачаны. QtTest: 22 passed, 1 failed — OCR fixture зависел от Arial/Qt font directory, отсутствовавшего на runner. Исправлено в development PR #4 детерминированным bitmap fixture без системных шрифтов; повторный полный gate ожидается.
 
 CI PASS относится только к указанному commit и пройденным gate. Это не доказывает feature parity или интерактивную приёмку на Windows 11.
 
