@@ -43,6 +43,17 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(len(db.list_assets(search='найди чеки')),1)
         self.assertEqual(len(db.list_assets(search="size>10kb")),0)
         self.assertIsNotNone(db.get_recognition_result(aid,1,"rus",{"psm":6}));self.assertIsNone(db.get_recognition_result(aid,1,"rus",{"psm":3}))
+ def test_natural_months_year_and_local_tags(self):
+    with tempfile.TemporaryDirectory() as tmp:
+        db = Database(Path(tmp)/"test.sqlite")
+        for idx, date in enumerate(("2025:03:01", "2026:03:01", "2026:04:01")):
+            asset = dict(path=f"/{idx}.jpg", root="/", name=str(idx), extension=".jpg", size=10,
+                         mtime_ns=1, frames=1, status="ok", metadata_json=json.dumps({"EXIF":{"DateTimeOriginal":date}}))
+            aid = db.upsert_asset(asset)
+            db.set_annotation(aid, tags=["Чек"])
+        self.assertEqual(len(db.list_assets(search="найди чеки за март")), 2)
+        self.assertEqual(len(db.list_assets(search="покажи чеки в марте 2026 года")), 1)
+        self.assertEqual(len(db.list_assets(search="найди чеки за январь")), 0)
  def test_pdf_and_svg(self):
     from PySide6.QtWidgets import QApplication
     app=QApplication.instance() or QApplication([])
@@ -92,6 +103,24 @@ class QtTests(unittest.TestCase):
         p=Path(tmp)/"a.png";Image.new("RGBA",(64,40),(20,30,40,77)).save(p);d=ImageEditDialogV04({"path":str(p)})
         d.brightness.setValue(150);d.undo_edit();self.assertEqual(d.brightness.value(),100);d.redo_edit();self.assertEqual(d.brightness.value(),150)
         im=render_edit(d.source,d.edit_state());self.assertEqual(im.getchannel("A").getextrema(),(77,77));d.reset_edit();self.assertEqual(d.brightness.value(),100);d.close()
+ def test_every_setting_has_illustrated_help_and_journal_label(self):
+    from iep.native_ui_v04 import MainWindow, SettingsDialog, HelpDialog
+    from iep.help_catalog import SETTINGS_HELP
+    from PySide6.QtCore import Qt
+    w = MainWindow()
+    d = SettingsDialog(w.settings)
+    help_window = HelpDialog("ru", d)
+    group = help_window.tree.findItems("Поля настроек этого окна", Qt.MatchFlag.MatchExactly)[0]
+    self.assertEqual(group.childCount(), len(d.controls))
+    self.assertEqual(set(SETTINGS_HELP), set(d.controls))
+    for i, (key, field) in enumerate(d.controls.items()):
+        content = group.child(i).data(0, Qt.ItemDataRole.UserRole)
+        self.assertIn("data:image/png;base64,", content)
+        self.assertIn(SETTINGS_HELP[key], content)
+        self.assertTrue(field.accessibleName())
+    help_window.close()
+    d.close()
+    w.close()
  def test_main_journal_and_settings(self):
     from iep.native_ui_v04 import MainWindow,SettingsDialog
     w=MainWindow();self.assertIsNotNone(w.journal);dlg=SettingsDialog(w.settings);self.assertIn("preview_cache_mb",dlg.values());self.assertIn("slideshow_scope",dlg.values());dlg.close();w.close()

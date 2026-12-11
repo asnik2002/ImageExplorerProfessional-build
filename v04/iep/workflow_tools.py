@@ -74,16 +74,47 @@ def ImageEnhance_brightness(im):
     from PIL import ImageEnhance
     return ImageEnhance.Brightness(im).enhance(.45)
 
+_MONTHS = [
+    ("январь", "январе", "января"), ("февраль", "феврале", "февраля"),
+    ("март", "марте", "марта"), ("апрель", "апреле", "апреля"),
+    ("май", "мае", "мая"), ("июнь", "июне", "июня"),
+    ("июль", "июле", "июля"), ("август", "августе", "августа"),
+    ("сентябрь", "сентябре", "сентября"), ("октябрь", "октябре", "октября"),
+    ("ноябрь", "ноябре", "ноября"), ("декабрь", "декабре", "декабря"),
+]
+_MONTH_NUMBER = {form: number for number, forms in enumerate(_MONTHS, 1) for form in forms}
+_SHOOT_DATE = """replace(substr(coalesce(nullif(json_extract(
+ CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END,
+ '$.EXIF.DateTimeOriginal'), ''), datetime(mtime_ns/1000000000, 'unixepoch')), 1, 10), ':', '-')"""
+
+
 def translate_local_query(query):
-    """Deterministic local query shortcuts, not a generative or semantic AI model."""
-    low=query.casefold().strip()
-    if not low.startswith(("найди ","покажи ")):return query
-    words=low.split()[1:];out=[]
-    mapping={"чеки":"чек","документы":"документ","скриншоты":"скриншот","фотографии":"","фото":"","избранное":"fav:1","избранные":"fav:1"}
-    for w in words:
-        if w in ("все","мне","с","со","по","на","за"):continue
-        out.append(mapping.get(w,w))
-    return " ".join(x for x in out if x)
+    """Interpret a small, explicit Russian query grammar over the local index."""
+    match = re.match(r"^\s*(?:найди|покажи)\s+(.+)$", query, re.I)
+    if not match:
+        return query
+    phrase = match.group(1).casefold().strip()
+    # Keep quoted phrases and explicit operators unmodified.
+    tokens = re.findall(r'(?:[^\s"]+|"[^"]*")+', phrase)
+    result = []
+    aliases = {"чеки":"чек", "документы":"документ", "скриншоты":"скриншот",
+               "ошибкой":"ошиб", "подписью":"подпис", "избранные":"fav:1", "избранное":"fav:1"}
+    skip = {"все","мне","с","со","по","на","за","в","фотографии","фото","года","году"}
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        month = _MONTH_NUMBER.get(token)
+        if month and i and tokens[i-1] in {"в","за"}:
+            if i+1 < len(tokens) and re.fullmatch(r"[12]\d{3}", tokens[i+1]):
+                i += 1
+                result.append(f"date:{tokens[i]}-{month:02}")
+            else:
+                result.append(f"month:{month:02}")
+        elif token not in skip:
+            result.append(aliases.get(token,token))
+        i += 1
+    return " ".join(result)
+
 
 def format_probe(directory):
     """Test codec round-trip against generated real fixtures, not extension claims."""
@@ -121,15 +152,20 @@ def build_search(query):
         elif low.startswith("meta:"):
             where.append("casefold(metadata_json) LIKE ? ESCAPE '\\'");params.append(like(token[5:]))
         elif low.startswith("date:") and re.fullmatch(r"\d{4}(?:-\d{2})?(?:-\d{2})?",low[5:]):
-            # EXIF timestamps typically use ':'; mtime is fallback.
-            where.append("replace(substr(coalesce(nullif(json_extract(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END,'$.EXIF.DateTimeOriginal'),''),datetime(mtime_ns/1000000000,'unixepoch')),1,10),':','-') LIKE ?");params.append(low[5:]+"%")
-        elif low in ("sort:date","sort:date-desc"):sort="coalesce(nullif(json_extract(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END,'$.EXIF.DateTimeOriginal'),''),datetime(mtime_ns/1000000000,'unixepoch')) DESC, id DESC"
+            where.append(_SHOOT_DATE + " LIKE ?");params.append(low[5:]+"%")
+        elif re.fullmatch(r"month:(?:0[1-9]|1[0-2])", low):
+            where.append("substr(" + _SHOOT_DATE + ",6,2)=?");params.append(low[6:])
+        elif low in ("sort:date","sort:date-desc"):
+            sort = _SHOOT_DATE + " DESC, mtime_ns DESC, id DESC"
         elif low=="sort:size":sort="size DESC,id DESC"
         elif (m:=re.fullmatch(r"(size|width|height)(>=|<=|>|<|=)(\d+)(kb|mb)?",low)):
             col,op,val,unit=m.groups();where.append(f"{col}{op}?");params.append(int(val)*({"kb":1024,"mb":1048576}.get(unit,1) if col=="size" else 1))
         else:
-            where.append("(casefold(name) LIKE ? ESCAPE '\\' OR casefold(path) LIKE ? ESCAPE '\\' OR casefold(format) LIKE ? ESCAPE '\\' OR casefold(metadata_json) LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM recognition_results rr WHERE rr.asset_id=assets.id AND rr.source_mtime_ns=assets.mtime_ns AND casefold(rr.text) LIKE ? ESCAPE '\\'))")
-            params.extend([like(token)]*5)
+            direct = [f"casefold({column}) LIKE ? ESCAPE '\\'" for column in ("name", "path", "format", "metadata_json")]
+            ocr = "EXISTS (SELECT 1 FROM recognition_results rr WHERE rr.asset_id=assets.id AND rr.source_mtime_ns=assets.mtime_ns AND casefold(rr.text) LIKE ? ESCAPE '\\')"
+            tags = "EXISTS (SELECT 1 FROM asset_annotations aa WHERE aa.asset_id=assets.id AND casefold(aa.tags_json) LIKE ? ESCAPE '\\')"
+            where.append("(" + " OR ".join([*direct, ocr, tags]) + ")")
+            params.extend([like(token)]*6)
     return where,params,sort
 
 _PDF_LOCK = threading.RLock()

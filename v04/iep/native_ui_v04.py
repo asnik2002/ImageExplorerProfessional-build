@@ -37,7 +37,7 @@ from .native_ui_v03 import MainWindow as MainWindowV03, PreviewCanvas
 from .ocr import recognize_image, OcrUnavailableError, silent_tesseract
 from .pro_media import register_formats, export_word
 from .pro_dialogs import CompressionDialog, LayerDialog, pixmap, Task
-from .help_catalog import HELP, describe
+from .help_catalog import HELP, SETTINGS_HELP, describe
 from .session_log import install_journal, JournalDialog, log
 from .workflow_tools import BatchQueue, image_difference, format_probe, translate_local_query, render_edit
 from PySide6.QtCore import QLockFile
@@ -785,6 +785,8 @@ class SettingsDialog(QDialog):
                 if isinstance(widget,QComboBox): widget.setMaximumWidth(210); widget.setMinimumWidth(155)
                 elif isinstance(widget,QSpinBox): widget.setFixedWidth(100)
                 elif isinstance(widget,QCheckBox): widget.setSizePolicy(QSizePolicy.Policy.Fixed,QSizePolicy.Policy.Fixed)
+                widget.setAccessibleName(label)
+                widget.setToolTip(SETTINGS_HELP[key])
                 self.controls[key] = widget
                 form.addRow(label, widget)
             sections.addWidget(page);self.groups.append((page,[label for key,label,*_ in fields]))
@@ -816,6 +818,10 @@ class SettingsDialog(QDialog):
         ])
         search.textChanged.connect(lambda term:[page.setVisible(not term or term.casefold() in (page.title()+" "+" ".join(labels)).casefold()) for page,labels in self.groups])
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel | QDialogButtonBox.StandardButton.RestoreDefaults)
+        for role, label in [(QDialogButtonBox.StandardButton.Save, "Сохранить настройки"),
+                            (QDialogButtonBox.StandardButton.Cancel, "Закрыть без сохранения"),
+                            (QDialogButtonBox.StandardButton.RestoreDefaults, "Восстановить настройки по умолчанию")]:
+            buttons.button(role).setText(label)
         buttons.accepted.connect(self.accept); buttons.rejected.connect(self.reject)
         buttons.button(QDialogButtonBox.StandardButton.RestoreDefaults).clicked.connect(self._defaults)
         root.addWidget(buttons)
@@ -889,6 +895,11 @@ class HelpDialog(QDialog):
             child=QTreeWidgetItem([title]); child.setData(0,Qt.ItemDataRole.UserRole,f'<img src="data:image/png;base64,{bytes(payload.toBase64()).decode()}"><p>{escape(description)}</p>');group.addChild(child)
         for title,desc in HELP.items():add_control(catalog,title,desc)
         self.tree.addTopLevelItem(catalog)
+        if isinstance(parent, SettingsDialog):
+            fields = QTreeWidgetItem(["Поля настроек этого окна"])
+            for key, field in parent.controls.items():
+                add_control(fields, field.accessibleName(), SETTINGS_HELP[key], field)
+            self.tree.addTopLevelItem(fields)
         if parent:
             current=QTreeWidgetItem(["Кнопки открытого окна"])
             for w in parent.findChildren(QAbstractButton):
@@ -1634,7 +1645,8 @@ class MainWindow(MainWindowV03):
             header_layout.insertWidget(header_layout.indexOf(self.prev_btn),button)
         next_index = header_layout.indexOf(self.next_btn)
         header_layout.insertWidget(next_index, self.slide_btn)
-        self.search_edit.setPlaceholderText("Поиск… fav:1 rating:4+ tag:invoice album:2026 ext:png ocr:1")
+        self.search_edit.setPlaceholderText("Поиск по библиотеке… Например: найди чеки за март")
+        self.search_edit.setToolTip("Можно искать по имени, тегам или ранее распознанному тексту. Например: покажи чеки в марте 2026 года, ext:png, rating:4+, ocr:смета.")
 
     def _build_menus_v03(self):
         super()._build_menus_v03()
