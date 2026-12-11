@@ -135,7 +135,7 @@ export fn benchmark_scan(root_w: [*:0]const u16, out: [*]u8, cap: usize) callcon
     const pass = files == 10000 and rows == 10000 and duplicate_groups == 1000 and pixels == 40000 and errors == 0;
     const status = if (pass) "PASS" else "FAIL";
     _ = std.fmt.bufPrintZ(out[0..cap],
-        "language=Zig;files={d};rows={d};duplicate_groups={d};pixels={d};elapsed_ms={d};errors={d};status={s}",
+        "language=Zig;files={d};rows={d};duplicate_groups={d};source_pixels={d};elapsed_ms={d};errors={d};status={s}",
         .{ files, rows, duplicate_groups, pixels, elapsed, errors, status }) catch {};
     return if (pass) 0 else 1;
 }
