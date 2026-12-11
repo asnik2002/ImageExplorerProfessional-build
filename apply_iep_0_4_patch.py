@@ -11,7 +11,7 @@ from apply_db_patch import apply as apply_database_patch
 
 apply_database_patch(project)
 
-for relative in ("bench_catalog.py", "REVIEW_0.4.3_RU.md", "app.ico", "iep/native_ui_v04.py", "iep/ocr.py", "iep/p1_tools.py", "iep/ultimate_tools.py", "iep/pro_media.py", "iep/pro_dialogs.py", "iep/help_catalog.py", "iep/session_log.py", "iep/workflow_tools.py", "tests/test_v04.py", "tests/test_v041.py", "tests/test_v042.py", "tests/test_v043.py"):
+for relative in ("bench_catalog.py", "REVIEW_0.4.3_RU.md", "app.ico", "iep/native_ui_v04.py", "iep/ocr.py", "iep/p1_tools.py", "iep/ultimate_tools.py", "iep/pro_media.py", "iep/pro_dialogs.py", "iep/help_catalog.py", "iep/session_log.py", "iep/fast_hash.py", "iep/workflow_tools.py", "tests/test_v04.py", "tests/test_v041.py", "tests/test_v042.py", "tests/test_v043.py"):
     source = repo / "v04" / relative
     target = project / relative
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -371,3 +371,20 @@ version_file = project / "VERSION.txt"
 version_lines = version_file.read_text(encoding="utf-8").splitlines()
 version_file.write_text("\n".join("Version: 0.4.3" if line.startswith("Version:") else line for line in version_lines) + "\n", encoding="utf-8")
 (project / "RELEASE_NOTES_RU.md").write_text("# Image Explorer Professional 0.4.3\n\n" + (repo / "v04/HOTFIX_RU.md").read_text(encoding="utf-8").split("## 0.4.3\n")[-1], encoding="utf-8")
+
+replace_once(engine, "return min(_phash_single(variant) for variant in variants)",
+             "from .fast_hash import fingerprint\n    return min(fingerprint(variant) for variant in variants)",
+             "compatible native perceptual hash")
+render_entry = 'def render_image(path: Path, max_size: int = PREVIEW_SIZE, output: str = "JPEG") -> bytes:'
+replace_once(engine, render_entry, render_entry + """
+    if path.suffix.lower() in (".pdf", ".svg", ".svgz"):
+        from .workflow_tools import preview_document
+        image = preview_document(path, max_size)[0]
+        if output.upper() in ("JPEG", "JPG"):
+            background = Image.new("RGB", image.size, "white")
+            background.paste(image, mask=image.getchannel("A") if "A" in image.getbands() else None)
+            image = background
+        buffer = io.BytesIO()
+        image.save(buffer, format="JPEG" if output.upper() == "JPG" else output.upper())
+        return buffer.getvalue()
+""", "document thumbnail and viewer entry point")

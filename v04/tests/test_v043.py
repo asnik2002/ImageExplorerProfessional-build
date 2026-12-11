@@ -20,6 +20,17 @@ class WorkflowTests(unittest.TestCase):
         p=Path(tmp);src=p/"a.png";Image.new("RGB",(10,10)).save(src);q=BatchQueue(p/"queue.json")
         data=q.create([src],p/"out",{"format":"PNG"});data["items"][0]["state"]="running";q.path.write_text(json.dumps(data))
         res=q.run();self.assertEqual(res["processed"],0);self.assertEqual(q.load()["items"][0]["state"],"interrupted")
+ def test_hash_matches_legacy_index(self):
+    import numpy as np
+    from iep.fast_hash import fingerprint
+    from iep.image_engine import _phash_single
+    rng = np.random.default_rng(123)
+    samples = [Image.new("RGB", (23, 41), c) for c in ("black", "white", "gray", "red")]
+    samples += [Image.fromarray(rng.integers(0,256,(y,x,3),dtype=np.uint8)) for x,y in ((17,25),(90,80),(153,201),(32,32))]
+    for sample in samples:
+        for angle in (0,90,180,270):
+            rotated = sample.rotate(angle, expand=True)
+            self.assertEqual(fingerprint(rotated), _phash_single(rotated))
  def test_difference(self):
     with tempfile.TemporaryDirectory() as tmp:
         p=Path(tmp);a=p/"a.png";b=p/"b.png";im=Image.new("RGB",(100,100),"black");im.save(a);im.paste("white",(0,0,50,100));im.save(b)
@@ -41,6 +52,12 @@ class WorkflowTests(unittest.TestCase):
         for a in [pdf,svg]:
             im,size,n,decoder=preview_document(a);self.assertEqual(n,1);self.assertGreater(im.width,0)
         from iep.image_engine import inspect_file
+        from iep.image_engine import render_image
+        import io
+        for path in (pdf,svg):
+            with Image.open(io.BytesIO(render_image(path,64))) as frame:
+                self.assertLessEqual(max(frame.size),64)
+                self.assertEqual(frame.format,"JPEG")
         self.assertEqual(inspect_file(pdf)["decoder"],"PDFium");self.assertEqual(inspect_file(svg)["decoder"],"QtSvg")
  def test_low_confidence_noise_score(self):
     from iep.ocr import _normalise_tesseract_data

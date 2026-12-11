@@ -9,6 +9,8 @@ from pathlib import Path
 
 from PIL import Image
 from iep.db import Database
+from iep.image_engine import _phash_single
+from iep.fast_hash import fingerprint
 from iep.workflow_tools import format_probe
 
 
@@ -40,12 +42,18 @@ def measure(root):
         with Image.open(path) as image:
             image.thumbnail((128, 128))
     decode_ms = round((time.perf_counter() - start) * 1000, 2)
+    with Image.open(paths[199]) as sample:
+        assert fingerprint(sample) == _phash_single(sample)
+        old_hash_ms = median_ms(lambda: _phash_single(sample))
+        new_hash_ms = median_ms(lambda: fingerprint(sample))
     return {
         "platform": platform.platform(),
         "synthetic_catalog_size": 10000,
         "first_200_median_ms": median_ms(lambda: db.list_assets(limit=200)),
         "filtered_page_median_ms": median_ms(lambda: db.list_assets(search="Фото ext:jpg size>45kb", limit=200)),
         "thumbnail_decode_1000_ms": decode_ms,
+        "legacy_single_orientation_hash_ms": old_hash_ms,
+        "optimized_single_orientation_hash_ms": new_hash_ms,
         "codecs": format_probe(root / "codecs"),
     }
 
