@@ -94,9 +94,9 @@ class SearchAndIndexV045Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "catalog.sqlite3")
             asset_id = self._asset(db, str(Path(tmp) / "legacy.jpg"))
-            db.save_recognition_result(asset_id, 100, "Tesseract", "eng", {"psm": 6}, "Legacy invoice number 4455", {}, [])
+            db.save_recognition_result(asset_id, 100, "Tesseract", "eng", {"psm": 6}, "Покупка МОЛОКО 4455", {}, [])
             db._fts_available = False
-            self.assertEqual([row["id"] for row in db.search_ocr("invoice")], [asset_id])
+            self.assertEqual([row["id"] for row in db.search_ocr("молоко")], [asset_id])
 
     def test_metadata_filters_camera_lens_iso_aperture_focal_and_gps(self):
         with tempfile.TemporaryDirectory() as tmp:
