@@ -117,10 +117,21 @@ int Database::userVersion() {
 }
 
 bool Database::backupBeforeMigration(int currentVersion) {
-    if (currentVersion >= 2 || !std::filesystem::exists(databasePath_)) return true;
+    if (currentVersion >= 2) return true;
     std::error_code error;
+    const bool databaseExists = std::filesystem::exists(databasePath_, error);
+    if (error) {
+        setError("Cannot inspect the existing database before migration: " + error.message());
+        return false;
+    }
+    if (!databaseExists) return true;
+
     const auto size = std::filesystem::file_size(databasePath_, error);
-    if (error || size == 0) return true;
+    if (error) {
+        setError("Cannot read the existing database size; migration was blocked.");
+        return false;
+    }
+    if (size == 0) return true;
 
     std::filesystem::path backupPath = databasePath_;
     const std::string backupStamp = timestamp();
@@ -164,6 +175,7 @@ bool Database::backupBeforeMigration(int currentVersion) {
     const int finishResult = sqlite3_backup_finish(backup);
     const int closeResult = sqlite3_close(destination);
     if (result != SQLITE_DONE || finishResult != SQLITE_OK || closeResult != SQLITE_OK) {
+        std::filesystem::remove(backupPath, error);
         setError("Pre-migration SQLite backup failed; migration was blocked.");
         return false;
     }
