@@ -1444,6 +1444,19 @@ ui=replace_once(ui,"""        answer=QMessageBox.warning(self,"Безвозвр�
 # Fix the second Pillow dimension call site in editor export (the constructor was fixed in Phase 1).
 ui=replace_once(ui,"""if right > left and bottom > top and (left or top or right < image.width() or bottom < image.height()):""",
 """if right > left and bottom > top and (left or top or right < image.width or bottom < image.height):""","editor crop dimensions are Pillow properties")
+# Make detected table regions searchable through the same OCR index.
+ui=replace_once(ui,"""                if found["codes"]:
+                    code_text="\\n".join(f"[{code.get('type','code')}] {code.get('value','')}" for code in found["codes"])
+                    found["ocr_text"]=(found.get("ocr_text","")+"\\n"+code_text).strip()
+                if found["tags"] or found["ocr_text"] or found["details"]: results.append(found)
+""","""                if found["codes"]:
+                    code_text="\\n".join(f"[{code.get('type','code')}] {code.get('value','')}" for code in found["codes"])
+                    found["ocr_text"]=(found.get("ocr_text","")+"\\n"+code_text).strip()
+                if found["tables"]:
+                    table_text="\\n".join(f"Табличная область: {box}" for box in found["tables"])
+                    found["ocr_text"]=(found.get("ocr_text","")+"\\n"+table_text).strip()
+                if found["tags"] or found["ocr_text"] or found["details"]: results.append(found)
+""","index table detections")
 # Phase 5: runtime integration checks for settings, editor, OCR, database migration, formats and fullscreen restore.
 rec=read("iep/recognition_ui.py")
 rec=replace_once(rec,'''    def _show_selected(self,row,*_):
