@@ -71,6 +71,8 @@ jobs:
 
       - name: Run unit and architecture tests
         working-directory: source/ImageExplorerProfessional
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: python -m unittest discover -s tests -v
 
       - name: Build single-file native Windows executable
