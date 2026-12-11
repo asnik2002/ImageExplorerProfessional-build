@@ -29,6 +29,7 @@ private slots:
     void scannerHonorsCancellation();
     void sqliteFts5FeatureIsAvailable();
     void databaseCreatesAndPersistsAssets();
+    void databaseOpenFailureClosesConnectionAndCanRetry();
     void databaseMigratesLegacyRowsWithoutDroppingData();
     void assetModelLoadsCatalogByKeysetPages();
     void previewCacheEvictsLeastRecentlyUsedEntry();
@@ -156,6 +157,26 @@ void NativeCoreTests::sqliteFts5FeatureIsAvailable() {
     sqlite3_free(error);
     sqlite3_close(database);
     QCOMPARE(result, SQLITE_OK);
+}
+
+void NativeCoreTests::databaseOpenFailureClosesConnectionAndCanRetry() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString databaseFile = QDir(temporary.path()).filePath(QStringLiteral("invalid.sqlite3"));
+    {
+        QFile invalid(databaseFile);
+        QVERIFY(invalid.open(QIODevice::WriteOnly));
+        QCOMPARE(invalid.write(QByteArray("not a SQLite database")), qint64(22));
+    }
+
+    Database database(std::filesystem::path(databaseFile.toStdWString()));
+    QVERIFY(!database.open());
+    QVERIFY(!database.isOpen());
+
+    QVERIFY(QFile::remove(databaseFile));
+    QVERIFY2(database.open(), database.lastError().c_str());
+    QVERIFY(database.isOpen());
+    QCOMPARE(database.userVersion(), 2);
 }
 
 void NativeCoreTests::databaseCreatesAndPersistsAssets() {

@@ -84,14 +84,25 @@ bool Database::open() {
         if (db_ != nullptr) { sqlite3_close(db_); db_ = nullptr; }
         return false;
     }
+    const auto failOpen = [this]() {
+        if (db_ != nullptr) {
+            sqlite3_close_v2(db_);
+            db_ = nullptr;
+        }
+        return false;
+    };
+
     sqlite3_busy_timeout(db_, 10000);
     if (!execute("PRAGMA foreign_keys=ON;") ||
         !execute("PRAGMA journal_mode=WAL;") ||
-        !execute("PRAGMA synchronous=NORMAL;")) return false;
+        !execute("PRAGMA synchronous=NORMAL;")) return failOpen();
 
+    lastError_.clear();
     const int currentVersion = userVersion();
-    if (!backupBeforeMigration(currentVersion)) return false;
-    return initializeSchema();
+    if (!lastError_.empty()) return failOpen();
+    if (!backupBeforeMigration(currentVersion)) return failOpen();
+    if (!initializeSchema()) return failOpen();
+    return true;
 }
 
 void Database::close() noexcept {
@@ -338,9 +349,15 @@ std::vector<AssetRecord> Database::listAssets(int offset, int limit) {
         setError(sqlite3_errmsg(db_));
         return assets;
     }
-    sqlite3_bind_int(statement, 1, std::max(1, limit));
-    sqlite3_bind_int(statement, 2, std::max(0, offset));
-    while (sqlite3_step(statement) == SQLITE_ROW) {
+    const int bindLimit = sqlite3_bind_int(statement, 1, std::max(1, limit));
+    const int bindOffset = sqlite3_bind_int(statement, 2, std::max(0, offset));
+    if (bindLimit != SQLITE_OK || bindOffset != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_));
+        sqlite3_finalize(statement);
+        return assets;
+    }
+    int stepResult = SQLITE_OK;
+    while ((stepResult = sqlite3_step(statement)) == SQLITE_ROW) {
         AssetRecord record;
         record.id = sqlite3_column_int64(statement, 0);
         record.pathUtf8 = columnText(statement, 1);
@@ -361,6 +378,7 @@ std::vector<AssetRecord> Database::listAssets(int offset, int limit) {
         record.error = columnText(statement, 16);
         assets.push_back(std::move(record));
     }
+    if (stepResult != SQLITE_DONE) setError(sqlite3_errmsg(db_));
     sqlite3_finalize(statement);
     return assets;
 }
@@ -378,9 +396,15 @@ std::vector<AssetRecord> Database::listAssetsAfterId(std::int64_t lastId, int li
         setError(sqlite3_errmsg(db_));
         return assets;
     }
-    sqlite3_bind_int64(statement, 1, std::max<std::int64_t>(0, lastId));
-    sqlite3_bind_int(statement, 2, std::max(1, limit));
-    while (sqlite3_step(statement) == SQLITE_ROW) {
+    const int bindLastId = sqlite3_bind_int64(statement, 1, std::max<std::int64_t>(0, lastId));
+    const int bindLimit = sqlite3_bind_int(statement, 2, std::max(1, limit));
+    if (bindLastId != SQLITE_OK || bindLimit != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_));
+        sqlite3_finalize(statement);
+        return assets;
+    }
+    int stepResult = SQLITE_OK;
+    while ((stepResult = sqlite3_step(statement)) == SQLITE_ROW) {
         AssetRecord record;
         record.id = sqlite3_column_int64(statement, 0);
         record.pathUtf8 = columnText(statement, 1);
@@ -388,6 +412,7 @@ std::vector<AssetRecord> Database::listAssetsAfterId(std::int64_t lastId, int li
         record.status = "ok";
         assets.push_back(std::move(record));
     }
+    if (stepResult != SQLITE_DONE) setError(sqlite3_errmsg(db_));
     sqlite3_finalize(statement);
     return assets;
 }
