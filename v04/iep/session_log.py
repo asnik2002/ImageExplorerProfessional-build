@@ -64,6 +64,11 @@ class SessionFilter(QObject):
                     for a in w.actions():self._connect(a)
             elif typ==QEvent.Type.Hide and isinstance(w,QDialog):self.journal.record("Диалог","Закрытие",w.windowTitle())
             elif typ==QEvent.Type.Shortcut and isinstance(w,QShortcut):self._record_widget(w,"Горячая клавиша")
+            elif typ==QEvent.Type.KeyPress:
+                view = w if isinstance(w, QAbstractItemView) else (w.parentWidget() if isinstance(w, QWidget) else None)
+                if isinstance(view, QAbstractItemView) and event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_PageUp, Qt.Key.Key_PageDown, Qt.Key.Key_Home, Qt.Key.Key_End, Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+                    index = view.currentIndex()
+                    self.journal.record("Выбор", _name(view), f"Клавиатурная навигация · строка {index.row()+1 if index.isValid() else '—'}")
             elif typ==QEvent.Type.MouseButtonRelease:
                 if isinstance(w,QWidget) and isinstance(w.parentWidget(),QAbstractItemView):
                     view=w.parentWidget();self.journal.record("Выбор",_name(view),"Строка/миниатюра")

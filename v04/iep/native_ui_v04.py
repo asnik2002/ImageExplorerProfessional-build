@@ -1892,6 +1892,7 @@ class MainWindow(AlbumWorkspaceMixin, MainWindowV03):
             if self._quick_source.isNull(): self._quick_source=self.preview.image.copy()
             zoom = max(10, min(1000, int(self.settings.value("default_zoom", 100))))
             self.zoom_slider.setValue(zoom)
+        self._update_album_actions()
 
     def _preview_ready(self, token: int, asset_id: int, data: bytes, error: str):
         super()._preview_ready(token, asset_id, data, error)

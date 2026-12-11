@@ -111,6 +111,17 @@ class AlbumWorkspaceQtTests(unittest.TestCase):
         self.assertIsNotNone(window.album_tree.model())
         self.assertFalse(window.album_copy_button.isEnabled())
         self.assertFalse(window.album_move_button.isEnabled())
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        before = window.journal.count()
+        QTest.keyClick(window.album_tree, Qt.Key.Key_Down)
+        self.app.processEvents()
+        self.assertGreater(window.journal.count(), before)
+        window._set_language("en")
+        self.assertEqual(window.album_tabs.tabText(0), "Albums")
+        self.assertEqual(window.album_copy_button.text(), "Copy photo here")
+        window._set_language("ru")
+        self.assertEqual(window.album_tabs.tabText(0), "Альбомы")
         window.close()
 
 

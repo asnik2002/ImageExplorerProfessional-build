@@ -1,6 +1,7 @@
 """Pure album transfer, category and perceptual-search helpers."""
 from __future__ import annotations
 
+import os
 import shutil
 from pathlib import Path
 from typing import Any
@@ -57,11 +58,10 @@ def categories_from_recognition(result: dict[str, Any]) -> tuple[str, ...]:
         categories.append("codes")
     if options.get("barcode") and any("штрихкод:" in tag for tag in tags):
         categories.append("codes")
-    receipt_terms = (
-        "кассовый чек", "приходный кассовый", "итого", "сумма к оплате",
-        "инн", "receipt", "subtotal", "total due", "tax invoice",
-    )
-    if ocr_text.strip() and any(term in text for term in receipt_terms):
+    strong_receipt_terms = ("кассовый чек", "приходный кассовый", "receipt", "tax invoice")
+    supporting_receipt_terms = ("итого", "сумма к оплате", "инн", "subtotal", "total due")
+    receipt_detected = any(term in text for term in strong_receipt_terms) or sum(term in text for term in supporting_receipt_terms) >= 2
+    if ocr_text.strip() and receipt_detected:
         categories.append("receipts")
         if "documents" not in categories:
             categories.append("documents")
@@ -122,27 +122,38 @@ def transfer_file(source: str | Path, target_folder: str | Path, move: bool = Fa
         raise NotADirectoryError(f"Папка назначения недоступна: {target_folder}")
     if move and source.resolve().parent == target_folder.resolve():
         raise ValueError("Файл уже находится в выбранной папке.")
-    target = unique_destination_path(target_folder, source.name)
     source_size = source.stat().st_size
-    try:
-        if move:
-            shutil.move(str(source), str(target))
-        else:
-            shutil.copy2(source, target)
-        if not target.is_file() or target.stat().st_size != source_size:
-            raise OSError("Файл назначения не прошёл проверку размера после операции.")
-    except Exception:
+    for _ in range(1000):
+        target = unique_destination_path(target_folder, source.name)
         try:
-            if move and target.exists() and not source.exists():
-                source.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(target), str(source))
-            elif not move and target.exists():
-                target.unlink()
-        except OSError:
-            pass
-        raise
-    return target
-
+            if move:
+                try:
+                    os.link(source, target)
+                except OSError:
+                    with source.open("rb") as input_file, target.open("xb") as output_file:
+                        shutil.copyfileobj(input_file, output_file, length=1024 * 1024)
+                    shutil.copystat(source, target)
+                source.unlink()
+            else:
+                with source.open("rb") as input_file, target.open("xb") as output_file:
+                    shutil.copyfileobj(input_file, output_file, length=1024 * 1024)
+                shutil.copystat(source, target)
+            if not target.is_file() or target.stat().st_size != source_size:
+                raise OSError("Файл назначения не прошёл проверку размера после операции.")
+            return target
+        except FileExistsError:
+            continue
+        except Exception:
+            try:
+                if move and target.exists() and not source.exists():
+                    source.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(target), str(source))
+                elif target.exists():
+                    target.unlink()
+            except OSError:
+                pass
+            raise
+    raise FileExistsError("Не удалось подобрать свободное имя файла.")
 
 def create_album_folder(parent: str | Path, name: str) -> Path:
     parent = Path(parent)

@@ -68,8 +68,16 @@ class AlbumWorkspaceMixin:
         self.search_edit.textChanged.connect(self._on_main_search_text_changed)
         self.roots_tree.itemSelectionChanged.connect(self._clear_custom_search_results)
         self.thumb_list.itemSelectionChanged.connect(self._update_album_actions)
+        saved_sizes = self.settings.value("left_album_splitter_sizes")
+        if isinstance(saved_sizes, (list, tuple)) and len(saved_sizes) == 2:
+            try:
+                self.album_splitter.setSizes([int(value) for value in saved_sizes])
+            except (TypeError, ValueError):
+                pass
+        self.album_splitter.splitterMoved.connect(lambda *_: self.settings.setValue("left_album_splitter_sizes", self.album_splitter.sizes()))
         self._update_album_actions()
         self._update_album_destination_label()
+        self._update_album_language(str(self.settings.value("language", "ru")))
         log("Интерфейс", "Открыта рабочая область альбомов и поиска")
 
     def _build_album_destination_tab(self) -> None:
@@ -280,28 +288,46 @@ class AlbumWorkspaceMixin:
         source = Path(full_asset.get("path", ""))
         target_folder = self._selected_album_directory()
         try:
+            if move and getattr(self, "_movie", None):
+                self._release_movie()
             target = transfer_file(source, target_folder, move=move)
             target_path = normalize_path(target)
             try:
                 root = self._library_root_for_destination(target)
                 stat = target.stat()
                 if move:
-                    if getattr(self, "_movie", None):
-                        self._release_movie()
-                    DB.update_asset_path(int(full_asset["id"]), target_path, root)
                     with DB.connection() as conn:
-                        conn.execute("UPDATE assets SET size=?,mtime_ns=? WHERE id=?", (stat.st_size, stat.st_mtime_ns, int(full_asset["id"])))
+                        cursor = conn.execute(
+                            "UPDATE assets SET path=?,root=?,name=?,extension=?,size=?,mtime_ns=?,status='ok',error=NULL,indexed_at=CURRENT_TIMESTAMP,last_seen=CURRENT_TIMESTAMP WHERE id=?",
+                            (target_path, root, target.name, target.suffix.lower(), stat.st_size, stat.st_mtime_ns, int(full_asset["id"])),
+                        )
+                        if cursor.rowcount != 1:
+                            raise LookupError("Запись изображения не найдена в библиотеке; перемещение отменено.")
                     self.current_asset = DB.get_asset(int(full_asset["id"]))
                 else:
                     copied = dict(full_asset)
                     copied.update({"path": target_path, "root": root, "name": target.name,
                                    "extension": target.suffix.lower(), "size": stat.st_size,
                                    "mtime_ns": stat.st_mtime_ns, "status": "ok", "error": None})
-                    new_id = DB.upsert_asset(copied)
                     annotation = DB.get_annotation(int(full_asset["id"]))
-                    DB.set_annotation(new_id, favorite=annotation.get("favorite", False),
-                                      rating=annotation.get("rating"), color_label=annotation.get("color_label", ""),
-                                      tags=annotation.get("tags", []), albums=annotation.get("albums", []))
+                    fields = ["path", "root", "name", "extension", "size", "mtime_ns", "width", "height",
+                              "format", "mode", "frames", "bit_depth", "sha256", "phash", "dhash",
+                              "metadata_json", "status", "error"]
+                    values = [copied.get(key) for key in fields]
+                    with DB.connection() as conn:
+                        conn.execute(
+                            f"INSERT INTO assets ({','.join(fields)}) VALUES ({','.join(['?'] * len(fields))}) "
+                            f"ON CONFLICT(path) DO UPDATE SET {','.join(f'{key}=excluded.{key}' for key in fields if key != 'path')}, indexed_at=CURRENT_TIMESTAMP,last_seen=CURRENT_TIMESTAMP",
+                            values,
+                        )
+                        new_id = int(conn.execute("SELECT id FROM assets WHERE path=?", (target_path,)).fetchone()[0])
+                        conn.execute(
+                            "INSERT INTO asset_annotations (asset_id,favorite,rating,color_label,tags_json,albums_json,updated_at) VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP) "
+                            "ON CONFLICT(asset_id) DO UPDATE SET favorite=excluded.favorite,rating=excluded.rating,color_label=excluded.color_label,tags_json=excluded.tags_json,albums_json=excluded.albums_json,updated_at=CURRENT_TIMESTAMP",
+                            (new_id, int(bool(annotation.get("favorite", False))), annotation.get("rating"),
+                             str(annotation.get("color_label", "")), json.dumps(annotation.get("tags", []), ensure_ascii=False),
+                             json.dumps(annotation.get("albums", []), ensure_ascii=False)),
+                        )
             except Exception:
                 try:
                     if move and target.exists() and not source.exists():
@@ -327,6 +353,8 @@ class AlbumWorkspaceMixin:
             self.status_label.setText(f"Изображение {action} в альбом: {target}")
             self._update_album_actions()
         except Exception as exc:
+            if move and source.exists() and full_asset:
+                self._show_asset(full_asset)
             log("Ошибка", "Операция с альбомом", f"{source} -> {target_folder}: {exc}")
             QMessageBox.critical(self, "Ошибка операции с альбомом", str(exc))
 
