@@ -69,5 +69,5 @@ class FormatTests(unittest.TestCase):
  def test_psd_layer_import(self):
     from psd_tools import PSDImage
     with tempfile.TemporaryDirectory() as tmp:
-        p=Path(tmp)/"a.psd";psd=PSDImage.new("RGB",(32,32));psd.create_pixel_layer(Image.new("RGBA",(16,16),"red"),name="Test");psd.save(p)
-        size,layers=load_layers(p);self.assertEqual(size,(32,32));self.assertEqual(len(layers),1);self.assertEqual(layers[0].name,"Test")
+        p=Path(tmp)/"a.psd";psd=PSDImage.new("RGB",(32,32));psd.create_pixel_layer(Image.new("RGBA",(16,16),"red"),name="Test");hidden=psd.create_pixel_layer(Image.new("RGBA",(16,16),"blue"),name="Hidden");hidden.visible=False;psd.save(p)
+        size,layers=load_layers(p);self.assertEqual(size,(32,32));self.assertEqual(len(layers),2);layer=next(x for x in layers if x.name=="Hidden");self.assertFalse(layer.visible);self.assertEqual(layer.image.getpixel((0,0)),(0,0,255,255))

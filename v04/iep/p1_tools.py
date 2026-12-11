@@ -137,7 +137,7 @@ def process_batch(
             if options.get("max_kb"):
                 if any((width,height,rotate,watermark,options.get("flip_h"),options.get("flip_v"),options.get("autocontrast"),options.get("grayscale"))):
                     raise ValueError("Для целевого размера отключите дополнительные геометрические/цветовые операции.")
-                candidate=compression_candidate(source,actual_fmt,quality,options["max_kb"],100,options.get("allow_resize",False),options.get("lossless",False))
+                candidate=compression_candidate(source,actual_fmt,quality,options["max_kb"],100,options.get("allow_resize",False),options.get("lossless",False),options.get("preserve_exif",True),options.get("keep_frames",True))
                 if not candidate["meets_target"]:raise ValueError("Не удалось уложиться в заданный размер без изменения ограничений качества.")
                 data=candidate["data"]
             else:

@@ -83,14 +83,14 @@ def encode_frames(source, fmt, transform=lambda x:x, quality=92, preserve=True, 
                 if getattr(check,"n_frames",1)!=count: raise ValueError("Кодировщик объединил/потерял кадры; результат не сохранён.")
         return data,frames[0].size,count,fmt
 
-def compression_candidate(source,fmt,quality=92,max_kb=0,scale=100,allow_resize=False,lossless=False):
+def compression_candidate(source,fmt,quality=92,max_kb=0,scale=100,allow_resize=False,lossless=False,preserve=True,keep_frames=True):
     fmt=fmt.upper(); cap=int(max_kb)*1024
     if lossless and fmt not in ("PNG","WEBP"):raise ValueError("Без потерь доступно для PNG или WebP.")
     def generate(q,s):
         def transform(im):
             if s==100:return im
             return im.resize((max(1,round(im.width*s/100)),max(1,round(im.height*s/100))),Image.Resampling.LANCZOS)
-        return encode_frames(source,fmt,transform,q,True,True,lossless)
+        return encode_frames(source,fmt,transform,q,preserve,keep_frames,lossless)
     scales=[scale]
     if allow_resize and cap: scales.extend(x for x in (90,80,70,60,50,40,30,20,10) if x<scale)
     best=None
@@ -100,7 +100,12 @@ def compression_candidate(source,fmt,quality=92,max_kb=0,scale=100,allow_resize=
             data,size,n,actual=generate(q,s)
             candidate=dict(data=data,bytes=len(data),size=size,frames=n,format=actual,quality=q,scale=s,meets_target=not cap or len(data)<=cap)
             if best is None or len(data)<best["bytes"]:best=candidate
-            if candidate["meets_target"]:return candidate
+            if candidate["meets_target"]:
+                if cap and not lossless and q<quality and fmt in ("JPEG","WEBP","AVIF","HEIF"):
+                    for fine in range(min(quality,q+4),q,-1):
+                        raw,dims,frames,form=generate(fine,s)
+                        if len(raw)<=cap:return dict(data=raw,bytes=len(raw),size=dims,frames=frames,format=form,quality=fine,scale=s,meets_target=True)
+                return candidate
     return best
 
 def write_new(path,data):
@@ -154,7 +159,7 @@ def load_layers(path):
         from psd_tools import PSDImage
         psd=PSDImage.open(path); size=psd.size; _guard(size); layers=[]; total=0
         for item in reversed(list(psd)):
-            im=item.composite()
+            im=item.topil() if getattr(item,"kind","")=="pixel" else item.composite(layer_filter=lambda child:True)
             if im is None: continue
             _guard(im.size); total+=im.width*im.height
             if total>80_000_000:raise ValueError("Слишком много пикселей слоёв")
