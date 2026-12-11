@@ -834,6 +834,7 @@ class BatchProcessingDialog(QDialog):
         }
         self.settings.setValue("batch_output_dir", output)
         self.start_button.setEnabled(False)
+        self.progress_bar.setValue(0)
         self.worker = BatchWorker(self.paths, output, options)
         self.worker.progress.connect(self._progress)
         self.worker.finished_result.connect(self._done)
@@ -867,7 +868,10 @@ class BatchProcessingDialog(QDialog):
     def closeEvent(self, event):
         if self.worker and self.worker.isRunning():
             self.worker.cancel()
-            self.worker.wait(3000)
+            if not self.worker.wait(10000):
+                self.status.setText("Обработка ещё завершается. Подождите окончания текущего файла.")
+                event.ignore()
+                return
         event.accept()
 
 
@@ -936,9 +940,9 @@ class CompareGraphicsView(QGraphicsView):
 
     def wheelEvent(self, event):
         if event.angleDelta().y() > 0:
-            self.owner.zoom_by(1.15)
+            self.owner.zoom_by(1.15, self)
         else:
-            self.owner.zoom_by(1 / 1.15)
+            self.owner.zoom_by(1 / 1.15, self)
         event.accept()
 
 
@@ -1008,9 +1012,9 @@ class CompareFourDialog(QDialog):
         for view in self.views:
             view.fitInView(view.scene().sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
 
-    def zoom_by(self, factor: float):
+    def zoom_by(self, factor: float, source=None):
         if not self.sync_zoom.isChecked():
-            targets = [self.views[0]]
+            targets = [source or self.views[0]]
         else:
             targets = self.views
         for view in targets:
