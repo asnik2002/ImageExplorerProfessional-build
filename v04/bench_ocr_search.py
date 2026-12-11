@@ -11,6 +11,26 @@ from pathlib import Path
 from iep.db import Database
 
 
+def _measure(db: Database, query: str, repeats: int, use_fts: bool) -> tuple[list[float], int]:
+    previous = db._fts_available
+    db._fts_available = bool(use_fts and previous)
+    samples = []
+    found = []
+    try:
+        for _ in range(max(5, int(repeats))):
+            started = time.perf_counter()
+            found = db.search_ocr(query, limit=5000)
+            samples.append((time.perf_counter() - started) * 1000)
+    finally:
+        db._fts_available = previous
+    return samples, len(found)
+
+
+def _percentile95(samples: list[float]) -> float:
+    ordered = sorted(samples)
+    return ordered[min(len(ordered) - 1, max(0, int((len(ordered) * 0.95 + 0.999999)) - 1))]
+
+
 def run_benchmark(count: int = 10_000, repeats: int = 25) -> dict:
     with tempfile.TemporaryDirectory(prefix="iep-ocr-bench-") as tmp:
         db = Database(Path(tmp) / "benchmark.sqlite3")
@@ -34,24 +54,23 @@ def run_benchmark(count: int = 10_000, repeats: int = 25) -> dict:
                 "INSERT INTO recognition_results(asset_id,source_mtime_ns,engine,language,options_json,text,metrics_json) VALUES(?,?,?,?,?,?,?)",
                 rows,
             )
-        samples = []
-        found = []
-        for _ in range(max(5, int(repeats))):
-            started = time.perf_counter()
-            result = db.search_ocr("invoice needle", limit=5000)
-            samples.append((time.perf_counter() - started) * 1000)
-            found = result
-        ordered = sorted(samples)
-        p95 = ordered[min(len(ordered) - 1, int(len(ordered) * 0.95))]
+        fts_samples, fts_count = _measure(db, "invoice needle", repeats, use_fts=True)
+        like_samples, like_count = _measure(db, "invoice needle", repeats, use_fts=False)
+        fts_median = statistics.median(fts_samples)
+        like_median = statistics.median(like_samples)
         return {
             "benchmark": "IEP local OCR search",
             "catalogue_rows": int(count),
             "query": "invoice needle",
             "fts5_available": bool(db._fts_available),
-            "result_count": len(found),
-            "repeats": len(samples),
-            "median_ms": round(statistics.median(samples), 3),
-            "p95_ms": round(p95, 3),
+            "fts_result_count": fts_count,
+            "like_result_count": like_count,
+            "repeats_per_mode": len(fts_samples),
+            "fts_median_ms": round(fts_median, 3),
+            "fts_p95_ms": round(_percentile95(fts_samples), 3),
+            "like_median_ms": round(like_median, 3),
+            "like_p95_ms": round(_percentile95(like_samples), 3),
+            "like_to_fts_speedup": round(like_median / fts_median, 2) if db._fts_available and fts_median > 0 else None,
             "sqlite_version": sqlite3.sqlite_version,
         }
 
