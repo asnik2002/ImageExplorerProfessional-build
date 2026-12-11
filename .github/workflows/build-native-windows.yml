@@ -134,9 +134,24 @@ jobs:
         shell: pwsh
         run: |
           $sourceRoot = (Resolve-Path 'source/ImageExplorerProfessional').Path
-          $excluded = @('build','dist','__pycache__','.pytest_cache')
-          $sourceItems = Get-ChildItem -LiteralPath $sourceRoot -Force | Where-Object { $_.Name -notin $excluded }
-          Compress-Archive -Path $sourceItems.FullName -DestinationPath 'IEP_0.4.0_NATIVE_SOURCE.zip' -Force
+          $staging = Join-Path $env:RUNNER_TEMP 'iep040-clean-source'
+          if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }
+          New-Item -ItemType Directory -Path $staging | Out-Null
+          $files = Get-ChildItem -LiteralPath $sourceRoot -Recurse -File -Force | Where-Object {
+            $relative = $_.FullName.Substring($sourceRoot.Length).TrimStart('\','/')
+            $parts = $relative -split '[\\/]'
+            ($parts -notcontains 'build') -and ($parts -notcontains 'dist') -and
+            ($parts -notcontains 'data') -and ($parts -notcontains '__pycache__') -and
+            ($parts -notcontains '.pytest_cache') -and ($parts -notcontains '.git') -and
+            ($_.Extension -ne '.pyc') -and ($_.Extension -ne '.sqlite3')
+          }
+          foreach ($file in $files) {
+            $relative = $file.FullName.Substring($sourceRoot.Length).TrimStart('\','/')
+            $destination = Join-Path $staging $relative
+            New-Item -ItemType Directory -Force -Path (Split-Path $destination) | Out-Null
+            Copy-Item -LiteralPath $file.FullName -Destination $destination -Force
+          }
+          Compress-Archive -Path (Join-Path $staging '*') -DestinationPath 'IEP_0.4.0_NATIVE_SOURCE.zip' -Force
           $hash = (Get-FileHash 'IEP_0.4.0_NATIVE_SOURCE.zip' -Algorithm SHA256).Hash.ToLower()
           "$hash  IEP_0.4.0_NATIVE_SOURCE.zip" | Set-Content 'IEP_0.4.0_NATIVE_SOURCE_SHA256.txt'
 
