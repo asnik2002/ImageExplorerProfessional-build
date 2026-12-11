@@ -175,7 +175,7 @@ pub unsafe extern "C" fn benchmark_scan(root: *const u16, out: *mut c_char, out_
     let pass = ctx.files == 10000 && rows == 10000 && duplicate_groups == 1000 &&
                ctx.pixels == 40000 && ctx.errors == 0;
     let text = format!(
-        "language=Rust;files={};rows={};duplicate_groups={};pixels={};elapsed_ms={};errors={};status={}",
+        "language=Rust;files={};rows={};duplicate_groups={};source_pixels={};elapsed_ms={};errors={};status={}",
         ctx.files, rows, duplicate_groups, ctx.pixels, elapsed, ctx.errors,
         if pass { "PASS" } else { "FAIL" }
     );
