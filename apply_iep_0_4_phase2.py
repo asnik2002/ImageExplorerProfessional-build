@@ -1531,6 +1531,15 @@ class Phase5P0Tests(unittest.TestCase):
    self.assertEqual(hashlib.sha256(src.read_bytes()).hexdigest(),before)
    self.assertEqual(Image.open(target).size,(48,32))
    dialog.close()
+ def test_editor_exports_jpeg_and_tiff_aliases(self):
+  with tempfile.TemporaryDirectory() as d:
+   src=Path(d)/"source.png"; Image.new("RGB",(32,24),(30,80,130)).save(src)
+   dialog=ImageEditDialog({"path":str(src),"name":src.name})
+   jpg=Path(d)/"edited.jpg"; tif=Path(d)/"edited.tif"
+   dialog.export_image(jpg,"JPG",88); dialog.export_image(tif,"TIF",90)
+   self.assertEqual(Image.open(jpg).format,"JPEG")
+   self.assertEqual(Image.open(tif).format,"TIFF")
+   dialog.close()
  def test_ocr_engine_integration_with_mocked_tesseract(self):
   with tempfile.TemporaryDirectory() as d:
    path=Path(d)/"ocr.png"; Image.new("RGB",(100,50),"white").save(path)
