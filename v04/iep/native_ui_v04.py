@@ -200,6 +200,7 @@ class RecognitionResultsDialog(QDialog):
         buttons = QHBoxLayout()
         for title, callback in [
             ("Копировать весь текст", self.copy_all),
+            ("Копировать выделенный фрагмент", self.copy_selected),
             ("Сохранить TXT", self.save_txt),
             ("Сохранить CSV", self.save_csv),
             ("Сохранить JSON", self.save_json),
@@ -219,6 +220,7 @@ class RecognitionResultsDialog(QDialog):
                 str(metrics.get("words", 0)),
                 str(metrics.get("lines", 0)),
                 f"{metrics.get('mean_confidence', 0):.1f}%",
+                ", ".join(result.get("tags", [])),
             ])
             item.setData(0, Qt.ItemDataRole.UserRole, result)
             self.file_list.addTopLevelItem(item)
@@ -250,6 +252,12 @@ class RecognitionResultsDialog(QDialog):
 
     def copy_all(self):
         QApplication.clipboard().setText(self.text.toPlainText())
+
+    def copy_selected(self):
+        if self.text.textCursor().hasSelection():
+            self.text.copy()
+        else:
+            QMessageBox.information(self, APP_NAME, "Сначала выделите фрагмент текста.")
 
     def save_txt(self):
         path, _ = QFileDialog.getSaveFileName(self, "Сохранить распознанный текст", "ocr-result.txt", "Text (*.txt)")
@@ -856,6 +864,33 @@ class MainWindow(MainWindowV03):
             f"добавлено {result.get('indexed', 0)}, пропущено {result.get('skipped', 0)}, "
             f"ошибок {result.get('errors', 0)}. Показана вся библиотека."
         )
+
+    def choose_folder(self):
+        start = self.current_root or str(Path.home())
+        folder = QFileDialog.getExistingDirectory(self, "Выберите папку с изображениями", start)
+        if not folder:
+            return
+        self._add_root(folder)
+        auto_scan = str(self.settings.value("auto_scan_on_add", "true")).lower() in ("1", "true", "yes")
+        if auto_scan:
+            self.start_scan(folder)
+        else:
+            self.status_label.setText("Папка добавлена в библиотеку. Сканирование можно запустить вручную.")
+
+    def _show_asset(self, asset: dict[str, Any]):
+        super()._show_asset(asset)
+        if not self.preview.image.isNull():
+            zoom = max(10, min(500, int(self.settings.value("default_zoom", 100))))
+            self.zoom_slider.setValue(zoom)
+
+    def _preview_ready(self, token: int, asset_id: int, data: bytes, error: str):
+        super()._preview_ready(token, asset_id, data, error)
+        if token == self._preview_token and data:
+            zoom = max(10, min(500, int(self.settings.value("default_zoom", 100))))
+            self.zoom_slider.setValue(zoom)
+            cache_limit = max(2, min(100, int(self.settings.value("preview_cache_size", 12))))
+            while len(self._preview_cache) > cache_limit:
+                self._preview_cache.popitem(last=False)
 
     def show_all_images(self):
         self.current_root = ""
