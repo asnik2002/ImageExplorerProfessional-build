@@ -166,7 +166,8 @@ void NativeCoreTests::databaseOpenFailureClosesConnectionAndCanRetry() {
     {
         QFile invalid(databaseFile);
         QVERIFY(invalid.open(QIODevice::WriteOnly));
-        QCOMPARE(invalid.write(QByteArray("not a SQLite database")), qint64(22));
+        const QByteArray invalidContent("not a SQLite database");
+        QCOMPARE(invalid.write(invalidContent), qint64(invalidContent.size()));
     }
 
     Database database(std::filesystem::path(databaseFile.toStdWString()));

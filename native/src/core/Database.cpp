@@ -122,7 +122,9 @@ int Database::userVersion() {
         return 0;
     }
     int version = 0;
-    if (sqlite3_step(statement) == SQLITE_ROW) version = sqlite3_column_int(statement, 0);
+    const int stepResult = sqlite3_step(statement);
+    if (stepResult == SQLITE_ROW) version = sqlite3_column_int(statement, 0);
+    else setError(sqlite3_errmsg(db_));
     sqlite3_finalize(statement);
     return version;
 }
@@ -427,7 +429,9 @@ std::int64_t Database::assetCount() {
         return 0;
     }
     std::int64_t count = 0;
-    if (sqlite3_step(statement) == SQLITE_ROW) count = sqlite3_column_int64(statement, 0);
+    const int stepResult = sqlite3_step(statement);
+    if (stepResult == SQLITE_ROW) count = sqlite3_column_int64(statement, 0);
+    else setError(sqlite3_errmsg(db_));
     sqlite3_finalize(statement);
     return count;
 }
