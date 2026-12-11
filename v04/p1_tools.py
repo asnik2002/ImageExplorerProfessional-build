@@ -136,9 +136,10 @@ def process_batch(
             safe_name = "".join(ch for ch in name if ch not in '<>:"/\\|?*').strip(" .") or f"image_{index}"
             target = _unique_target(output, safe_name, suffix)
             save_kwargs = {}
-            if save_format == "JPEG":
+            if save_format == "JPEG" or suffix.lower() in (".jpg", ".jpeg"):
                 image = image.convert("RGB")
-                save_kwargs["quality"] = quality
+                if fmt in ("JPEG", "JPG"):
+                    save_kwargs["quality"] = quality
             elif save_format == "WEBP":
                 save_kwargs["quality"] = quality
             if options.get("preserve_exif") and exif and suffix.lower() in (".jpg", ".jpeg", ".tif", ".tiff", ".webp"):
