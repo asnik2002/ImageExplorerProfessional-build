@@ -1325,7 +1325,117 @@ new_preview="""                    if token==self._preview_token:
 if old_preview in ui: ui=ui.replace(old_preview,new_preview,1)
 write("iep/native_ui_v03.py",ui)
 
+# Local QR and barcode detection through OpenCV, sharing the same recognition worker/results UI.
+ui=replace_once(ui,'''                path = Path(asset["path"]); found = {"id": asset.get("id"), "path": str(path), "name": path.name, "tags": [], "ocr_text": "", "details": []}''',
+'''                path = Path(asset["path"]); found = {"id": asset.get("id"), "path": str(path), "name": path.name, "tags": [], "ocr_text": "", "details": [], "codes": []}''',"recognition codes field")
+ui=replace_once(ui,'''                    if self.options.get("faces") or self.options.get("people") or self.options.get("documents"):''',
+'''                    if self.options.get("faces") or self.options.get("people") or self.options.get("documents") or self.options.get("qr") or self.options.get("barcode"):''',"QR barcode worker gate")
+ui=replace_once(ui,'''                            gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+                            if self.options.get("faces")''',
+'''                            gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+                            if self.options.get("qr"):
+                                try:
+                                    detector=cv2.QRCodeDetector()
+                                    decoded,points,_straight=detector.detectAndDecode(image)
+                                    if decoded:
+                                        found["codes"].append({"type":"QR","value":decoded,"points":points.tolist() if hasattr(points,"tolist") else []})
+                                    else:
+                                        multi=detector.detectAndDecodeMulti(image)
+                                        if multi and multi[0]:
+                                            for value in multi[1]:
+                                                if value: found["codes"].append({"type":"QR","value":str(value),"points":[]})
+                                    if found["codes"]: found["tags"].append(f"QR-коды: {len(found['codes'])}")
+                                except Exception as exc: found["details"].append(f"QR: {exc}")
+                            if self.options.get("barcode"):
+                                try:
+                                    detector_factory=getattr(cv2,"barcode_BarcodeDetector",None)
+                                    if detector_factory is None:
+                                        found["details"].append("Декодер штрихкодов недоступен в установленной сборке OpenCV.")
+                                    else:
+                                        decoded=detector_factory().detectAndDecodeWithType(image)
+                                        if decoded and len(decoded)>=4 and decoded[0]:
+                                            values=decoded[1] or []; types=decoded[2] or []; points=decoded[3]
+                                            for n,value in enumerate(values):
+                                                if value:
+                                                    kind=str(types[n]) if n<len(types) else "barcode"
+                                                    found["codes"].append({"type":kind,"value":str(value),"points":[]})
+                                            if values: found["tags"].append(f"Штрихкоды: {len(values)}")
+                                except Exception as exc: found["details"].append(f"Штрихкод: {exc}")
+                            if self.options.get("faces")''',"QR barcode detection")
+ui=replace_once(ui,'''                if found["tags"] or found["ocr_text"] or found["details"]: results.append(found)''',
+'''                if found["codes"]:
+                    code_text="\\n".join(f"[{code.get('type','code')}] {code.get('value','')}" for code in found["codes"])
+                    found["ocr_text"]=(found.get("ocr_text","")+"\\n"+code_text).strip()
+                if found["tags"] or found["ocr_text"] or found["details"]: results.append(found)''',"include code values in searchable text")
+ui=replace_once(ui,'''        ocr=QCheckBox("Распознавать текст (OCR, Tesseract)"); faces=QCheckBox("Обнаруживать лица"); people=QCheckBox("Обнаруживать людей"); docs=QCheckBox("Обнаруживать документы / листы")
+        for cb in (ocr,faces,people,docs): root.addWidget(cb)''',
+'''        ocr=QCheckBox("Распознавать текст (OCR, Tesseract)"); faces=QCheckBox("Обнаруживать лица"); people=QCheckBox("Обнаруживать людей"); docs=QCheckBox("Обнаруживать документы / листы")
+        qr=QCheckBox("Распознавать QR-коды"); barcode=QCheckBox("Распознавать штрихкоды (если поддерживается OpenCV)")
+        for cb in (ocr,faces,people,docs,qr,barcode): root.addWidget(cb)''',"recognition dialog QR options")
+ui=replace_once(ui,'''        if not any(x.isChecked() for x in (ocr,faces,people,docs)): QMessageBox.information(self,APP_NAME,"Выберите хотя бы один вид распознавания."); return''',
+'''        if not any(x.isChecked() for x in (ocr,faces,people,docs,qr,barcode)): QMessageBox.information(self,APP_NAME,"Выберите хотя бы один вид распознавания."); return''',"recognition validation")
+ui=replace_once(ui,'''        options={"ocr":ocr.isChecked(),"faces":faces.isChecked(),"people":people.isChecked(),"documents":docs.isChecked(),"ocr_lang":lang.currentText(),"psm":int(psm.currentText()),"confidence":conf.value(),"min_neighbors":neighbors.value()}''',
+'''        options={"ocr":ocr.isChecked(),"faces":faces.isChecked(),"people":people.isChecked(),"documents":docs.isChecked(),"qr":qr.isChecked(),"barcode":barcode.isChecked(),"ocr_lang":lang.currentText(),"psm":int(psm.currentText()),"confidence":conf.value(),"min_neighbors":neighbors.value()}''',"recognition options QR")
+
+rec=read("iep/recognition_ui.py")
+rec=replace_once(rec,'''        for word in data.get("words",[]):
+            rows.append([result.get("name",""),result.get("path",""),word.get("text",""),word.get("confidence",0),
+                         word.get("left",0),word.get("top",0),word.get("width",0),word.get("height",0)])''',
+'''        for word in data.get("words",[]):
+            rows.append([result.get("name",""),result.get("path",""),word.get("text",""),word.get("confidence",0),
+                         word.get("left",0),word.get("top",0),word.get("width",0),word.get("height",0)])
+        for code in result.get("codes",[]):
+            rows.append([result.get("name",""),result.get("path",""),f"[{code.get('type','code')}] {code.get('value','')}",100,0,0,0,0])''',"export QR barcode values")
+rec=replace_once(rec,'''        self.table=QTableWidget(len(results),4); self.table.setHorizontalHeaderLabels(["Изображение","Слов","Средняя уверенность","Путь"])''',
+'''        self.table=QTableWidget(len(results),5); self.table.setHorizontalHeaderLabels(["Изображение","Слов","Средняя уверенность","QR/штрихкоды","Путь"])''',"OCR result code column")
+rec=replace_once(rec,'''        self.table.horizontalHeader().setSectionResizeMode(3,QHeaderView.ResizeMode.Stretch)
+        for i,result in enumerate(results):
+            data=result.get("ocr_data") or {}
+            values=[result.get("name",""),str(data.get("word_count",0)),f"{data.get('mean_confidence',0):.1f}%",result.get("path","")]''',
+'''        self.table.horizontalHeader().setSectionResizeMode(3,QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(4,QHeaderView.ResizeMode.Stretch)
+        for i,result in enumerate(results):
+            data=result.get("ocr_data") or {}
+            code_text="; ".join(f"{c.get('type','code')}: {c.get('value','')}" for c in result.get("codes",[]))
+            values=[result.get("name",""),str(data.get("word_count",0)),f"{data.get('mean_confidence',0):.1f}%",code_text,result.get("path","")]''',"OCR result code values")
+rec=replace_once(rec,'''    def _show_selected(self,row,*_):
+        if 0<=row<len(self.results): self.detail.setPlainText(self.results[row].get("ocr_text",""))''',
+'''    def _show_selected(self,row,*_):
+        if 0<=row<len(self.results):
+            result=self.results[row]; text=result.get("ocr_text","")
+            codes=result.get("codes",[])
+            if codes: text += "\\n\\nДекодированные коды:\\n" + "\\n".join(f"{c.get('type','code')}: {c.get('value','')}" for c in codes)
+            self.detail.setPlainText(text)''',"OCR result details codes")
+rec=replace_once(rec,'''        QApplication.clipboard().setText("\\n\\n".join(f"{r.get('name','')}\\n{r.get('ocr_text','')}" for r in self.results))''',
+'''        QApplication.clipboard().setText("\\n\\n".join(f"{r.get('name','')}\\n{r.get('ocr_text','')}" for r in self.results))''',"copy recognized text")
+write("iep/recognition_ui.py",rec)
+write("iep/native_ui_v03.py",ui)
+
 # P0 context-menu and data-integrity tests.
+tests4=r'''from pathlib import Path
+import ast, unittest
+ROOT=Path(__file__).resolve().parents[1]
+UI=(ROOT/"iep"/"native_ui_v03.py").read_text(encoding="utf-8")
+REC=(ROOT/"iep"/"recognition_ui.py").read_text(encoding="utf-8")
+class Phase4P0Tests(unittest.TestCase):
+ def test_qr_and_barcode_are_exposed_in_ui(self):
+  for token in ("Распознавать QR-коды","Распознавать штрихкоды","detectAndDecode","detectAndDecodeWithType"):
+   self.assertIn(token,UI)
+ def test_codes_persist_in_searchable_text_and_results(self):
+  self.assertIn('found["codes"]',UI); self.assertIn("Декодированные коды",REC)
+  self.assertIn("QR/штрихкоды",REC); self.assertIn("export QR",REC) if "export QR" in REC else self.assertIn("result.get('codes',[])",REC)
+ def test_slideshow_has_stop_skip_and_shuffle_exhaustion(self):
+  self.assertIn("Остановить",UI); self.assertIn("Следующее изображение",UI)
+  self.assertIn("if not choices: self.stop_slideshow(); return",UI)
+  self.assertIn("_slideshow_seen",UI)
+ def test_consecutive_broken_images_stop(self):
+  self.assertIn("self._skip_broken_slideshow()",UI)
+  self.assertIn("self._slideshow_skip_attempts>=max(1,len(self._slideshow_assets))",UI)
+ def test_phase4_sources_parse(self):
+  ast.parse(UI); ast.parse(REC)
+if __name__=="__main__": unittest.main(verbosity=2)
+'''
+write("tests/test_phase4_p0.py",tests4)
 tests3=r'''from pathlib import Path
 import ast, tempfile, unittest
 from iep.db import Database
@@ -1470,6 +1580,6 @@ Manual/target checks still required: Tesseract installation and language packs; 
 """
 write("QA_REPORT_RU.md",qa)
 
-for p in [root/"iep"/"native_ui_v03.py",root/"iep"/"db.py",root/"iep"/"scanner.py",root/"iep"/"ocr_engine.py",root/"iep"/"recognition_ui.py",root/"iep"/"settings_dialog.py",root/"iep"/"help_system.py",root/"tests"/"test_phase2_p0.py",root/"tests"/"test_phase3_p0.py"]:
+for p in [root/"iep"/"native_ui_v03.py",root/"iep"/"db.py",root/"iep"/"scanner.py",root/"iep"/"ocr_engine.py",root/"iep"/"recognition_ui.py",root/"iep"/"settings_dialog.py",root/"iep"/"help_system.py",root/"tests"/"test_phase2_p0.py",root/"tests"/"test_phase3_p0.py",root/"tests"/"test_phase4_p0.py"]:
     ast.parse(p.read_text(encoding="utf-8"))
 print("IEP 0.4.0 Phase 2 P0 patch applied")
