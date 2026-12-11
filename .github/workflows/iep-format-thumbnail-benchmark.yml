@@ -100,7 +100,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force build | Out-Null
-          $common = @('/nologo','/O2','/MT','/W4','/DWIN32_LEAN_AND_MEAN','/DUNICODE','/D_UNICODE','/DNOMINMAX','/D_CRT_SECURE_NO_WARNINGS','/Inative-benchmark/phase2')
+          $common = @('/nologo','/O2','/MT','/W4','/DUNICODE','/D_UNICODE','/DNOMINMAX','/D_CRT_SECURE_NO_WARNINGS','/Inative-benchmark/phase2')
           $consoleHost = 'native-benchmark/phase2/thumb_main.c'
           $wic = 'native-benchmark/phase2/wic_thumbnail.c'
           $gui = 'native-benchmark/phase2/thumbnail_gui_host.c'
