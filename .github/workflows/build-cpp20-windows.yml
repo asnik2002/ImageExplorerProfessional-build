@@ -1,0 +1,154 @@
+name: Build C++20 Native Windows — IEP 0.4.6
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - cpp20-migration-0.4.6
+    paths:
+      - 'native/**'
+      - '.github/workflows/build-cpp20-windows.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-native:
+    name: C++20 / Qt 6 / MSVC 2022 / x64
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout migration branch
+        uses: actions/checkout@v4
+
+      - name: Configure MSVC x64
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install Qt 6.8.3 for MSVC 2022
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          host: 'windows'
+          target: 'desktop'
+          arch: 'win64_msvc2022_64'
+          cache: true
+
+      - name: Bootstrap pinned vcpkg baseline
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:VCPKG_ROOT = Join-Path $env:RUNNER_TEMP 'vcpkg'
+          git clone https://github.com/microsoft/vcpkg.git $env:VCPKG_ROOT
+          git -C $env:VCPKG_ROOT checkout dc0f219e397cea305777b0f86782fbcdb7ac8850
+          & (Join-Path $env:VCPKG_ROOT 'bootstrap-vcpkg.bat') -disableMetrics
+          if ($LASTEXITCODE -ne 0) { throw 'vcpkg bootstrap failed.' }
+          & (Join-Path $env:VCPKG_ROOT 'vcpkg.exe') install --triplet x64-windows-static-md --x-manifest-root=native
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned vcpkg dependencies failed to install.' }
+          "VCPKG_ROOT=$env:VCPKG_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Configure CMake
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (!(Test-Path $env:QT_ROOT_DIR)) { throw "Qt root was not set by install-qt-action: $env:QT_ROOT_DIR" }
+          cmake -S native -B build/native -G "Visual Studio 17 2022" -A x64 -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" -DIEP_BUILD_TESTS=ON
+          if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed.' }
+
+      - name: Build C++20 Release
+        run: cmake --build build/native --config Release --parallel
+
+      - name: Run native regression tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ctest --test-dir build/native -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw 'Native C++20 tests failed.' }
+
+      - name: Deploy Qt runtime and package native application
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path 'build/native/Release/ImageExplorerProfessional.exe').Path
+          $stage = Join-Path $env:GITHUB_WORKSPACE 'dist/native'
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item $exe (Join-Path $stage 'ImageExplorerProfessional.exe') -Force
+          $deploy = Join-Path $env:QT_ROOT_DIR 'bin/windeployqt.exe'
+          if (!(Test-Path $deploy)) { throw "windeployqt not found: $deploy" }
+          & $deploy --release --no-translations --compiler-runtime --dir $stage (Join-Path $stage 'ImageExplorerProfessional.exe')
+          if ($LASTEXITCODE -ne 0) { throw 'windeployqt deployment failed.' }
+
+      - name: Smoke test the actual native Qt EXE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path 'dist/native/ImageExplorerProfessional.exe').Path
+          $env:IEP_DATA_DIR = Join-Path $env:RUNNER_TEMP 'iep-cpp20-smoke-data'
+          $env:IEP_SMOKE_MARKER = Join-Path $env:RUNNER_TEMP 'iep-cpp20-smoke.txt'
+          $env:IEP_SMOKE_ERROR = Join-Path $env:RUNNER_TEMP 'iep-cpp20-smoke-error.txt'
+          Remove-Item $env:IEP_SMOKE_MARKER -ErrorAction SilentlyContinue
+          Remove-Item $env:IEP_SMOKE_ERROR -ErrorAction SilentlyContinue
+          $proc = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -PassThru
+          try {
+            if (!$proc.WaitForExit(60000)) {
+              Stop-Process -Id $proc.Id -Force
+              throw 'Native Qt smoke test timed out.'
+            }
+            $proc.Refresh()
+            if ($proc.ExitCode -ne 0) {
+              if (Test-Path $env:IEP_SMOKE_ERROR) { Get-Content $env:IEP_SMOKE_ERROR -Raw | Write-Host }
+              throw "Native EXE returned exit code $($proc.ExitCode)"
+            }
+            if (!(Test-Path $env:IEP_SMOKE_MARKER)) {
+              if (Test-Path $env:IEP_SMOKE_ERROR) { Get-Content $env:IEP_SMOKE_ERROR -Raw | Write-Host }
+              throw 'Native EXE did not create the smoke marker.'
+            }
+            $marker = (Get-Content $env:IEP_SMOKE_MARKER -Raw).Trim()
+            if ($marker -ne 'ok|0.4.6|cpp20-native-qt|no-http-server') {
+              throw "Unexpected smoke marker: $marker"
+            }
+            Write-Host "Native C++20 smoke test passed: $marker"
+          }
+          finally {
+            if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          }
+
+      - name: Record build manifest and SHA-256
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = 'dist/native/ImageExplorerProfessional.exe'
+          $exeHash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          "$exeHash  ImageExplorerProfessional.exe" | Set-Content 'dist/native/ImageExplorerProfessional.exe.sha256.txt'
+          $manifest = [ordered]@{
+            product = 'Image Explorer Professional'
+            version = '0.4.6'
+            language = 'C++20'
+            compiler = (cl 2>&1 | Select-Object -First 1)
+            qt = '6.8.3'
+            vcpkgBaseline = 'dc0f219e397cea305777b0f86782fbcdb7ac8850'
+            triplet = 'x64-windows-static-md'
+            sourceCommit = '\${{ github.sha }}'
+            nativeTests = 'PASS'
+            exeSmokeTest = 'PASS'
+            exeSha256 = $exeHash
+          }
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content 'dist/native/BUILD_MANIFEST.json' -Encoding utf8
+          Compress-Archive -Path 'dist/native/*' -DestinationPath 'IEP_0.4.6_CPP20_WINDOWS_X64.zip' -Force
+          $zipHash = (Get-FileHash 'IEP_0.4.6_CPP20_WINDOWS_X64.zip' -Algorithm SHA256).Hash.ToLower()
+          "$zipHash  IEP_0.4.6_CPP20_WINDOWS_X64.zip" | Set-Content 'IEP_0.4.6_CPP20_WINDOWS_X64_SHA256.txt'
+          Get-Item $exe | Select-Object Name,Length | Format-Table
+          Get-Content 'dist/native/ImageExplorerProfessional.exe.sha256.txt'
+          Get-Content 'IEP_0.4.6_CPP20_WINDOWS_X64_SHA256.txt'
+
+      - name: Upload native C++20 candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: ImageExplorerProfessional-0.4.6-Cpp20-Windows-x64
+          path: |
+            dist/native/**
+            IEP_0.4.6_CPP20_WINDOWS_X64.zip
+            IEP_0.4.6_CPP20_WINDOWS_X64_SHA256.txt
+          if-no-files-found: error
+          retention-days: 30
