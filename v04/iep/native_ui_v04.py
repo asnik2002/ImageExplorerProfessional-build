@@ -763,6 +763,7 @@ class MainWindow(MainWindowV03):
             button = QPushButton(title); button.clicked.connect(callback); row.addWidget(button); self._group_buttons.append(button)
         layout.addLayout(row); layout.addWidget(self.groups_tree, 1)
         self.groups_dock.setWidget(container)
+        self._update_group_status()
 
     def _install_help_shortcut(self):
         self.help_shortcut = QShortcut(QKeySequence("F1"), self)
