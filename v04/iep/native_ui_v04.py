@@ -708,17 +708,6 @@ class MainWindow(MainWindowV03):
         self.thumb_spacing_slider.setToolTip(ACTION_HELP["Интервал миниатюр"])
         self.thumb_position_btn.setToolTip(ACTION_HELP["Положение миниатюр"])
 
-    def _set_language(self, language: str):
-        super()._set_language(language)
-        if hasattr(self, "settings_menu"):
-            self.settings_menu.setTitle("Settings" if language == "en" else "Настройки")
-            self.settings_action.setText("Open settings…" if language == "en" else "Открыть настройки…")
-        if hasattr(self, "_group_buttons") and len(self._group_buttons) == 3:
-            labels = ["Show all", "Clear filter", "Back to library"] if language == "en" else ["Показать всё", "Очистить фильтр", "Назад к библиотеке"]
-            for button, label in zip(self._group_buttons, labels): button.setText(label)
-        if hasattr(self, "slide_btn"):
-            self.slide_btn.setToolTip("Start / pause slideshow" if language == "en" else "Автопросмотр: запуск / пауза")
-
     def _apply_toolbar_mode(self):
         mode = self.settings.value("toolbar_mode", "icons_text")
         if mode == "icons":
