@@ -455,10 +455,10 @@ def apply(project: Path) -> None:
                     (match, max(1, min(int(limit), 5000))),
                 ).fetchall()
             else:
-                needle = f"%{text}%"
+                needle = f"%{str(text).casefold()}%"
                 rows = conn.execute(
                     "SELECT DISTINCT a.* FROM assets a JOIN recognition_results r ON r.asset_id=a.id "
-                    "WHERE a.status='ok' AND r.source_mtime_ns=a.mtime_ns AND r.text LIKE ? "
+                    "WHERE a.status='ok' AND r.source_mtime_ns=a.mtime_ns AND casefold(r.text) LIKE ? "
                     "ORDER BY a.name COLLATE NOCASE LIMIT ?",
                     (needle, max(1, min(int(limit), 5000))),
                 ).fetchall()
