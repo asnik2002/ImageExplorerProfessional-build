@@ -1710,6 +1710,33 @@ Added tests for word-level OCR normalization and coordinates, OCR exports, 30 bi
 Manual/target checks still required: Tesseract installation and language packs; real RU/EN OCR corpus metrics; OCR overlay on high-resolution images; slideshow edge cases; full-screen restoration on multiple monitors; settings persistence after restart; real Windows shell actions.
 """
 write("QA_REPORT_RU.md",qa)
+ch=read("CHANGELOG_RU.md")
+ch += """
+## 0.4.0 Ultimate — Phase 4/5 P0
+- Добавлено локальное распознавание QR-кодов и штрихкодов через OpenCV; при отсутствии barcode-модуля программа явно сообщает об ограничении.
+- Результаты декодирования отображаются, копируются, экспортируются и индексируются для поиска в библиотеке.
+- Автопросмотр получил явные команды запуска, паузы, продолжения, остановки и пропуска; исправлена обработка случайного порядка без зацикливания и серии повреждённых изображений.
+- Добавлены интеграционные тесты настроек, редактора, OCR с подменённым Tesseract, резервной копии миграции SQLite, распространённых форматов и восстановления окна после полноэкранного режима.
+"""
+write("CHANGELOG_RU.md",ch)
+state=read("PROJECT_STATE_0.4.0.md")
+state += """
+## Phase 4/5 P0 candidate
+Added QR and optional barcode decoding in the shared recognition worker; code values are indexed and exported. Slideshow now has explicit start/pause/resume/stop/skip menu commands, shuffle exhaustion handling and a consecutive broken-image guard. Runtime tests cover settings persistence, non-destructive editor export, mocked Tesseract integration, SQLite migration backup, common read/render formats, fullscreen dialog lifecycle and main-window restoration.
+
+P0 is not yet declared closed: manual Windows acceptance of shell context actions and multi-monitor fullscreen, real Tesseract RU/EN language-pack accuracy, optional OpenCV barcode module availability, and extended format corpus verification remain outstanding. P1 remains blocked until these gates are completed.
+"""
+write("PROJECT_STATE_0.4.0.md",state)
+qa=read("QA_REPORT_RU.md")
+qa += """
+## Phase 4/5 P0 acceptance tests
+- QR/штрихкоды: проверены wiring worker, UI options, result display/export/search; реальный barcode decode зависит от сборки OpenCV.
+- Автопросмотр: проверены stop/skip/shuffle exhaustion и ограничение серии повреждённых файлов.
+- Runtime integration: сохранение настроек; неразрушающий экспорт редактора; OCR через mocked Tesseract; резервная копия SQLite до миграции; чтение и render PNG/JPEG/TIFF/BMP/WEBP; закрытие полноэкранного окна и восстановление главного окна; копирование QR-значений из окна результатов.
+- Qt unit-test step выполняется с offscreen platform; отдельный Windows smoke test запускает реальное окно приложения.
+- Реальная точность OCR на RU/EN корпусе и системные операции Проводника/корзины/обоев требуют ручного подтверждения на Windows 11.
+"""
+write("QA_REPORT_RU.md",qa)
 
 for p in [root/"iep"/"native_ui_v03.py",root/"iep"/"db.py",root/"iep"/"scanner.py",root/"iep"/"ocr_engine.py",root/"iep"/"recognition_ui.py",root/"iep"/"settings_dialog.py",root/"iep"/"help_system.py",root/"tests"/"test_phase2_p0.py",root/"tests"/"test_phase3_p0.py",root/"tests"/"test_phase4_p0.py",root/"tests"/"test_phase5_p0.py"]:
     print("AST CHECK:",p)
