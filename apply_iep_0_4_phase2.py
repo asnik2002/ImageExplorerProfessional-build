@@ -911,6 +911,15 @@ reqb=read("requirements-build.txt")
 if "openpyxl" not in reqb: reqb += "openpyxl>=3.1,<4\n"
 write("requirements-build.txt",reqb)
 
+# Update Phase 1 source assertions to follow the modular OCR/help implementation.
+t1=read("tests/test_phase1_p0.py")
+t1=t1.replace('''UI=(ROOT/"iep"/"native_ui_v03.py").read_text(encoding="utf-8")''','''UI=(ROOT/"iep"/"native_ui_v03.py").read_text(encoding="utf-8")
+REC_UI=(ROOT/"iep"/"recognition_ui.py").read_text(encoding="utf-8")
+HELP=(ROOT/"iep"/"help_system.py").read_text(encoding="utf-8")''')
+t1=t1.replace('''self.assertIn("Копировать весь текст",UI); self.assertIn("QApplication.clipboard().setText",UI)''','''self.assertIn("Копировать",REC_UI); self.assertIn("QApplication.clipboard().setText",REC_UI)''')
+t1=t1.replace('''self.assertIn("Поиск по справке",UI); self.assertIn("Горячие клавиши",UI)''','''self.assertIn("Поиск по 30 темам справки",UI); self.assertIn("Горячие клавиши",HELP)''')
+write("tests/test_phase1_p0.py",t1)
+
 # Add Phase 2 P0 regression tests.
 tests=r'''from pathlib import Path
 import ast, json, tempfile, unittest
@@ -951,7 +960,7 @@ class Phase2P0Tests(unittest.TestCase):
  def test_schema_backup_before_migration(self):
   self.assertIn("_backup_before_ocr_migration",DB); self.assertIn("source.backup(target)",DB)
  def test_existing_roots_merged(self):
-  self.assertIn("db_roots=[r.get('root')",UI)
+  self.assertIn('db_roots=[r.get("root")',UI)
  def test_moved_file_relinking(self):
   src=(ROOT/"iep"/"scanner.py").read_text(encoding="utf-8")
   self.assertIn("find_unique_missing_by_sha256",src); self.assertIn("relink_missing_asset",src)
