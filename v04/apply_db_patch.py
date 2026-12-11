@@ -222,9 +222,37 @@ def apply(project: Path) -> None:
             params.extend([root, root.rstrip("/\\\\") + "%"])
 """
     list_new = """        if search:
-            where.append("(name LIKE ? OR path LIKE ? OR format LIKE ? OR metadata_json LIKE ? OR EXISTS (SELECT 1 FROM recognition_results rr WHERE rr.asset_id=assets.id AND rr.source_mtime_ns=assets.mtime_ns AND rr.text LIKE ?))")
-            q = f"%{search}%"
-            params.extend([q, q, q, q, q])
+            regular_terms = []
+            for token in str(search).split():
+                lower = token.casefold()
+                if lower in ("fav:1", "fav:true", "favorite:true"):
+                    where.append("EXISTS (SELECT 1 FROM asset_annotations aa WHERE aa.asset_id=assets.id AND aa.favorite=1)")
+                elif lower.startswith("rating:"):
+                    value = token.split(":", 1)[1]
+                    if value.endswith("+") and value[:-1].isdigit():
+                        where.append("EXISTS (SELECT 1 FROM asset_annotations aa WHERE aa.asset_id=assets.id AND aa.rating>=?)")
+                        params.append(int(value[:-1]))
+                    elif value.isdigit():
+                        where.append("EXISTS (SELECT 1 FROM asset_annotations aa WHERE aa.asset_id=assets.id AND aa.rating=?)")
+                        params.append(int(value))
+                elif lower.startswith("tag:") and len(token) > 4:
+                    where.append("EXISTS (SELECT 1 FROM asset_annotations aa WHERE aa.asset_id=assets.id AND aa.tags_json LIKE ?)")
+                    params.append(f'%"{token[4:]}"%')
+                elif lower.startswith("album:") and len(token) > 6:
+                    where.append("EXISTS (SELECT 1 FROM asset_annotations aa WHERE aa.asset_id=assets.id AND aa.albums_json LIKE ?)")
+                    params.append(f'%"{token[6:]}"%')
+                elif lower.startswith("ext:") and len(token) > 4:
+                    extension = token[4:].lower()
+                    where.append("extension=?")
+                    params.append(extension if extension.startswith(".") else "." + extension)
+                elif lower in ("ocr:1", "has_ocr:1"):
+                    where.append("EXISTS (SELECT 1 FROM recognition_results rr WHERE rr.asset_id=assets.id AND rr.source_mtime_ns=assets.mtime_ns AND length(trim(rr.text))>0)")
+                else:
+                    regular_terms.append(token)
+            if regular_terms:
+                q = f"%{' '.join(regular_terms)}%"
+                where.append("(name LIKE ? OR path LIKE ? OR format LIKE ? OR metadata_json LIKE ? OR EXISTS (SELECT 1 FROM recognition_results rr WHERE rr.asset_id=assets.id AND rr.source_mtime_ns=assets.mtime_ns AND rr.text LIKE ?))")
+                params.extend([q, q, q, q, q])
         if root:
             prefix = root.rstrip("/\\\\") + str(Path(root).anchor[-1:] or "/")
             where.append("(root=? OR substr(path,1,?)=?)")
