@@ -1,4 +1,4 @@
-name: Build Native Windows EXE — IEP 0.4.1 candidate validation
+name: Build Native Windows EXE — IEP 0.4.2 candidate validation
 
 on:
   workflow_dispatch:
@@ -75,8 +75,8 @@ jobs:
           $engine = Join-Path $env:ProgramFiles 'Tesseract-OCR'
           if (!(Test-Path "$engine/tesseract.exe")) { throw 'Tesseract executable missing' }
           New-Item -ItemType Directory -Force ocr_runtime/tessdata | Out-Null
-          Copy-Item "$engine/*.dll" ocr_runtime/
-          Copy-Item "$engine/tesseract.exe" ocr_runtime/
+          python ../../v04/trim_tesseract.py "$engine" ocr_runtime
+          if ($LASTEXITCODE -ne 0) { throw "OCR runtime dependency audit failed" }
           Get-ChildItem "$engine" -File | Where-Object { $_.Name -match 'license|copying|notice' } | Copy-Item -Destination ocr_runtime/
           foreach ($lang in @('eng','rus','osd')) {
             if (Test-Path "$engine/tessdata/$lang.traineddata") {
@@ -140,7 +140,7 @@ jobs:
               throw 'Qt window smoke-test marker was not created.'
             }
             $marker = (Get-Content $env:IEP_SMOKE_MARKER -Raw).Trim()
-            if ($marker -ne 'ok|0.4.1|native-qt-window|no-http-server') {
+            if ($marker -ne 'ok|0.4.2|native-qt-window|no-http-server') {
               throw "Unexpected smoke marker: $marker"
             }
             Write-Host "Native Qt smoke test passed: $marker"
@@ -176,9 +176,9 @@ jobs:
             New-Item -ItemType Directory -Force -Path (Split-Path $destination) | Out-Null
             Copy-Item -LiteralPath $file.FullName -Destination $destination -Force
           }
-          Compress-Archive -Path (Join-Path $staging '*') -DestinationPath 'IEP_0.4.1_NATIVE_SOURCE.zip' -Force
-          $hash = (Get-FileHash 'IEP_0.4.1_NATIVE_SOURCE.zip' -Algorithm SHA256).Hash.ToLower()
-          "$hash  IEP_0.4.1_NATIVE_SOURCE.zip" | Set-Content 'IEP_0.4.1_NATIVE_SOURCE_SHA256.txt'
+          Compress-Archive -Path (Join-Path $staging '*') -DestinationPath 'IEP_0.4.2_NATIVE_SOURCE.zip' -Force
+          $hash = (Get-FileHash 'IEP_0.4.2_NATIVE_SOURCE.zip' -Algorithm SHA256).Hash.ToLower()
+          "$hash  IEP_0.4.2_NATIVE_SOURCE.zip" | Set-Content 'IEP_0.4.2_NATIVE_SOURCE_SHA256.txt'
 
       - name: Calculate executable SHA-256
         working-directory: source/ImageExplorerProfessional
@@ -194,15 +194,15 @@ jobs:
       - name: Upload native Windows release candidate
         uses: actions/upload-artifact@v4
         with:
-          name: ImageExplorerProfessional-0.4.1-Ultimate-Windows-x64
+          name: ImageExplorerProfessional-0.4.2-Ultimate-Windows-x64
           path: |
             source/ImageExplorerProfessional/dist/ImageExplorerProfessional.exe
             source/ImageExplorerProfessional/dist/ImageExplorerProfessional.exe.sha256.txt
             source/ImageExplorerProfessional/dist/EXE_SIZE.txt
             source/ImageExplorerProfessional/qa-tests.log
             source-sha256.txt
-            IEP_0.4.1_NATIVE_SOURCE.zip
-            IEP_0.4.1_NATIVE_SOURCE_SHA256.txt
+            IEP_0.4.2_NATIVE_SOURCE.zip
+            IEP_0.4.2_NATIVE_SOURCE_SHA256.txt
             source/ImageExplorerProfessional/QA_REPORT_RU.md
             source/ImageExplorerProfessional/CHANGELOG_RU.md
             source/ImageExplorerProfessional/RELEASE_NOTES_RU.md

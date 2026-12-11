@@ -95,60 +95,54 @@ def process_batch(
             break
         source = Path(raw_path)
         try:
+            from .pro_media import encode_frames, compression_candidate, FORMAT_SUFFIX, write_new, register_formats
+            register_formats()
+            def transform(image):
+                if rotate:
+                    image = image.rotate(-rotate, expand=True)
+                if options.get("flip_h"):
+                    image = ImageOps.mirror(image)
+                if options.get("flip_v"):
+                    image = ImageOps.flip(image)
+                if width or height:
+                    bound_w = width or image.width
+                    bound_h = height or image.height
+                    image.thumbnail((bound_w, bound_h), Image.Resampling.LANCZOS)
+                if options.get("autocontrast"):
+                    image = ImageOps.autocontrast(image.convert("RGB"))
+                if options.get("grayscale"):
+                    image = ImageOps.grayscale(image)
+                if watermark:
+                    if image.mode not in ("RGB", "RGBA"):
+                        image = image.convert("RGBA")
+                    draw = ImageDraw.Draw(image)
+                    try:
+                        font = ImageFont.truetype("arial.ttf", max(14, image.width // 45))
+                    except Exception:
+                        font = ImageFont.load_default()
+                    bbox = draw.textbbox((0, 0), watermark, font=font)
+                    margin = max(8, image.width // 50)
+                    x = margin
+                    y = max(0, image.height - (bbox[3] - bbox[1]) - margin)
+                    draw.rectangle((x - 4, y - 3, x + bbox[2] + 4, y + bbox[3] - bbox[1] + 3), fill=(0, 0, 0, 120))
+                    draw.text((x, y), watermark, font=font, fill=(255, 255, 255, 230))
+                return image
             with Image.open(source) as opened:
-                image = ImageOps.exif_transpose(opened).copy()
-                exif = opened.getexif()
-                if 274 in exif: del exif[274]
-            if rotate:
-                image = image.rotate(-rotate, expand=True)
-            if options.get("flip_h"):
-                image = ImageOps.mirror(image)
-            if options.get("flip_v"):
-                image = ImageOps.flip(image)
-            if width or height:
-                bound_w = width or image.width
-                bound_h = height or image.height
-                image.thumbnail((bound_w, bound_h), Image.Resampling.LANCZOS)
-            if options.get("autocontrast"):
-                image = ImageOps.autocontrast(image.convert("RGB"))
-            if options.get("grayscale"):
-                image = ImageOps.grayscale(image)
-            if watermark:
-                if image.mode not in ("RGB", "RGBA"):
-                    image = image.convert("RGBA")
-                draw = ImageDraw.Draw(image)
-                try:
-                    font = ImageFont.truetype("arial.ttf", max(14, image.width // 45))
-                except Exception:
-                    font = ImageFont.load_default()
-                bbox = draw.textbbox((0, 0), watermark, font=font)
-                margin = max(8, image.width // 50)
-                x = margin
-                y = max(0, image.height - (bbox[3] - bbox[1]) - margin)
-                draw.rectangle((x - 4, y - 3, x + bbox[2] + 4, y + bbox[3] - bbox[1] + 3), fill=(0, 0, 0, 120))
-                draw.text((x, y), watermark, font=font, fill=(255, 255, 255, 230))
-            if fmt == "ORIGINAL":
-                suffix = source.suffix.lower() or ".png"
-                save_format = None
-            else:
-                suffix = {"JPG": ".jpg", "JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp", "TIFF": ".tif", "BMP": ".bmp", "JPEG2000": ".jp2"}.get(fmt, "." + fmt.lower())
-                save_format = "JPEG" if fmt in ("JPG", "JPEG") else fmt
-            name = template.format(name=source.stem, index=index, ext=source.suffix.lstrip("."))
+                source_format=opened.format
+            actual_fmt=source_format if fmt=="ORIGINAL" else fmt
+            suffix=source.suffix.lower() if fmt=="ORIGINAL" else FORMAT_SUFFIX.get(fmt,"."+fmt.lower())
+            name = template.format(name=source.stem,index=index,ext=source.suffix.lstrip("."))
             safe_name = "".join(ch for ch in name if ch not in '<>:"/\\|?*').strip(" .") or f"image_{index}"
-            target = _unique_target(output, safe_name, suffix)
-            save_kwargs = {}
-            if save_format in ("JPEG", "PDF") or suffix.lower() in (".jpg", ".jpeg"):
-                image = image.convert("RGB")
-                if fmt in ("JPEG", "JPG"):
-                    save_kwargs["quality"] = quality
-            elif save_format == "WEBP":
-                save_kwargs["quality"] = quality
-            if options.get("preserve_exif") and exif and suffix.lower() in (".jpg", ".jpeg", ".tif", ".tiff", ".webp"):
-                try:
-                    save_kwargs["exif"] = exif.tobytes()
-                except Exception:
-                    pass
-            image.save(target, format=save_format, **save_kwargs)
+            target=_unique_target(output,safe_name,suffix)
+            if options.get("max_kb"):
+                if any((width,height,rotate,watermark,options.get("flip_h"),options.get("flip_v"),options.get("autocontrast"),options.get("grayscale"))):
+                    raise ValueError("Для целевого размера отключите дополнительные геометрические/цветовые операции.")
+                candidate=compression_candidate(source,actual_fmt,quality,options["max_kb"],100,options.get("allow_resize",False),options.get("lossless",False))
+                if not candidate["meets_target"]:raise ValueError("Не удалось уложиться в заданный размер без изменения ограничений качества.")
+                data=candidate["data"]
+            else:
+                data,_,_,_=encode_frames(source,actual_fmt,transform,quality,options.get("preserve_exif",True),options.get("keep_frames",True),options.get("lossless",False))
+            write_new(target,data)
             results.append({"source": str(source), "output": str(target), "status": "ok"})
             if progress:
                 progress(index, len(paths), source.name, "OK")

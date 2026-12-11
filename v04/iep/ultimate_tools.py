@@ -4,16 +4,21 @@ from PIL import Image, ImageOps, ImageFilter, ImageEnhance
 import os, shutil, sys
 
 FORMATS = {
-    "ORIGINAL": "Сохранение исходного формата (только первый кадр).",
+    "ORIGINAL": "Сохранение исходного формата; все кадры при наличии поддержки кодировщика.",
     "JPEG": "Фотографии, небольшой размер; сжатие с потерями, без прозрачности.",
     "PNG": "Схемы и скриншоты; без потерь, прозрачность.",
-    "WEBP": "Компактные изображения для сайта; прозрачность; в этой операции один кадр.",
-    "TIFF": "Печать и архив; большой размер; в этой операции одна страница.",
+    "WEBP": "Компактные изображения для сайта; прозрачность; поддерживает анимацию.",
+    "TIFF": "Печать и архив; большой размер; поддерживает несколько страниц.",
     "BMP": "Простой растровый формат; большой размер, обычно без сжатия.",
-    "GIF": "До 256 цветов на кадр; при конвертации создаётся только один кадр.",
+    "GIF": "До 256 цветов на кадр; поддерживает анимацию и задержки кадров.",
     "ICO": "Значки Windows; размеры ограничены кодировщиком.",
     "PDF": "Документ для печати; растровая страница, не редактируемый текст.",
     "JPEG2000": "Сжатие изображений; поддержка зависит от кодека.",
+    "HEIF": "HEIC/HEIF, современный кодек; поддержка по установленному декодеру.",
+    "TGA": "Targa, графика и текстуры.",
+    "DDS": "DirectDraw Surface, текстуры.",
+    "PCX": "Исторический растровый формат.",
+    "PPM": "Растровый формат Netpbm.",
     "AVIF": "Современное эффективное сжатие; поддержка зависит от кодека.",
 }
 FILTERS = {
@@ -59,23 +64,26 @@ def reference_matches(assets, reference, threshold=88):
         groups=[dict(key=f"reference-{reference['id']}",type="similar",similarity=round(hits[-1][0],1),count=len(items),items=items)]
     return dict(groups=groups,group_count=len(groups),similar_files=sum(g["count"] for g in groups),algorithm="Direct pHash reference (no chaining)",threshold=threshold)
 
-def compose_images(paths, output, columns, gap=8, cell=512, background="#ffffff"):
+def compose_images(paths, output, columns, gap=8, cell=512, background="#ffffff", rows=None, vertical=False, preview=False):
     if not 2 <= len(paths) <= 200: raise ValueError("Выберите от 2 до 200 изображений.")
-    columns=max(1,min(int(columns),len(paths)))
+    columns=max(1,int(columns))
     cell=max(64,min(2048,int(cell))); gap=max(0,min(100,int(gap)))
-    rows=(len(paths)+columns-1)//columns
+    rows=int(rows or (len(paths)+columns-1)//columns)
+    if rows*columns<len(paths):raise ValueError("В матрице недостаточно ячеек.")
+    if not 1<=rows<=200 or not 1<=columns<=200:raise ValueError("Недопустимая сетка.")
     width=columns*cell+(columns-1)*gap; height=rows*cell+(rows-1)*gap
     if width*height>40_000_000: raise ValueError("Слишком большой коллаж: уменьшите размер ячейки или число файлов.")
-    target=Path(output)
-    if target.exists(): raise FileExistsError("Выберите новое имя файла.")
-    if any(target.resolve()==Path(p).resolve() for p in paths): raise ValueError("Нельзя заменять оригиналы.")
+    target=Path(output) if output else None
+    if target and target.exists(): raise FileExistsError("Выберите новое имя файла.")
+    if target and any(target.resolve()==Path(p).resolve() for p in paths): raise ValueError("Нельзя заменять оригиналы.")
     canvas=Image.new("RGB",(width,height),background)
     for i,path in enumerate(paths):
         with Image.open(path) as original:
             image=ImageOps.exif_transpose(original).convert("RGBA")
             image.thumbnail((cell,cell),Image.Resampling.LANCZOS)
-        row,col=divmod(i,columns)
+        row,col=(i%rows,i//rows) if vertical else divmod(i,columns)
         canvas.paste(image,(col*(cell+gap)+(cell-image.width)//2,row*(cell+gap)+(cell-image.height)//2),image)
+    if preview:return canvas
     with target.open("xb") as file: canvas.save(file,format="PNG")
     return canvas.size
 

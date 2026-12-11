@@ -91,7 +91,7 @@ def recognize_image(
     """
     if tesseract_module is None:
         try:
-            import pytesseract as tesseract_module
+            tesseract_module = silent_tesseract(cancel_event)
         except Exception as exc:
             raise OcrUnavailableError(f"pytesseract недоступен: {exc}") from exc
     try:
@@ -100,6 +100,9 @@ def recognize_image(
             available = set(tesseract_module.get_languages(config=""))
             missing = set(language.split("+")) - available
             if missing: raise RuntimeError("Отсутствуют языки: " + ", ".join(sorted(missing)))
+        if isinstance(tesseract_module, SilentTesseract):
+            missing=set(language.split("+"))-set(tesseract_module.get_languages())
+            if missing: raise RuntimeError("Отсутствуют языки: "+", ".join(sorted(missing)))
         version = str(tesseract_module.get_tesseract_version())
     except Exception as exc:
         raise OcrUnavailableError(
@@ -120,6 +123,7 @@ def recognize_image(
         if cancel_event is not None and cancel_event.is_set():
             break
         config = f"--oem 3 --psm {int(page_mode)}"
+        if progress: progress(index-1,len(trials),variant_name,{"phase":"running"})
         started = time.monotonic()
         try:
             data = tesseract_module.image_to_data(
@@ -130,6 +134,7 @@ def recognize_image(
                 **({"timeout": 45} if hasattr(tesseract_module, "pytesseract") else {}),
             )
         except Exception as exc:
+            if cancel_event is not None and cancel_event.is_set(): break
             raise OcrUnavailableError(
                 f"Tesseract не смог обработать файл «{source_path.name}» "
                 f"(язык {language}, PSM {page_mode}): {exc}"
@@ -182,9 +187,48 @@ def recognize_image(
             {"variant": item["variant"], "psm": item["psm"], **item["metrics"]}
             for item in results
         ],
-        "cancelled": False,
+        "cancelled": bool(cancel_event and cancel_event.is_set()),
     }
 
 
 def result_to_plain_text(result: dict[str, Any]) -> str:
     return str(result.get("text", "")).strip()
+
+class SilentTesseract:
+    """Direct, console-free Tesseract adapter with cancellable child process."""
+    class Output:
+        DICT="dict"
+    def __init__(self, executable, cancel_event=None):
+        self.executable=executable; self.cancel_event=cancel_event
+    def _run(self,args,timeout=45):
+        import subprocess, os, time
+        flags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0
+        with subprocess.Popen([self.executable,*args],stdout=subprocess.PIPE,stderr=subprocess.PIPE,creationflags=flags) as p:
+            deadline=time.monotonic()+timeout
+            while True:
+                try:
+                    out,err=p.communicate(timeout=.2);break
+                except subprocess.TimeoutExpired:
+                    if (self.cancel_event and self.cancel_event.is_set()) or time.monotonic()>deadline:
+                        p.kill();p.communicate();raise RuntimeError("Распознавание отменено или истёк тайм-аут")
+            if p.returncode:raise RuntimeError(err.decode("utf-8","replace"))
+            return out.decode("utf-8","replace")
+    def get_languages(self,config=""):
+        return self._run(["--list-langs"]).splitlines()[1:]
+    def get_tesseract_version(self):return self._run(["--version"]).splitlines()[0]
+    def image_to_data(self,image,lang,config,output_type,**kwargs):
+        import tempfile,csv,shlex,io
+        with tempfile.TemporaryDirectory() as tmp:
+            source=Path(tmp)/"input.png";image.save(source)
+            text=self._run([str(source),"stdout","-l",lang,*shlex.split(config),"tsv"])
+        reader=csv.DictReader(io.StringIO(text),delimiter="\t",quoting=csv.QUOTE_NONE)
+        result={k:[] for k in (reader.fieldnames or [])}
+        for row in reader:
+            for key in result:result[key].append(row.get(key) or "")
+        return result
+
+def silent_tesseract(cancel_event=None):
+    import pytesseract
+    executable=configure_tesseract(pytesseract)
+    if not executable: raise OcrUnavailableError("Tesseract не найден.")
+    return SilentTesseract(executable,cancel_event)
