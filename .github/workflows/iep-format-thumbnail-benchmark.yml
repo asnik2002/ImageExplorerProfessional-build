@@ -98,19 +98,19 @@ jobs:
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force build | Out-Null
           $common = @('/nologo','/O2','/MT','/W4','/DWIN32_LEAN_AND_MEAN','/DUNICODE','/D_UNICODE','/DNOMINMAX','/D_CRT_SECURE_NO_WARNINGS','/I native-benchmark/phase2')
-          $host = 'native-benchmark/phase2/thumb_main.c'
+          $consoleHost = 'native-benchmark/phase2/thumb_main.c'
           $wic = 'native-benchmark/phase2/wic_thumbnail.c'
           $gui = 'native-benchmark/phase2/thumbnail_gui_host.c'
           $libs = @('windowscodecs.lib','ole32.lib','psapi.lib')
           $guiLibs = @($libs) + @('shell32.lib','user32.lib','gdi32.lib')
 
-          & cl.exe @common "/Febuild\IEPThumb-C.exe" $host $wic 'native-benchmark/phase2/c/thumbnails.c' /link @libs
+          & cl.exe @common "/Febuild\IEPThumb-C.exe" $consoleHost $wic 'native-benchmark/phase2/c/thumbnails.c' /link @libs
           if ($LASTEXITCODE -ne 0) { throw 'C console build failed' }
           & cl.exe @common "/Febuild\IEPThumb-C-GUI.exe" $gui $wic 'native-benchmark/phase2/c/thumbnails.c' /link '/SUBSYSTEM:WINDOWS' @guiLibs
           if ($LASTEXITCODE -ne 0) { throw 'C GUI build failed' }
 
           $cpp = @($common) + @('/std:c++20','/EHsc')
-          & cl.exe @cpp "/Febuild\IEPThumb-Cpp.exe" $host $wic 'native-benchmark/phase2/cpp/thumbnails.cpp' /link @libs
+          & cl.exe @cpp "/Febuild\IEPThumb-Cpp.exe" $consoleHost $wic 'native-benchmark/phase2/cpp/thumbnails.cpp' /link @libs
           if ($LASTEXITCODE -ne 0) { throw 'C++ console build failed' }
           & cl.exe @cpp "/Febuild\IEPThumb-Cpp-GUI.exe" $gui $wic 'native-benchmark/phase2/cpp/thumbnails.cpp' /link '/SUBSYSTEM:WINDOWS' @guiLibs
           if ($LASTEXITCODE -ne 0) { throw 'C++ GUI build failed' }
@@ -119,14 +119,14 @@ jobs:
           & rustc --edition=2021 --crate-type staticlib -C opt-level=3 -C codegen-units=1 -C panic=abort -C target-feature=+crt-static 'native-benchmark/phase2/rust/thumbnails.rs' -o 'build/rust_thumb.lib'
           if ($LASTEXITCODE -ne 0) { throw 'Rust static library build failed' }
           $rustLibs = @($libs) + @('synchronization.lib','bcrypt.lib','advapi32.lib','userenv.lib','ws2_32.lib','ntdll.lib')
-          & cl.exe @common "/Febuild\IEPThumb-Rust.exe" $host $wic 'build/rust_thumb.lib' /link @rustLibs
+          & cl.exe @common "/Febuild\IEPThumb-Rust.exe" $consoleHost $wic 'build/rust_thumb.lib' /link @rustLibs
           if ($LASTEXITCODE -ne 0) { throw 'Rust console link failed' }
           & cl.exe @common "/Febuild\IEPThumb-Rust-GUI.exe" $gui $wic 'build/rust_thumb.lib' /link '/SUBSYSTEM:WINDOWS' @rustLibs 'shell32.lib' 'user32.lib' 'gdi32.lib'
           if ($LASTEXITCODE -ne 0) { throw 'Rust GUI link failed' }
 
           & zig build-lib 'native-benchmark/phase2/zig/thumbnails.zig' -target x86_64-windows-msvc -O ReleaseFast -static -lc '-femit-bin=build/zig_thumb.lib'
           if ($LASTEXITCODE -ne 0) { throw 'Zig static library build failed' }
-          & cl.exe @common "/Febuild\IEPThumb-Zig.exe" $host $wic 'build/zig_thumb.lib' /link @libs
+          & cl.exe @common "/Febuild\IEPThumb-Zig.exe" $consoleHost $wic 'build/zig_thumb.lib' /link @libs
           if ($LASTEXITCODE -ne 0) { throw 'Zig console link failed' }
           & cl.exe @common "/Febuild\IEPThumb-Zig-GUI.exe" $gui $wic 'build/zig_thumb.lib' /link '/SUBSYSTEM:WINDOWS' @guiLibs
           if ($LASTEXITCODE -ne 0) { throw 'Zig GUI link failed' }
