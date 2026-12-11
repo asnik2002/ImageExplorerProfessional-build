@@ -1416,6 +1416,31 @@ rec=replace_once(rec,'''        QApplication.clipboard().setText("\\n\\n".join(f
 write("iep/recognition_ui.py",rec)
 write("iep/native_ui_v03.py",ui)
 
+# Correct extension-to-Pillow format mapping (JPG/TIF aliases) and honor default editor format.
+ui=replace_once(ui,"""        fmt = target.suffix.lstrip(".").upper() or "PNG"
+        if fmt not in Image.SAVE:
+            fmt = "PNG"
+""","""        fmt = (fmt or target.suffix.lstrip(".") or "PNG").upper()
+        fmt = {"JPG":"JPEG","TIF":"TIFF"}.get(fmt,fmt)
+        if fmt not in Image.SAVE:
+            raise ValueError(f"Формат {fmt} не поддерживается установленным Pillow.")
+""","editor format aliases")
+ui=replace_once(ui,"""        target,_=QFileDialog.getSaveFileName(self,"Сохранить обработанную копию",str(EXPORT_DIR/f"{source.stem}_edited.{ext}"),filters)
+""","""        default_filter={"PNG":"PNG (*.png)","JPEG":"JPEG (*.jpg *.jpeg)","TIFF":"TIFF (*.tif *.tiff)","WEBP":"WebP (*.webp)"}.get(default_fmt,"PNG (*.png)")
+        target,_=QFileDialog.getSaveFileName(self,"Сохранить обработанную копию",str(EXPORT_DIR/f"{source.stem}_edited.{ext}"),filters,default_filter)
+""","editor default file filter")
+ui=replace_once(ui,"""        answer=QMessageBox.warning(self,"Безвозвратное удаление",
+            f"Безвозвратно удалить {len(assets)} файл(ов)? Это действие нельзя отменить.",
+            QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)
+""","""        if self.settings.value("confirm_permanent_delete",True,type=bool):
+            answer=QMessageBox.warning(self,"Безвозвратное удаление",
+                f"Безвозвратно удалить {len(assets)} файл(ов)? Это действие нельзя отменить.",
+                QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)
+        else:
+            answer=QMessageBox.question(self,"Подтверждение удаления",
+                f"Удалить безвозвратно {len(assets)} файл(ов)?",
+                QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)
+""","delete confirmation setting")
 # Fix the second Pillow dimension call site in editor export (the constructor was fixed in Phase 1).
 ui=replace_once(ui,"""if right > left and bottom > top and (left or top or right < image.width() or bottom < image.height()):""",
 """if right > left and bottom > top and (left or top or right < image.width or bottom < image.height):""","editor crop dimensions are Pillow properties")
