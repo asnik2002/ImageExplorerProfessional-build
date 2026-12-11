@@ -205,7 +205,7 @@ class RecognitionResultsDialog(QDialog):
         if not path:
             return
         with open(path, "w", encoding="utf-8-sig", newline="") as stream:
-            writer = csv.DictWriter(stream, fieldnames=["file", "text", "confidence", "left", "top", "width", "height", "line_num"])
+            writer = csv.DictWriter(stream, fieldnames=["file", "text", "confidence", "left", "top", "width", "height", "line_num"], extrasaction="ignore")
             writer.writeheader()
             for result in self.results:
                 for region in result.get("regions", []):
@@ -967,6 +967,10 @@ class MainWindow(MainWindowV03):
         if not asset:
             return
         self._context_asset = asset
+        if not item.isSelected():
+            self.thumb_list.clearSelection()
+            item.setSelected(True)
+            self.thumb_list.setCurrentItem(item)
         menu = QMenu(self)
         def add(title, callback, enabled=True):
             action = menu.addAction(title); action.setEnabled(enabled); action.triggered.connect(callback); return action
@@ -1161,7 +1165,12 @@ class MainWindow(MainWindowV03):
     def _open_in_new_window(self, asset):
         try:
             args = ["--open", str(asset["path"])]
-            subprocess.Popen([sys.executable, *args], close_fds=True)
+            if getattr(sys, "frozen", False):
+                command = [sys.executable, *args]
+            else:
+                entry = Path(__file__).resolve().parent.parent / "run.py"
+                command = [sys.executable, str(entry), *args]
+            subprocess.Popen(command, close_fds=True)
         except Exception as exc:
             QMessageBox.warning(self, APP_NAME, f"Не удалось открыть новое окно: {exc}")
 
@@ -1212,6 +1221,9 @@ class MainWindow(MainWindowV03):
 
     def closeEvent(self, event):
         if self._slideshow_timer and self._slideshow_timer.isActive(): self._slideshow_timer.stop()
+        if self._ocr_worker and self._ocr_worker.isRunning():
+            self._ocr_worker.cancel()
+            self._ocr_worker.wait(3000)
         if self._fullscreen_window is not None:
             self._fullscreen_window.closed.disconnect(self._restore_main_after_fullscreen)
             self._fullscreen_window.close()
