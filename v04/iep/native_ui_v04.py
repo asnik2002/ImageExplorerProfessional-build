@@ -498,6 +498,9 @@ class ImageEditDialogV04(QDialog):
         self.contrast = QSpinBox(); self.contrast.setRange(25, 200); self.contrast.setValue(100)
         self.saturation = QSpinBox(); self.saturation.setRange(0, 200); self.saturation.setValue(100)
         self.sharpness = QSpinBox(); self.sharpness.setRange(0, 300); self.sharpness.setValue(100)
+        self.gamma = QSpinBox(); self.gamma.setRange(25, 300); self.gamma.setValue(100)
+        self.exposure = QSpinBox(); self.exposure.setRange(-300, 300); self.exposure.setValue(0)
+        self.temperature = QSpinBox(); self.temperature.setRange(-100, 100); self.temperature.setValue(0)
         self.blur = QSpinBox(); self.blur.setRange(0, 10); self.blur.setValue(0)
         self.auto_contrast = QCheckBox("Автоконтраст")
         self.grayscale = QCheckBox("Чёрно-белое изображение")
@@ -509,7 +512,8 @@ class ImageEditDialogV04(QDialog):
             ("Обрезка справа", self.crop_right), ("Обрезка снизу", self.crop_bottom),
             ("Яркость", self.brightness), ("Контраст", self.contrast),
             ("Насыщенность", self.saturation), ("Резкость", self.sharpness),
-            ("Размытие", self.blur), ("", self.auto_contrast), ("", self.grayscale),
+            ("Гамма", self.gamma), ("Экспозиция (сотые доли EV)", self.exposure),
+            ("Цветовая температура", self.temperature), ("Размытие", self.blur), ("", self.auto_contrast), ("", self.grayscale),
             ("Водяной знак", self.watermark),
         ]:
             form.addRow(label, widget)
@@ -529,7 +533,8 @@ class ImageEditDialogV04(QDialog):
         for control in (self.rotate, self.flip_h, self.flip_v, self.width_box, self.height_box,
                         self.crop_left, self.crop_top, self.crop_right, self.crop_bottom,
                         self.brightness, self.contrast, self.saturation, self.sharpness,
-                        self.blur, self.auto_contrast, self.grayscale, self.watermark):
+                        self.gamma, self.exposure, self.temperature, self.blur,
+                        self.auto_contrast, self.grayscale, self.watermark):
             if hasattr(control, "currentTextChanged"):
                 control.currentTextChanged.connect(self._update_action)
             elif hasattr(control, "textChanged"):
@@ -550,6 +555,9 @@ class ImageEditDialogV04(QDialog):
         if self.contrast.value() != 100: actions.append("контраст")
         if self.saturation.value() != 100: actions.append("насыщенность")
         if self.sharpness.value() != 100: actions.append("резкость")
+        if self.gamma.value() != 100: actions.append("гамма")
+        if self.exposure.value(): actions.append("экспозиция")
+        if self.temperature.value(): actions.append("цветовая температура")
         if self.blur.value(): actions.append("размытие")
         if self.auto_contrast.isChecked(): actions.append("автоконтраст")
         if self.grayscale.isChecked(): actions.append("чёрно-белый режим")
@@ -569,10 +577,12 @@ class ImageEditDialogV04(QDialog):
         if angle: image = image.rotate(-angle, expand=True)
         if self.flip_h.isChecked(): image = ImageOps.mirror(image)
         if self.flip_v.isChecked(): image = ImageOps.flip(image)
-        image = ImageEnhance.Brightness(image).enhance(self.brightness.value() / 100)
-        image = ImageEnhance.Contrast(image).enhance(self.contrast.value() / 100)
-        image = ImageEnhance.Color(image).enhance(self.saturation.value() / 100)
-        image = ImageEnhance.Sharpness(image).enhance(self.sharpness.value() / 100)
+        image = apply_color_adjustments(image, {
+            "brightness": self.brightness.value(), "contrast": self.contrast.value(),
+            "saturation": self.saturation.value(), "sharpness": self.sharpness.value(),
+            "gamma": self.gamma.value(), "exposure": self.exposure.value(),
+            "temperature": self.temperature.value(),
+        }).convert("RGBA")
         if self.auto_contrast.isChecked(): image = ImageOps.autocontrast(image.convert("RGB")).convert("RGBA")
         if self.grayscale.isChecked(): image = ImageOps.grayscale(image).convert("RGBA")
         if self.blur.value(): image = image.filter(ImageFilter.GaussianBlur(self.blur.value()))
