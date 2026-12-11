@@ -53,7 +53,7 @@ void NativeCoreTests::corruptImageIsRejected() {
     const QString imagePath = temporary.filePath(QStringLiteral("corrupt.png"));
     QFile file(imagePath);
     QVERIFY(file.open(QIODevice::WriteOnly));
-    file.write("not an image");
+    file.write(QByteArray("not an image"));
     file.close();
     const auto info = ImageDecoder::probe(std::filesystem::path(imagePath.toStdWString()));
     QVERIFY(!info.ok);
@@ -73,11 +73,11 @@ void NativeCoreTests::scannerFindsNestedImages() {
     QVERIFY(image.save(QDir(root).filePath(QStringLiteral("three.jpg")), "JPEG"));
     QFile corruptFile(QDir(root).filePath(QStringLiteral("corrupt.png")));
     QVERIFY(corruptFile.open(QIODevice::WriteOnly));
-    corruptFile.write("truncated image");
+    corruptFile.write(QByteArray("truncated image"));
     corruptFile.close();
     QFile textFile(QDir(root).filePath(QStringLiteral("readme.txt")));
     QVERIFY(textFile.open(QIODevice::WriteOnly));
-    textFile.write("not an image");
+    textFile.write(QByteArray("not an image"));
     textFile.close();
 
     FileScanner scanner;
