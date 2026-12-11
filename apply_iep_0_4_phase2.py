@@ -1443,6 +1443,28 @@ rec=replace_once(rec,'''            query=(result.get("ocr_text") or "").strip()
 '''            query=self._result_text(result).strip().replace("\\n"," ")[:120]''',"search OCR and codes")
 write("iep/recognition_ui.py",rec)
 
+tests6=r'''from pathlib import Path
+import ast, unittest
+ROOT=Path(__file__).resolve().parents[1]
+UI=(ROOT/"iep"/"native_ui_v03.py").read_text(encoding="utf-8")
+REC=(ROOT/"iep"/"recognition_ui.py").read_text(encoding="utf-8")
+class Phase6P0Tests(unittest.TestCase):
+ def test_table_detection_is_local_and_exposed(self):
+  for token in ("Обнаруживать табличные сетки","adaptiveThreshold","MORPH_OPEN","findContours","tables"):
+   self.assertIn(token,UI)
+ def test_table_regions_persist_and_export(self):
+  self.assertIn('"tables":result.get("tables",[])',UI)
+  self.assertIn("result.get('tables',[])",REC)
+  self.assertIn("Таблицы",REC)
+ def test_recognition_dialog_has_code_and_table_columns(self):
+  self.assertIn("QTableWidget(len(results),6)",REC)
+  self.assertIn("QR/штрихкоды",REC)
+  self.assertIn("Таблицы",REC)
+ def test_phase6_sources_parse(self):
+  ast.parse(UI); ast.parse(REC)
+if __name__=="__main__": unittest.main(verbosity=2)
+'''
+write("tests/test_phase6_p0.py",tests6)
 tests5=r'''from pathlib import Path
 import hashlib, os, sys, tempfile, sqlite3, types, unittest
 os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
@@ -1543,6 +1565,80 @@ class Phase5P0Tests(unittest.TestCase):
 if __name__=="__main__": unittest.main(verbosity=2)
 '''
 write("tests/test_phase5_p0.py",tests5)
+
+# Local table-grid detection and persistence through the shared recognition pipeline.
+ui=replace_once(ui,'''path = Path(asset["path"]); found = {"id": asset.get("id"), "path": str(path), "name": path.name, "tags": [], "ocr_text": "", "details": [], "codes": []}''',
+'''path = Path(asset["path"]); found = {"id": asset.get("id"), "path": str(path), "name": path.name, "tags": [], "ocr_text": "", "details": [], "codes": [], "tables": []}''',"table results field")
+ui=replace_once(ui,'''or self.options.get("qr") or self.options.get("barcode"):''',
+'''or self.options.get("qr") or self.options.get("barcode") or self.options.get("tables"):''',"table worker gate")
+table_code=r'''                            if self.options.get("tables"):
+                                try:
+                                    binary=cv2.adaptiveThreshold(gray,255,cv2.ADAPTIVE_THRESH_MEAN_C,cv2.THRESH_BINARY_INV,15,8)
+                                    h_kernel=cv2.getStructuringElement(cv2.MORPH_RECT,(max(3,gray.shape[1]//30),1))
+                                    v_kernel=cv2.getStructuringElement(cv2.MORPH_RECT,(1,max(3,gray.shape[0]//30)))
+                                    horizontal=cv2.morphologyEx(binary,cv2.MORPH_OPEN,h_kernel,iterations=2)
+                                    vertical=cv2.morphologyEx(binary,cv2.MORPH_OPEN,v_kernel,iterations=2)
+                                    grid=cv2.add(horizontal,vertical)
+                                    contours,_hierarchy=cv2.findContours(grid,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
+                                    total_area=gray.shape[0]*gray.shape[1]
+                                    boxes=[]
+                                    for contour in contours:
+                                        x,y,bw,bh=cv2.boundingRect(contour)
+                                        if bw>=gray.shape[1]*0.18 and bh>=gray.shape[0]*0.08 and bw*bh>=total_area*0.02:
+                                            factor=max(scale,0.000001)
+                                            boxes.append({"x":round(x/factor),"y":round(y/factor),"width":round(bw/factor),"height":round(bh/factor)})
+                                    boxes=sorted(boxes,key=lambda box:box["width"]*box["height"],reverse=True)[:10]
+                                    if boxes:
+                                        found["tables"]=boxes
+                                        found["tags"].append(f"Таблицы: {len(boxes)}")
+                                        found["details"].append(f"Найдено областей с табличной сеткой: {len(boxes)}")
+                                except Exception as exc: found["details"].append(f"Таблицы: {exc}")
+'''
+ui=replace_once(ui,'''                            if self.options.get("documents"):
+''',table_code+'''                            if self.options.get("documents"):
+''',"table grid detector")
+ui=replace_once(ui,'''        qr=QCheckBox("Распознавать QR-коды"); barcode=QCheckBox("Распознавать штрихкоды (если поддерживается OpenCV)")
+        for cb in (ocr,faces,people,docs,qr,barcode): root.addWidget(cb)''',
+'''        qr=QCheckBox("Распознавать QR-коды"); barcode=QCheckBox("Распознавать штрихкоды (OpenCV contrib)"); tables=QCheckBox("Обнаруживать табличные сетки")
+        for cb in (ocr,faces,people,docs,qr,barcode,tables): root.addWidget(cb)''',"table recognition checkbox")
+ui=replace_once(ui,'''if not any(x.isChecked() for x in (ocr,faces,people,docs,qr,barcode)):''',
+'''if not any(x.isChecked() for x in (ocr,faces,people,docs,qr,barcode,tables)):''',"table recognition validation")
+ui=replace_once(ui,'''options={"ocr":ocr.isChecked(),"faces":faces.isChecked(),"people":people.isChecked(),"documents":docs.isChecked(),"qr":qr.isChecked(),"barcode":barcode.isChecked(),''',
+'''options={"ocr":ocr.isChecked(),"faces":faces.isChecked(),"people":people.isChecked(),"documents":docs.isChecked(),"qr":qr.isChecked(),"barcode":barcode.isChecked(),"tables":tables.isChecked(),''',"table recognition options")
+ui=replace_once(ui,'''{"ocr_data":result.get("ocr_data",{}),"codes":result.get("codes",[])}''',
+'''{"ocr_data":result.get("ocr_data",{}),"codes":result.get("codes",[]),"tables":result.get("tables",[])}''',"persist table detections")
+
+rec=read("iep/recognition_ui.py")
+rec=replace_once(rec,'''        for code in result.get("codes",[]):
+            rows.append([result.get("name",""),result.get("path",""),f"[{code.get('type','code')}] {code.get('value','')}",100,0,0,0,0])''',
+'''        for code in result.get("codes",[]):
+            rows.append([result.get("name",""),result.get("path",""),f"[{code.get('type','code')}] {code.get('value','')}",100,0,0,0,0])
+        for table in result.get("tables",[]):
+            rows.append([result.get("name",""),result.get("path",""),f"[TABLE] {table}",100,0,0,0,0])''',"export table regions")
+rec=replace_once(rec,'''self.table=QTableWidget(len(results),5); self.table.setHorizontalHeaderLabels(["Изображение","Слов","Средняя уверенность","QR/штрихкоды","Путь"])''',
+'''self.table=QTableWidget(len(results),6); self.table.setHorizontalHeaderLabels(["Изображение","Слов","Средняя уверенность","QR/штрихкоды","Таблицы","Путь"])''',"table result column")
+rec=replace_once(rec,'''        self.table.horizontalHeader().setSectionResizeMode(4,QHeaderView.ResizeMode.Stretch)
+        for i,result in enumerate(results):
+            data=result.get("ocr_data") or {}
+            code_text="; ".join(f"{c.get('type','code')}: {c.get('value','')}" for c in result.get("codes",[]))
+            values=[result.get("name",""),str(data.get("word_count",0)),f"{data.get('mean_confidence',0):.1f}%",code_text,result.get("path","")]''',
+'''        self.table.horizontalHeader().setSectionResizeMode(4,QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(5,QHeaderView.ResizeMode.Stretch)
+        for i,result in enumerate(results):
+            data=result.get("ocr_data") or {}
+            code_text="; ".join(f"{c.get('type','code')}: {c.get('value','')}" for c in result.get("codes",[]))
+            values=[result.get("name",""),str(data.get("word_count",0)),f"{data.get('mean_confidence',0):.1f}%",code_text,str(len(result.get("tables",[]))),result.get("path","")]''',"table result values")
+rec=replace_once(rec,'''        return text
+
+    def _show_selected''',
+'''        for box in result.get("tables",[]):
+            line=f"Табличная область: {box}"
+            if line not in text: text=(text+"\\n"+line).strip()
+        return text
+
+    def _show_selected''',"table region details")
+write("iep/recognition_ui.py",rec)
+write("iep/native_ui_v03.py",ui)
 
 # P0 context-menu and data-integrity tests.
 tests4=r'''from pathlib import Path
@@ -1740,7 +1836,7 @@ qa += """
 """
 write("QA_REPORT_RU.md",qa)
 
-for p in [root/"iep"/"native_ui_v03.py",root/"iep"/"db.py",root/"iep"/"scanner.py",root/"iep"/"ocr_engine.py",root/"iep"/"recognition_ui.py",root/"iep"/"settings_dialog.py",root/"iep"/"help_system.py",root/"tests"/"test_phase2_p0.py",root/"tests"/"test_phase3_p0.py",root/"tests"/"test_phase4_p0.py",root/"tests"/"test_phase5_p0.py"]:
+for p in [root/"iep"/"native_ui_v03.py",root/"iep"/"db.py",root/"iep"/"scanner.py",root/"iep"/"ocr_engine.py",root/"iep"/"recognition_ui.py",root/"iep"/"settings_dialog.py",root/"iep"/"help_system.py",root/"tests"/"test_phase2_p0.py",root/"tests"/"test_phase3_p0.py",root/"tests"/"test_phase4_p0.py",root/"tests"/"test_phase5_p0.py",root/"tests"/"test_phase6_p0.py"]:
     print("AST CHECK:",p)
     ast.parse(p.read_text(encoding="utf-8"))
 print("IEP 0.4.0 Phase 2 P0 patch applied")
