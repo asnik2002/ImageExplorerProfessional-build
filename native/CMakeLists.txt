@@ -47,7 +47,11 @@ endif()
 if(IEP_BUILD_TESTS)
     enable_testing()
     find_package(Qt6 6.8.3 REQUIRED COMPONENTS Test)
-    add_executable(iep_native_tests tests/test_core.cpp)
+    add_executable(iep_native_tests
+        tests/test_core.cpp
+        src/app/AssetListModel.cpp
+        include/iep/app/AssetListModel.h
+    )
     target_link_libraries(iep_native_tests PRIVATE iep_core Qt6::Test)
     if(MSVC)
         target_compile_options(iep_native_tests PRIVATE /W4 /permissive- /utf-8 /EHsc /Zc:__cplusplus)
