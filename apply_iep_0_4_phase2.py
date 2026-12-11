@@ -769,6 +769,26 @@ ui=replace_once(ui,"""        QMessageBox.about(self,f"О программе —
 ""","""        QMessageBox.about(self,f"О программе — {APP_NAME}",f"<b>{APP_NAME}</b><br>Версия 0.4.0 Ultimate<br><br>Нативное Windows-приложение. Qt Widgets. Без браузера и локального HTTP-сервера.")
 ""","about version")
 
+# Apply persisted settings at startup and seed OCR controls from those values.
+ui=replace_once(ui,"""        self._fullscreen_dialog = None
+        self._restore_duplicate_groups()
+""","""        self._fullscreen_dialog = None
+        self._apply_user_settings()
+        self._restore_duplicate_groups()
+""","apply settings at startup")
+old_ocr="""        form=QFormLayout(); lang=QComboBox(); lang.addItems(["rus+eng","rus","eng","deu+eng","fra+eng"]); psm=QComboBox(); psm.addItems(["3","6","11","12"])
+"""
+new_ocr="""        form=QFormLayout(); lang=QComboBox(); lang.addItems(["rus+eng","rus","eng","deu+eng","fra+eng"]); lang.setCurrentText(str(self.settings.value("ocr_lang","rus+eng"))); psm=QComboBox(); psm.addItems(["3","6","11","12"]); psm.setCurrentText(str(self.settings.value("ocr_psm",3)))
+"""
+if old_ocr in ui: ui=ui.replace(old_ocr,new_ocr,1)
+old_skip="""                if self._slideshow_timer.isActive() and self.settings.value("slideshow_skip_broken",True,type=bool):
+                    QTimer.singleShot(250,self._advance_slideshow)
+"""
+new_skip="""                if self._slideshow_timer.isActive() and self.settings.value("slideshow_skip_broken",True,type=bool):
+                    self._skip_broken_slideshow()
+"""
+if old_skip in ui: ui=ui.replace(old_skip,new_skip,1)
+
 write("iep/native_ui_v03.py",ui)
 
 # Database: backup-before-additive-schema migration, persistent OCR results and OCR-aware search.
