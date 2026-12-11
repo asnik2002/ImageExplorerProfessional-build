@@ -5,6 +5,7 @@
 #include <tesseract/resultiterator.h>
 
 #include <QImageReader>
+#include <QImageIOHandler>
 #include <QString>
 
 #include <algorithm>
@@ -41,10 +42,6 @@ OcrEngine::~OcrEngine() { shutdown(); }
 bool OcrEngine::initialize(const std::filesystem::path& tessdataDirectory,
                            const std::string& languages) {
     std::scoped_lock lock(mutex_);
-    if (api_) {
-        api_->End();
-        api_.reset();
-    }
     lastError_.clear();
 
     if (languages.empty()) {
@@ -74,8 +71,13 @@ bool OcrEngine::initialize(const std::filesystem::path& tessdataDirectory,
         return false;
     }
 
-    candidate->SetVariable("preserve_interword_spaces", "1");
+    if (!candidate->SetVariable("preserve_interword_spaces", "1")) {
+        candidate->End();
+        lastError_ = "Tesseract rejected preserve_interword_spaces configuration.";
+        return false;
+    }
     candidate->SetPageSegMode(tesseract::PSM_AUTO);
+    if (api_) api_->End();
     api_ = std::move(candidate);
     languages_ = languages;
     return true;
@@ -191,6 +193,13 @@ OcrResult OcrEngine::recognizeFile(const std::filesystem::path& imagePath,
     QImageReader reader(path);
     reader.setAutoTransform(true);
 
+    if (options.dpi < 70 || options.dpi > 1200 || options.maxPixels == 0 ||
+        options.pageSegMode < 0 || options.pageSegMode > 13) {
+        OcrResult result;
+        result.error = "OCR DPI or maximum pixel limit is outside the supported range.";
+        return result;
+    }
+
     const QSize original = reader.size();
     if (!original.isValid()) {
         OcrResult result;
@@ -204,12 +213,26 @@ OcrResult OcrEngine::recognizeFile(const std::filesystem::path& imagePath,
         result.error = "Image dimensions exceed the OCR memory limit.";
         return result;
     }
-    if (bounded != original) reader.setScaledSize(bounded);
+    if (bounded != original) {
+        if (!reader.supportsOption(QImageIOHandler::ScaledSize)) {
+            OcrResult result;
+            result.error = "The image decoder cannot downscale before loading; OCR stopped to protect memory.";
+            return result;
+        }
+        reader.setScaledSize(bounded);
+    }
 
     const QImage image = reader.read();
     if (image.isNull()) {
         OcrResult result;
         result.error = "Image decoding for OCR failed: " + reader.errorString().toStdString();
+        return result;
+    }
+    const auto decodedPixels = static_cast<std::uint64_t>(image.width()) *
+                               static_cast<std::uint64_t>(image.height());
+    if (decodedPixels > options.maxPixels) {
+        OcrResult result;
+        result.error = "The decoder returned an image larger than the OCR pixel limit.";
         return result;
     }
     return recognize(image, options);

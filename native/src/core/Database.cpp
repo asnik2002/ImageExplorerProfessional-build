@@ -5,6 +5,7 @@
 #endif
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <ctime>
 #include <iomanip>
 #include <sstream>
@@ -431,15 +432,50 @@ bool Database::saveRecognition(
 ) {
     std::scoped_lock lock(mutex_);
     if (db_ == nullptr) { setError("Database is not open."); return false; }
-    if (assetId <= 0 || language.empty()) {
-        setError("Recognition result requires a valid asset id and language.");
+    if (assetId <= 0 || sourceMtimeNs < 0 || engine.empty() || language.empty()) {
+        setError("Recognition result requires a valid asset, source timestamp, engine and language.");
         return false;
+    }
+    if (text.size() > 8u * 1024u * 1024u || optionsJson.size() > 65536u ||
+        metricsJson.size() > 65536u || regions.size() > 200000u) {
+        setError("Recognition payload exceeds the configured storage limits.");
+        return false;
+    }
+    for (const auto& region : regions) {
+        if (region.ordinal < 0 || !std::isfinite(region.confidence) ||
+            region.confidence < 0.0 || region.confidence > 100.0 ||
+            region.leftPx < 0 || region.topPx < 0 ||
+            region.widthPx < 0 || region.heightPx < 0) {
+            setError("Recognition payload contains an invalid word region.");
+            return false;
+        }
     }
     if (!execute("BEGIN IMMEDIATE;")) return false;
 
+    sqlite3_stmt* assetStatement = nullptr;
+    if (sqlite3_prepare_v2(db_, "SELECT mtime_ns FROM assets WHERE id=?;", -1,
+                           &assetStatement, nullptr) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_));
+        (void)execute("ROLLBACK;");
+        return false;
+    }
+    const bool assetBound = sqlite3_bind_int64(assetStatement, 1, assetId) == SQLITE_OK;
+    const int assetStep = assetBound ? sqlite3_step(assetStatement) : SQLITE_ERROR;
+    const bool assetMatches = assetStep == SQLITE_ROW &&
+        sqlite3_column_int64(assetStatement, 0) == sourceMtimeNs;
+    if (!assetMatches) {
+        setError(assetStep == SQLITE_ROW
+            ? "The image changed since it was indexed; refresh the library before saving OCR."
+            : "The indexed image no longer exists.");
+        sqlite3_finalize(assetStatement);
+        (void)execute("ROLLBACK;");
+        return false;
+    }
+    sqlite3_finalize(assetStatement);
+
     sqlite3_stmt* statement = nullptr;
     const char* deleteSql =
-        "DELETE FROM recognition_results WHERE asset_id=? AND source_mtime_ns=? AND language=?;";
+        "DELETE FROM recognition_results WHERE asset_id=? AND language=?;";
     if (sqlite3_prepare_v2(db_, deleteSql, -1, &statement, nullptr) != SQLITE_OK) {
         setError(sqlite3_errmsg(db_));
         (void)execute("ROLLBACK;");
@@ -447,8 +483,7 @@ bool Database::saveRecognition(
     }
     bool ok =
         sqlite3_bind_int64(statement, 1, assetId) == SQLITE_OK &&
-        sqlite3_bind_int64(statement, 2, sourceMtimeNs) == SQLITE_OK &&
-        sqlite3_bind_text(statement, 3, language.c_str(), static_cast<int>(language.size()),
+        sqlite3_bind_text(statement, 2, language.c_str(), static_cast<int>(language.size()),
                           SQLITE_TRANSIENT) == SQLITE_OK;
     if (ok && sqlite3_step(statement) != SQLITE_DONE) ok = false;
     if (!ok) setError(sqlite3_errmsg(db_));
@@ -539,7 +574,12 @@ std::vector<RecognitionSearchResult> Database::searchRecognition(
     std::scoped_lock lock(mutex_);
     std::vector<RecognitionSearchResult> results;
     if (db_ == nullptr) { setError("Database is not open."); return results; }
+    lastError_.clear();
     if (query.empty()) return results;
+    if (query.find('\0') != std::string::npos) {
+        setError("OCR search query contains a null character.");
+        return results;
+    }
     if (query.size() > 4096) {
         setError("OCR search query exceeds the 4096-byte limit.");
         return results;
@@ -554,6 +594,7 @@ std::vector<RecognitionSearchResult> Database::searchRecognition(
         JOIN recognition_results rr ON rr.id=recognition_fts.rowid
         JOIN assets a ON a.id=rr.asset_id
         WHERE recognition_fts MATCH ?
+          AND rr.source_mtime_ns=a.mtime_ns
         ORDER BY bm25(recognition_fts) ASC
         LIMIT ?;
     )SQL";
@@ -640,7 +681,7 @@ std::vector<AssetRecord> Database::listAssetsAfterId(std::int64_t lastId, int li
     if (db_ == nullptr) { setError("Database is not open."); return assets; }
     sqlite3_stmt* statement = nullptr;
     const char* sql = R"SQL(
-        SELECT id,path,name
+        SELECT id,path,name,mtime_ns
         FROM assets WHERE status='ok' AND id>? ORDER BY id LIMIT ?;
     )SQL";
     if (sqlite3_prepare_v2(db_, sql, -1, &statement, nullptr) != SQLITE_OK) {
@@ -660,6 +701,7 @@ std::vector<AssetRecord> Database::listAssetsAfterId(std::int64_t lastId, int li
         record.id = sqlite3_column_int64(statement, 0);
         record.pathUtf8 = columnText(statement, 1);
         record.nameUtf8 = columnText(statement, 2);
+        record.mtimeNs = sqlite3_column_int64(statement, 3);
         record.status = "ok";
         assets.push_back(std::move(record));
     }

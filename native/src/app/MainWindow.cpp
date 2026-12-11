@@ -10,6 +10,9 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QListView>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QListWidgetItem>
 #include <QItemSelectionModel>
 #include <QMessageBox>
 #include <QPixmap>
@@ -50,6 +53,13 @@ std::int64_t modifiedNs(const std::filesystem::path& path) {
     if (error) return 0;
     return std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch()).count();
 }
+bool readModifiedNs(const std::filesystem::path& path, std::int64_t& value) {
+    std::error_code error;
+    const auto time = std::filesystem::last_write_time(path, error);
+    if (error) return false;
+    value = std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch()).count();
+    return true;
+}
 std::filesystem::path pathFromQString(const QString& value) {
 #ifdef _WIN32
     return std::filesystem::path(value.toStdWString());
@@ -61,11 +71,13 @@ std::filesystem::path pathFromQString(const QString& value) {
 }
 } // namespace
 
-MainWindow::MainWindow(std::filesystem::path databasePath, QWidget* parent)
+MainWindow::MainWindow(std::filesystem::path databasePath, QWidget* parent,
+                       std::shared_ptr<iep::core::OcrEngine> ocrEngine)
     : QMainWindow(parent), databasePath_(std::move(databasePath)),
       database_(std::make_unique<iep::core::Database>(databasePath_)),
       journal_(std::make_shared<iep::core::SessionJournal>()),
-      previewCache_(std::make_shared<iep::core::PreviewCache>()) {
+      previewCache_(std::make_shared<iep::core::PreviewCache>()),
+      ocrEngine_(ocrEngine ? std::move(ocrEngine) : std::make_shared<iep::core::OcrEngine>()) {
     journal_->log(QStringLiteral("app.start"), QStringLiteral("C++20 0.4.6 native preview"));
     if (!database_->open()) {
         journal_->log(QStringLiteral("database.open.failed"),
@@ -86,11 +98,15 @@ MainWindow::MainWindow(std::filesystem::path databasePath, QWidget* parent)
             QMessageBox::warning(this, tr("Сканирование"), QString::fromStdString(summary.fatalError));
         }
     });
+    connect(&ocrWatcher_, &QFutureWatcher<OcrTaskResult>::finished, this, [this]() {
+        applyOcrResult(ocrWatcher_.result());
+    });
 }
 
 MainWindow::~MainWindow() {
     if (activePreviewCancel_) activePreviewCancel_->store(true, std::memory_order_relaxed);
     if (scanWatcher_.isRunning()) scanWatcher_.waitForFinished();
+    if (ocrWatcher_.isRunning()) ocrWatcher_.waitForFinished();
     for (auto* watcher : previewWatchers_) {
         if (watcher != nullptr && watcher->isRunning()) watcher->waitForFinished();
     }
@@ -104,9 +120,18 @@ void MainWindow::buildUi() {
     toolbar->setMovable(false);
     scanButton_ = new QPushButton(tr("Добавить папку"));
     auto* openButton = new QPushButton(tr("Открыть изображение"));
+    ocrButton_ = new QPushButton(tr("Распознать текст"));
+    ocrButton_->setEnabled(false);
+    ocrSearchInput_ = new QLineEdit;
+    ocrSearchInput_->setMinimumWidth(220);
+    ocrSearchInput_->setPlaceholderText(tr("Поиск OCR: точная фраза"));
     auto* journalButton = new QPushButton(tr("Журнал сеанса"));
+    ocrSearchButton_ = new QPushButton(tr("Найти OCR"));
     toolbar->addWidget(scanButton_);
     toolbar->addWidget(openButton);
+    toolbar->addWidget(ocrButton_);
+    toolbar->addWidget(ocrSearchInput_);
+    toolbar->addWidget(ocrSearchButton_);
     toolbar->addWidget(journalButton);
 
     auto* splitter = new QSplitter(Qt::Horizontal, this);
@@ -134,8 +159,16 @@ void MainWindow::buildUi() {
         "QLabel { background: #20242b; color: #d7dce2; border: 1px solid #424a55; }"));
     detailLabel_ = new QLabel;
     detailLabel_->setWordWrap(true);
+    auto* ocrLabel = new QLabel(tr("Распознанный текст (русский / английский)"));
+    ocrText_ = new QPlainTextEdit(previewPanel);
+    ocrText_->setReadOnly(true);
+    ocrText_->setPlaceholderText(tr("Выберите изображение и нажмите «Распознать текст». Результат будет сохранён в локальный поисковый индекс."));
+    ocrText_->setMinimumHeight(90);
+    ocrText_->setMaximumHeight(180);
     previewLayout->addWidget(previewLabel_, 1);
     previewLayout->addWidget(detailLabel_);
+    previewLayout->addWidget(ocrLabel);
+    previewLayout->addWidget(ocrText_);
     splitter->addWidget(previewPanel);
     splitter->setStretchFactor(1, 1);
     setCentralWidget(splitter);
@@ -144,8 +177,14 @@ void MainWindow::buildUi() {
     connect(journalButton, &QPushButton::clicked, this, [this]() { showJournal(); });
     connect(scanButton_, &QPushButton::clicked, this, [this]() { chooseFolderAndScan(); });
     connect(openButton, &QPushButton::clicked, this, [this]() { chooseAndOpenImage(); });
+    connect(ocrButton_, &QPushButton::clicked, this, [this]() { recognizeSelected(); });
+    connect(ocrSearchButton_, &QPushButton::clicked, this, [this]() { searchOcr(); });
+    connect(ocrSearchInput_, &QLineEdit::returnPressed, this, [this]() { searchOcr(); });
     connect(assetList_->selectionModel(), &QItemSelectionModel::currentChanged,
-            this, [this](const QModelIndex&, const QModelIndex&) { showSelectedPreview(); });
+            this, [this](const QModelIndex&, const QModelIndex&) {
+                showSelectedPreview();
+                ocrButton_->setEnabled(assetList_->currentIndex().isValid() && !ocrWatcher_.isRunning());
+            });
 }
 
 void MainWindow::chooseFolderAndScan() {
@@ -255,6 +294,181 @@ void MainWindow::chooseAndOpenImage() {
         journal_->log(QStringLiteral("image.open.requested"), file);
         showImage(std::filesystem::path(file.toStdWString()));
     }
+}
+
+void MainWindow::recognizeSelected() {
+    if (ocrWatcher_.isRunning()) return;
+    const QModelIndex current = assetList_->currentIndex();
+    if (!current.isValid()) {
+        statusBar()->showMessage(tr("Сначала выберите изображение в каталоге."));
+        return;
+    }
+
+    const QString pathText = current.data(Qt::UserRole).toString();
+    const std::int64_t assetId = current.data(Qt::UserRole + 1).toLongLong();
+    const std::int64_t indexedMtime = current.data(Qt::UserRole + 2).toLongLong();
+    if (assetId <= 0) {
+        statusBar()->showMessage(tr("Не удалось определить запись изображения в каталоге."));
+        return;
+    }
+    const auto path = pathFromQString(pathText);
+    std::int64_t currentMtime = 0;
+    if (!readModifiedNs(path, currentMtime) || currentMtime != indexedMtime) {
+        statusBar()->showMessage(tr("Файл изменился после индексации. Сначала обновите каталог."));
+        return;
+    }
+
+    const auto engine = ocrEngine_;
+    const auto databasePath = databasePath_;
+    const auto journal = journal_;
+    const auto tessdataPath = pathFromQString(QCoreApplication::applicationDirPath()) / "tessdata";
+    ocrButton_->setEnabled(false);
+    ocrText_->setPlainText(tr("Распознавание выполняется в фоновом потоке..."));
+    statusBar()->showMessage(tr("OCR: распознавание русского и английского текста..."));
+
+    ocrWatcher_.setFuture(QtConcurrent::run([engine, databasePath, journal, tessdataPath,
+                                              path, assetId, indexedMtime]() {
+        OcrTaskResult task;
+        std::int64_t beforeMtime = 0;
+        if (!readModifiedNs(path, beforeMtime) || beforeMtime != indexedMtime) {
+            task.error = QStringLiteral("Файл изменился после индексации. Обновите каталог и повторите OCR.");
+            return task;
+        }
+        if (!engine->isReady() && !engine->initialize(tessdataPath, "eng+rus")) {
+            task.error = QString::fromStdString(engine->lastError());
+            journal->log(QStringLiteral("ocr.initialize.failed"), task.error,
+                         iep::core::SessionLogLevel::Error);
+            return task;
+        }
+
+        iep::core::OcrOptions options;
+        options.dpi = 300;
+        options.pageSegMode = 3;
+        task.result = engine->recognizeFile(path, options);
+        if (!task.result.ok) {
+            task.error = QString::fromStdString(task.result.error);
+            journal->log(QStringLiteral("ocr.recognition.failed"), task.error,
+                         iep::core::SessionLogLevel::Warning);
+            return task;
+        }
+
+        std::int64_t afterMtime = 0;
+        if (!readModifiedNs(path, afterMtime) || afterMtime != beforeMtime) {
+            task.error = QStringLiteral("Файл изменился во время распознавания. Результат не сохранён.");
+            return task;
+        }
+
+        std::vector<iep::core::RecognitionRegionRecord> regions;
+        regions.reserve(task.result.regions.size());
+        for (const auto& source : task.result.regions) {
+            iep::core::RecognitionRegionRecord region;
+            region.ordinal = source.ordinal;
+            region.text = source.text;
+            region.confidence = source.confidence;
+            region.leftPx = source.left;
+            region.topPx = source.top;
+            region.widthPx = source.width;
+            region.heightPx = source.height;
+            regions.push_back(std::move(region));
+        }
+
+        const std::string optionsJson =
+            "{\"dpi\":300,\"pageSegMode\":3,\"maxPixels\":12000000,\"collectWordRegions\":true}";
+        const std::string metricsJson =
+            "{\"meanConfidence\":" + std::to_string(task.result.meanConfidence) +
+            ",\"regionCount\":" + std::to_string(regions.size()) + "}";
+        iep::core::Database writer(databasePath);
+        if (!writer.open()) {
+            task.error = QString::fromStdString(writer.lastError());
+            return task;
+        }
+        if (!writer.saveRecognition(assetId, indexedMtime, "Tesseract 5.5.5", "eng+rus",
+                                     optionsJson, task.result.text, metricsJson, regions)) {
+            task.error = QString::fromStdString(writer.lastError());
+            journal->log(QStringLiteral("ocr.persistence.failed"), task.error,
+                         iep::core::SessionLogLevel::Error);
+            return task;
+        }
+        task.persisted = true;
+        journal->log(QStringLiteral("ocr.completed"),
+            QStringLiteral("asset=%1 confidence=%2 words=%3")
+                .arg(assetId).arg(task.result.meanConfidence).arg(regions.size()));
+        return task;
+    }));
+}
+
+void MainWindow::applyOcrResult(const OcrTaskResult& result) {
+    ocrButton_->setEnabled(assetList_->currentIndex().isValid());
+    if (!result.error.isEmpty()) {
+        ocrText_->setPlainText(tr("Ошибка OCR: %1").arg(result.error));
+        statusBar()->showMessage(tr("Распознавание не завершено: %1").arg(result.error), 15000);
+        journal_->log(QStringLiteral("ocr.ui.failed"), result.error,
+                      iep::core::SessionLogLevel::Warning);
+        return;
+    }
+    const QString recognized = QString::fromUtf8(
+        result.result.text.data(), static_cast<qsizetype>(result.result.text.size()));
+    ocrText_->setPlainText(recognized.trimmed().isEmpty()
+        ? tr("Текст не обнаружен.") : recognized);
+    statusBar()->showMessage(
+        tr("OCR завершён · уверенность %1% · слов: %2 · %3")
+            .arg(result.result.meanConfidence)
+            .arg(result.result.regions.size())
+            .arg(result.persisted ? tr("сохранено в поисковый индекс") : tr("не сохранено")),
+        12000);
+    journal_->log(QStringLiteral("ocr.ui.displayed"),
+        QStringLiteral("confidence=%1 persisted=%2")
+            .arg(result.result.meanConfidence).arg(result.persisted));
+}
+
+void MainWindow::searchOcr() {
+    const QString query = ocrSearchInput_->text().trimmed();
+    if (query.isEmpty()) {
+        statusBar()->showMessage(tr("Введите фразу для поиска по OCR."));
+        return;
+    }
+    const auto results = database_->searchRecognition(query.toUtf8().toStdString(), 200);
+    if (results.empty()) {
+        const std::string error = database_->lastError();
+        statusBar()->showMessage(error.empty()
+            ? tr("По фразе «%1» совпадений не найдено.").arg(query)
+            : tr("Ошибка OCR-поиска: %1").arg(QString::fromStdString(error)), 12000);
+        journal_->log(QStringLiteral("ocr.search.empty"), query);
+        return;
+    }
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Результаты поиска по распознанному тексту"));
+    dialog.resize(820, 520);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* summary = new QLabel(tr("Найдено совпадений: %1. Дважды щёлкните результат, чтобы открыть изображение.")
+                                   .arg(results.size()), &dialog);
+    auto* list = new QListWidget(&dialog);
+    for (const auto& result : results) {
+        const QString name = QString::fromUtf8(result.nameUtf8.data(),
+                                                static_cast<qsizetype>(result.nameUtf8.size()));
+        const QString snippet = QString::fromUtf8(result.snippet.data(),
+                                                   static_cast<qsizetype>(result.snippet.size()));
+        const QString path = QString::fromUtf8(result.pathUtf8.data(),
+                                                static_cast<qsizetype>(result.pathUtf8.size()));
+        auto* item = new QListWidgetItem(name + QStringLiteral("\n") + snippet, list);
+        item->setData(Qt::UserRole, path);
+        item->setToolTip(path);
+    }
+    auto* closeButton = new QPushButton(tr("Закрыть"), &dialog);
+    layout->addWidget(summary);
+    layout->addWidget(list, 1);
+    layout->addWidget(closeButton);
+    connect(list, &QListWidget::itemDoubleClicked, &dialog,
+            [this, &dialog](QListWidgetItem* item) {
+                const QString path = item->data(Qt::UserRole).toString();
+                dialog.accept();
+                showImage(pathFromQString(path));
+            });
+    connect(closeButton, &QPushButton::clicked, &dialog, &QDialog::accept);
+    journal_->log(QStringLiteral("ocr.search.completed"),
+                  QStringLiteral("query=%1 results=%2").arg(query).arg(results.size()));
+    dialog.exec();
 }
 
 void MainWindow::loadLibrary() {

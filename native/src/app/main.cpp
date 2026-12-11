@@ -5,6 +5,9 @@
 #include <QFile>
 #include <QMessageBox>
 #include <QStandardPaths>
+#include <QImage>
+#include <QPainter>
+#include <QFont>
 #include <QTimer>
 #include <filesystem>
 #include <stdexcept>
@@ -58,13 +61,13 @@ int main(int argc, char* argv[]) {
         std::filesystem::path(QDir(dataDir).filePath(QStringLiteral("iep.sqlite3")).toStdWString());
 
     try {
+        auto ocrEngine = std::make_shared<iep::core::OcrEngine>();
         if (smokeTest) {
-            iep::core::OcrEngine ocr;
             const std::filesystem::path tessdataPath =
                 std::filesystem::path(QCoreApplication::applicationDirPath().toStdWString()) /
                 "tessdata";
-            if (!ocr.initialize(tessdataPath, "eng+rus")) {
-                const QString message = QString::fromStdString(ocr.lastError());
+            if (!ocrEngine->initialize(tessdataPath, "eng+rus")) {
+                const QString message = QString::fromStdString(ocrEngine->lastError());
                 const QString errorPath = qEnvironmentVariable("IEP_SMOKE_ERROR");
                 if (!errorPath.isEmpty()) {
                     QFile errorFile(errorPath);
@@ -73,8 +76,36 @@ int main(int argc, char* argv[]) {
                 }
                 return 5;
             }
+
+            QImage sample(1200, 180, QImage::Format_RGB32);
+            sample.fill(Qt::white);
+            {
+                QPainter painter(&sample);
+                painter.setRenderHint(QPainter::TextAntialiasing, false);
+                painter.setPen(Qt::black);
+                painter.setFont(QFont(QStringLiteral("Arial"), 48, QFont::Bold));
+                painter.drawText(sample.rect(), Qt::AlignCenter,
+                                 QStringLiteral("IMAGE EXPLORER 12345"));
+            }
+            iep::core::OcrOptions options;
+            options.pageSegMode = 7;
+            const auto recognized = ocrEngine->recognize(sample, options);
+            const QString recognizedText = QString::fromUtf8(
+                recognized.text.data(), static_cast<qsizetype>(recognized.text.size()));
+            if (!recognized.ok || !recognizedText.contains(QStringLiteral("IMAGE"))) {
+                const QString message = recognized.ok
+                    ? QStringLiteral("OCR smoke image text was not recognized: %1").arg(recognizedText)
+                    : QString::fromStdString(recognized.error);
+                const QString errorPath = qEnvironmentVariable("IEP_SMOKE_ERROR");
+                if (!errorPath.isEmpty()) {
+                    QFile errorFile(errorPath);
+                    if (errorFile.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                        errorFile.write(message.toUtf8());
+                }
+                return 6;
+            }
         }
-        iep::app::MainWindow window(databasePath);
+        iep::app::MainWindow window(databasePath, nullptr, ocrEngine);
         window.show();
         if (smokeTest) {
             QTimer::singleShot(250, &application, [&application]() {

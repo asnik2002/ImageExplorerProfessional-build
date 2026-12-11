@@ -59,6 +59,8 @@ QVariant AssetListModel::data(const QModelIndex& index, int role) const {
     const auto& asset = assets_[static_cast<std::size_t>(index.row())];
     if (role == Qt::DisplayRole) return qStringFromUtf8(asset.nameUtf8);
     if (role == Qt::UserRole) return qStringFromUtf8(asset.pathUtf8);
+    if (role == Qt::UserRole + 1) return QVariant::fromValue<qlonglong>(asset.id);
+    if (role == Qt::UserRole + 2) return QVariant::fromValue<qlonglong>(asset.mtimeNs);
     if (role == Qt::ToolTipRole) return qStringFromUtf8(asset.pathUtf8);
     if (role == Qt::DecorationRole) return thumbnailData(asset);
     return {};
