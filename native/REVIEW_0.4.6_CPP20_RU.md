@@ -18,7 +18,8 @@
 5. **Decoder limits.** The initial decoder checks image readability and dimensions before preview allocation, with maximum dimension and pixel-count guards. Corrupt image tests verify that malformed content does not terminate the process.
 6. **Original protection.** Copy operations use a same-directory temporary file, compare file size and SHA-256, and rename only after verification. Existing destinations are rejected. Atomic project writes use QSaveFile and a final no-overwrite rename. Source files are never opened for writing.
 7. **Database concurrency.** The UI and scanner use separate SQLite connections. Each connection uses FULLMUTEX, a busy timeout, WAL and foreign keys.
-8. **Smoke test.** The native executable must initialize an isolated temporary data directory, create a Qt window, exit and produce the exact smoke marker. No HTTP server or localhost listener is present.
+8. **Session journal.** The UI exposes a timestamped session journal backed by a bounded, thread-safe RAM buffer. No file-writing or persistence API exists; tests verify timestamps, capacity trimming, clear and no filesystem output.
+9. **Smoke test.** The native executable must initialize an isolated temporary data directory, create a Qt window, exit and produce the exact smoke marker. No HTTP server or localhost listener is present.
 
 ## Native regression tests
 
@@ -32,6 +33,7 @@
 - Pre-migration backup creation.
 - Verified copy leaves the original unchanged and rejects overwrite.
 - Atomic creation of a new file and rejection of overwrite.
+- Volatile session journal timestamp, capacity, clear and no-persistence behavior.
 
 ## Release gate
 
