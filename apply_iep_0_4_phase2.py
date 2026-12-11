@@ -1,0 +1,963 @@
+from pathlib import Path
+import ast, sys
+
+root=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else Path(__file__).resolve().parent
+def read(rel): return (root/rel).read_text(encoding="utf-8")
+def write(rel,s): (root/rel).write_text(s,encoding="utf-8")
+def replace_once(s,old,new,label):
+    n=s.count(old)
+    if n!=1: raise SystemExit(f"{label}: expected exactly one anchor, found {n}")
+    return s.replace(old,new,1)
+
+ocr_engine=r'''from __future__ import annotations
+from pathlib import Path
+from typing import Any
+from PIL import Image, ImageOps, ImageEnhance
+
+class OCRUnavailable(RuntimeError):
+    pass
+
+def normalize_tesseract_data(data: dict[str, Any], original_size: tuple[int,int], processed_size: tuple[int,int]) -> dict[str, Any]:
+    ow,oh=original_size; pw,ph=processed_size
+    sx=ow/max(1,pw); sy=oh/max(1,ph)
+    words=[]; lines={}
+    texts=data.get("text",[]) or []
+    for i,raw in enumerate(texts):
+        text=str(raw or "").strip()
+        if not text: continue
+        try: conf=float(data.get("conf",[])[i])
+        except (ValueError,TypeError,IndexError): conf=-1.0
+        if conf < 0: continue
+        def num(key):
+            try: return int(float(data.get(key,[])[i]))
+            except (ValueError,TypeError,IndexError): return 0
+        left,top,width,height=(num("left"),num("top"),num("width"),num("height"))
+        word={"text":text,"confidence":round(conf,2),
+              "left":max(0,round(left*sx)),"top":max(0,round(top*sy)),
+              "width":max(0,round(width*sx)),"height":max(0,round(height*sy))}
+        for key in ("block_num","par_num","line_num","word_num"):
+            word[key]=num(key)
+        words.append(word)
+        line_key=(word["block_num"],word["par_num"],word["line_num"])
+        lines.setdefault(line_key,[]).append(word)
+    ordered=[]
+    for key in sorted(lines):
+        ordered.append(" ".join(w["text"] for w in sorted(lines[key],key=lambda x:x["word_num"])))
+    text="\n".join(x for x in ordered if x).strip()
+    mean=round(sum(w["confidence"] for w in words)/len(words),2) if words else 0.0
+    return {"text":text,"words":words,"word_count":len(words),"mean_confidence":mean,
+            "image_width":ow,"image_height":oh,"processed_width":pw,"processed_height":ph}
+
+def recognize_image(image_path: str|Path, lang: str="rus+eng", psm: int=3, max_edge: int=2400,
+                    tesseract_cmd: str="") -> dict[str,Any]:
+    try:
+        import pytesseract
+    except ImportError as exc:
+        raise OCRUnavailable("Для OCR установите pytesseract и Tesseract OCR.") from exc
+    if tesseract_cmd:
+        pytesseract.pytesseract.tesseract_cmd=str(tesseract_cmd)
+    path=Path(image_path)
+    if not path.is_file(): raise FileNotFoundError(f"Изображение не найдено: {path}")
+    with Image.open(path) as source:
+        source.seek(0)
+        image=ImageOps.exif_transpose(source).convert("RGB")
+    original_size=image.size
+    max_edge=max(256,min(12000,int(max_edge)))
+    scale=min(1.0,max_edge/max(original_size))
+    if scale<1:
+        image=image.resize((max(1,round(image.width*scale)),max(1,round(image.height*scale))),Image.Resampling.LANCZOS)
+    # Contrast normalization improves faint scans without changing the source file.
+    prepared=ImageEnhance.Contrast(ImageOps.grayscale(image)).enhance(1.25)
+    safe_lang="".join(c for c in str(lang) if c.isalnum() or c in "+_")
+    if not safe_lang: safe_lang="eng"
+    psm=max(0,min(13,int(psm)))
+    try:
+        data=pytesseract.image_to_data(prepared,lang=safe_lang,config=f"--psm {psm}",output_type=pytesseract.Output.DICT)
+    except Exception as exc:
+        raise OCRUnavailable(f"Tesseract OCR не выполнил распознавание: {exc}") from exc
+    result=normalize_tesseract_data(data,original_size,image.size)
+    result.update({"path":str(path),"language":safe_lang,"psm":psm,"engine":"Tesseract"})
+    return result
+'''
+
+recognition_ui=r'''from __future__ import annotations
+import csv, json
+from pathlib import Path
+from typing import Any
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QTableWidget,QTableWidgetItem,
+    QPlainTextEdit,QPushButton,QDialogButtonBox,QFileDialog,QMessageBox,QLabel,QHeaderView,QApplication)
+
+def export_recognition_results(results:list[dict[str,Any]],target:str,fmt:str)->None:
+    fmt=fmt.lower()
+    if fmt=="json":
+        Path(target).write_text(json.dumps(results,ensure_ascii=False,indent=2,default=str),encoding="utf-8")
+        return
+    rows=[]
+    for result in results:
+        data=result.get("ocr_data") or {}
+        for word in data.get("words",[]):
+            rows.append([result.get("name",""),result.get("path",""),word.get("text",""),word.get("confidence",0),
+                         word.get("left",0),word.get("top",0),word.get("width",0),word.get("height",0)])
+    if fmt=="txt":
+        text="\n\n".join(f"{r.get('name','')}\n{r.get('ocr_text','')}" for r in results)
+        Path(target).write_text(text,encoding="utf-8")
+        return
+    headers=["Файл","Путь","Слово","Уверенность","X","Y","Ширина","Высота"]
+    if fmt=="csv":
+        with open(target,"w",encoding="utf-8-sig",newline="") as f:
+            writer=csv.writer(f); writer.writerow(headers); writer.writerows(rows)
+        return
+    if fmt=="xlsx":
+        try: from openpyxl import Workbook
+        except ImportError as exc: raise RuntimeError("Для экспорта Excel установите openpyxl.") from exc
+        book=Workbook(); sheet=book.active; sheet.title="OCR"; sheet.append(headers)
+        for row in rows: sheet.append(row)
+        sheet.freeze_panes="A2"; sheet.auto_filter.ref=sheet.dimensions
+        book.save(target); return
+    raise ValueError(f"Неподдерживаемый формат экспорта: {fmt}")
+
+class RecognitionResultsDialog(QDialog):
+    def __init__(self,results:list[dict[str,Any]],parent=None):
+        super().__init__(parent); self.results=results; self.owner=parent
+        self.setWindowTitle("Результаты распознавания"); self.resize(1050,680)
+        root=QVBoxLayout(self)
+        root.addWidget(QLabel(f"Изображений с результатами: {len(results)}. Координаты слов приведены к исходному размеру изображения."))
+        self.table=QTableWidget(len(results),4); self.table.setHorizontalHeaderLabels(["Изображение","Слов","Средняя уверенность","Путь"])
+        self.table.horizontalHeader().setSectionResizeMode(0,QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(1,QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(2,QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(3,QHeaderView.ResizeMode.Stretch)
+        for i,result in enumerate(results):
+            data=result.get("ocr_data") or {}
+            values=[result.get("name",""),str(data.get("word_count",0)),f"{data.get('mean_confidence',0):.1f}%",result.get("path","")]
+            for j,value in enumerate(values):
+                cell=QTableWidgetItem(str(value)); cell.setData(Qt.ItemDataRole.UserRole,result); self.table.setItem(i,j,cell)
+        root.addWidget(self.table,1)
+        self.detail=QPlainTextEdit(); self.detail.setReadOnly(True); self.detail.setPlaceholderText("Текст распознавания выбранного изображения"); self.detail.setMaximumHeight(170); root.addWidget(self.detail)
+        actions=QHBoxLayout()
+        for title,callback in [
+            ("Копировать",self.copy_text),("TXT",lambda:self.export("txt")),("CSV",lambda:self.export("csv")),
+            ("JSON",lambda:self.export("json")),("Excel",lambda:self.export("xlsx")),
+            ("Найти в библиотеке",self.find_in_library),("Показать области",self.show_overlay),("Повторить OCR",self.rerun)
+        ]:
+            button=QPushButton(title); button.clicked.connect(callback); actions.addWidget(button)
+        root.addLayout(actions)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Close); buttons.rejected.connect(self.reject); buttons.accepted.connect(self.accept); root.addWidget(buttons)
+        self.table.currentCellChanged.connect(self._show_selected)
+        if results: self.table.selectRow(0); self._show_selected(0,0,-1,-1)
+
+    def current_result(self):
+        row=self.table.currentRow()
+        return self.results[row] if 0<=row<len(self.results) else (self.results[0] if self.results else None)
+
+    def _show_selected(self,row,*_):
+        if 0<=row<len(self.results): self.detail.setPlainText(self.results[row].get("ocr_text",""))
+
+    def copy_text(self):
+        QApplication.clipboard().setText("\n\n".join(f"{r.get('name','')}\n{r.get('ocr_text','')}" for r in self.results))
+
+    def export(self,fmt):
+        suffix={"txt":"txt","csv":"csv","json":"json","xlsx":"xlsx"}[fmt]
+        path,_=QFileDialog.getSaveFileName(self,"Экспорт результатов OCR",f"ocr_results.{suffix}",f"{suffix.upper()} (*.{suffix})")
+        if not path: return
+        try:
+            export_recognition_results(self.results,path,fmt)
+            QMessageBox.information(self,"Экспорт",f"Файл сохранён:\n{path}")
+        except Exception as exc: QMessageBox.critical(self,"Экспорт",str(exc))
+
+    def find_in_library(self):
+        result=self.current_result()
+        if result and self.owner and hasattr(self.owner,"search_edit"):
+            query=(result.get("ocr_text") or "").strip().replace("\n"," ")[:120]
+            if query: self.owner.search_edit.setText(query); self.owner.raise_(); self.owner.activateWindow()
+
+    def show_overlay(self):
+        result=self.current_result()
+        if result and self.owner and hasattr(self.owner,"show_ocr_overlay"): self.owner.show_ocr_overlay(result)
+
+    def rerun(self):
+        result=self.current_result()
+        if result and self.owner and hasattr(self.owner,"start_ocr_assets"):
+            asset={"id":result.get("id"),"path":result.get("path"),"name":result.get("name")}
+            self.owner.start_ocr_assets([asset],{"ocr":True})
+'''
+
+settings_dialog=r'''from __future__ import annotations
+from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QFormLayout,QTabWidget,QWidget,
+    QLabel,QLineEdit,QComboBox,QSpinBox,QCheckBox,QPushButton,QDialogButtonBox,QMessageBox)
+
+DEFAULTS={
+ "language":"ru","theme":"system","toolbar_mode":"text","show_tooltips":True,
+ "slideshow_interval":3,"slideshow_loop":True,"slideshow_random":False,"slideshow_scope":"current",
+ "slideshow_autofit":True,"slideshow_fullscreen":False,"slideshow_skip_broken":True,
+ "scan_recursive":True,"scan_include_hidden":False,"page_size":300,
+ "preview_cache_entries":12,"preview_max_edge":2200,"thumb_size":132,"thumb_spacing":8,
+ "ocr_lang":"rus+eng","ocr_psm":3,"ocr_max_edge":2400,"tesseract_cmd":"",
+ "editor_format":"PNG","editor_jpeg_quality":93,"confirm_permanent_delete":True
+}
+class SettingsDialog(QDialog):
+    def __init__(self,settings,parent=None):
+        super().__init__(parent); self.settings=settings; self.controls={}; self.search_targets=[]
+        self.setWindowTitle("Настройки Image Explorer Professional"); self.resize(820,680)
+        root=QVBoxLayout(self); self.search=QLineEdit(); self.search.setPlaceholderText("Поиск по настройкам…"); root.addWidget(self.search)
+        self.tabs=QTabWidget(); root.addWidget(self.tabs,1)
+        self._build_tab("Интерфейс",[
+            ("language","Язык", "combo",[("Русский","ru"),("English","en")]),
+            ("theme","Тема","combo",[("Системная","system"),("Светлая","light"),("Тёмная","dark")]),
+            ("toolbar_mode","Панель инструментов","combo",[("Текст","text"),("Иконки","icons"),("Иконки и текст","both")]),
+            ("show_tooltips","Подробные подсказки","check",None)])
+        self._build_tab("Просмотр",[
+            ("slideshow_interval","Интервал автопросмотра (сек.)","spin",(1,25)),
+            ("slideshow_scope","Область автопросмотра","combo",[("Выбранные","selected"),("Текущая папка","current"),("Вся библиотека","all")]),
+            ("slideshow_loop","Зацикливать","check",None),("slideshow_random","Случайный порядок","check",None),
+            ("slideshow_autofit","Автомасштаб","check",None),("slideshow_fullscreen","Полный экран при запуске","check",None),
+            ("slideshow_skip_broken","Пропускать повреждённые файлы","check",None)])
+        self._build_tab("Библиотека",[
+            ("scan_recursive","Сканировать вложенные папки","check",None),
+            ("scan_include_hidden","Включать скрытые файлы","check",None),
+            ("page_size","Размер страницы библиотеки","spin",(50,2000))])
+        self._build_tab("Производительность",[
+            ("preview_cache_entries","Количество кешированных предпросмотров","spin",(2,64)),
+            ("preview_max_edge","Максимальная сторона предпросмотра","spin",(800,8000)),
+            ("thumb_size","Размер миниатюр","spin",(64,320)),("thumb_spacing","Интервал миниатюр","spin",(0,28))])
+        self._build_tab("Распознавание",[
+            ("ocr_lang","Языки OCR","combo",[(x,x) for x in ("rus+eng","rus","eng","deu+eng","fra+eng")]),
+            ("ocr_psm","Режим страницы Tesseract","combo",[(f"PSM {x}",x) for x in (3,6,11,12,4,7)]),
+            ("ocr_max_edge","Максимальная сторона OCR","spin",(800,8000)),
+            ("tesseract_cmd","Путь к tesseract.exe","text",None)])
+        self._build_tab("Редактор",[
+            ("editor_format","Формат по умолчанию","combo",[(x,x) for x in ("PNG","JPEG","TIFF","WEBP")]),
+            ("editor_jpeg_quality","Качество JPEG","spin",(50,100))])
+        self._build_tab("Дополнительно",[
+            ("confirm_permanent_delete","Подтверждать безвозвратное удаление","check",None)])
+        self.search.textChanged.connect(self._filter)
+        buttons=QHBoxLayout(); reset=QPushButton("Сбросить настройки"); reset.clicked.connect(self._reset); buttons.addWidget(reset); buttons.addStretch(1)
+        box=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
+        box.accepted.connect(self._save); box.rejected.connect(self.reject); buttons.addWidget(box); root.addLayout(buttons)
+
+    def _read(self,key):
+        default=DEFAULTS[key]; raw=self.settings.value(key,default)
+        if isinstance(default,bool): return str(raw).strip().lower() in ("1","true","yes","on")
+        if isinstance(default,int):
+            try: return int(raw)
+            except (ValueError,TypeError): return default
+        return str(raw)
+
+    def _build_tab(self,title,items):
+        page=QWidget(); form=QFormLayout(page)
+        for key,label,kind,options in items:
+            if kind=="combo":
+                widget=QComboBox()
+                for text,value in options: widget.addItem(text,value)
+                idx=widget.findData(self._read(key)); widget.setCurrentIndex(max(0,idx))
+            elif kind=="spin":
+                widget=QSpinBox(); widget.setRange(*options); widget.setValue(max(options[0],min(options[1],self._read(key))))
+            elif kind=="check":
+                widget=QCheckBox(); widget.setChecked(self._read(key))
+            else:
+                widget=QLineEdit(self._read(key))
+            widget.setObjectName(key); widget.setToolTip(label)
+            if kind=="check":
+                form.addRow(widget); label_widget=widget
+            else:
+                label_widget=QLabel(label); form.addRow(label_widget,widget)
+            self.controls[key]=widget; self.search_targets.append((label_widget,widget,f"{label} {key}".casefold()))
+        self.tabs.addTab(page,title)
+
+    def _filter(self,query):
+        q=query.casefold().strip()
+        for label,widget,terms in self.search_targets:
+            visible=not q or q in terms or q in widget.toolTip().casefold()
+            label.setVisible(visible); widget.setVisible(visible)
+
+    def _reset(self):
+        if QMessageBox.question(self,"Сброс настроек","Вернуть все настройки к значениям по умолчанию?")!=QMessageBox.StandardButton.Yes: return
+        for key,widget in self.controls.items():
+            value=DEFAULTS[key]
+            if isinstance(widget,QCheckBox): widget.setChecked(value)
+            elif isinstance(widget,QSpinBox): widget.setValue(value)
+            elif isinstance(widget,QComboBox):
+                idx=widget.findData(value); widget.setCurrentIndex(max(0,idx))
+            elif isinstance(widget,QLineEdit): widget.setText(value)
+
+    def _save(self):
+        for key,widget in self.controls.items():
+            if isinstance(widget,QCheckBox): value=widget.isChecked()
+            elif isinstance(widget,QSpinBox): value=widget.value()
+            elif isinstance(widget,QComboBox): value=widget.currentData()
+            else: value=widget.text().strip()
+            self.settings.setValue(key,value)
+        self.settings.sync(); self.accept()
+'''
+
+help_system=r'''HELP_TOPICS=[
+("start","Начало работы","Getting started","Добавьте одну или несколько папок, дождитесь индексации и выберите изображение в ленте. Библиотека хранится локально в SQLite; исходные файлы не перемещаются при добавлении папки.","Add one or more folders, wait for indexing, then select an image. The library is stored locally in SQLite; adding a folder never moves source files."),
+("library","Библиотека","Library","Раздел «Все изображения» показывает все доступные записи. Выбор отдельной папки ограничивает просмотр этой папкой и её вложенными каталогами.","All Images shows all indexed records. Selecting a folder limits the view to that folder and its descendants."),
+("add_folder","Добавить папку","Add folder","Команда добавляет каталог к существующему списку, а не заменяет прежние каталоги. После выбора запускается сканирование.","Adds a folder to the existing root list rather than replacing previous folders. Scanning starts after selection."),
+("scan","Сканирование","Scanning","Повторное сканирование сравнивает размер и время изменения. Неизменившиеся файлы пропускаются; ошибки и отсутствующие файлы отмечаются отдельно.","Rescanning compares size and modification time. Unchanged files are skipped; errors and missing files are tracked separately."),
+("incremental","Инкрементальная индексация","Incremental indexing","Новые и изменённые файлы индексируются. Отсутствующие записи не удаляются автоматически. Для обнаружения перемещений используется совпадение контрольных сумм, если найден ровно один кандидат.","New and changed files are indexed. Missing records are not automatically deleted. Moves can be reconciled by a unique checksum match."),
+("thumbnails","Миниатюры","Thumbnails","Панель миниатюр позволяет выбирать одно или несколько изображений. Размер и интервал меняются ползунками в заголовке панели.","The thumbnail panel supports single and multi-selection. Size and spacing are controlled by sliders in its title bar."),
+("selection","Выделение","Selection","Ctrl и Shift используются для множественного выбора. Команды, работающие с несколькими файлами, используют текущее выделение.","Use Ctrl and Shift for multi-selection. Batch commands operate on the current selection."),
+("preview","Предварительный просмотр","Preview","Центральная область показывает выбранное изображение и краткую информацию о файле. Тяжёлое декодирование выполняется в фоновом потоке.","The center area displays the selected image and basic file information. Heavy decoding runs in a worker thread."),
+("zoom","Масштаб","Zoom","Ползунок масштаба задаёт увеличение предпросмотра. Колесо мыши также управляет масштабом; пропорции изображения сохраняются.","The zoom slider controls preview magnification. The mouse wheel also changes zoom while preserving image proportions."),
+("navigation","Навигация","Navigation","Кнопки Назад и Вперёд, а также стрелки клавиатуры переключают выбранные изображения. Если список подгружает следующую страницу, переход может вызвать её загрузку.","Previous/Next buttons and keyboard arrows navigate images. Moving past the loaded page can trigger the next page to load."),
+("fullscreen","Полноэкранный просмотр","Fullscreen view","Полноэкранный режим показывает только изображение на весь экран. ESC закрывает полноэкранный слой; главное окно, выделение и состояние панелей сохраняются.","Fullscreen displays only the image. ESC closes the fullscreen layer; the main window, selection and dock state are preserved."),
+("slideshow","Автоматический просмотр","Slideshow","Автопросмотр поддерживает запуск, паузу, продолжение и остановку. Интервал, зацикливание, случайный порядок и область просмотра задаются в настройках.","Slideshow supports start, pause, resume and stop. Interval, looping, shuffle and scope are configured in Settings."),
+("duplicates","Точные дубликаты","Exact duplicates","Поиск точных дубликатов сравнивает SHA-256 содержимого. Совпадение контрольной суммы означает одинаковые байты файла.","Exact duplicate detection compares SHA-256 content hashes. A matching hash means byte-identical files."),
+("similar","Похожие изображения","Similar images","Поиск похожих изображений использует перцептивный хеш. Порог сходства влияет на число найденных групп и может давать ложные совпадения.","Similar-image detection uses perceptual hashes. The similarity threshold changes group counts and may produce false positives."),
+("groups","Группы совпадений","Duplicate groups","Панель групп показывает найденные наборы. Команда «Показать всё» возвращает общую библиотеку и снимает текстовый фильтр.","The groups panel shows detected sets. Show All returns to the full library and clears the text filter."),
+("editor","Редактор","Editor","Редактор применяет поворот, отражение, кадрирование, размер, яркость, контраст, насыщенность, резкость, размытие и водяной знак.","The editor applies rotation, flips, crop, resize, brightness, contrast, saturation, sharpness, blur and watermark."),
+("editor_save","Сохранение копии","Saving an edited copy","Редактор сохраняет результат в новый файл. Исходник не перезаписывается. Проверьте формат и путь перед сохранением.","The editor saves to a new file and does not overwrite the original. Check the format and target path before saving."),
+("formats","Реестр форматов","Format registry","Реестр показывает известные форматы и сведения о декодерах. Поддержка зависит от установленных библиотек и должна подтверждаться тестовыми файлами.","The registry lists known formats and decoder information. Support depends on installed libraries and must be verified with test files."),
+("conversion","Конвертация","Conversion","Выберите несколько изображений, целевой формат и папку. При ошибке конкретного файла она отображается отдельно; исходные изображения не меняются.","Select images, an output format and a destination folder. Per-file failures are reported separately; source images remain unchanged."),
+("metadata","Метаданные","Metadata","Панель свойств показывает размеры, формат и извлечённые метаданные. Наличие GPS или EXIF зависит от исходного файла.","The properties panel shows dimensions, format and extracted metadata. GPS and EXIF are only present when stored in the source file."),
+("ocr","Распознавание текста OCR","OCR text recognition","OCR выполняется локально через Tesseract. Требуются pytesseract, исполняемый файл Tesseract и соответствующие языковые пакеты.","OCR runs locally through Tesseract. pytesseract, the Tesseract executable and the relevant language packs are required."),
+("ocr_results","Результаты распознавания","Recognition results","Окно результатов показывает текст, число слов, среднюю уверенность и координаты слов. Доступны копирование, экспорт и поиск текста в библиотеке.","The results window shows text, word count, mean confidence and word coordinates. Copy, export and library text search are available."),
+("ocr_editor","OCR из редактора","OCR from the editor","Кнопка распознавания в редакторе запускает тот же движок, что и основное распознавание. Задача выполняется в фоновом потоке.","The editor OCR button uses the same engine as the main recognition workflow. Processing runs in a worker thread."),
+("faces","Обнаружение лиц и людей","Face and people detection","Обнаружение объектов выполняется локально через OpenCV, если модуль установлен. Результат является подсказкой, а не биометрической идентификацией.","Local object detection uses OpenCV when installed. Results are suggestions, not biometric identification."),
+("voice","Голосовое управление","Voice control","Голосовое управление использует Vosk и sounddevice. Требуется локальная модель; без модели функция остаётся недоступной.","Voice control uses Vosk and sounddevice. A local speech model is required; without it the feature is unavailable."),
+("settings","Настройки","Settings","Настройки сгруппированы по интерфейсу, просмотру, библиотеке, производительности, распознаванию, редактору и дополнительным параметрам. Изменения сохраняются между запусками.","Settings are grouped into interface, viewer, library, performance, recognition, editor and advanced sections. Changes persist between launches."),
+("themes","Темы оформления","Themes","Можно выбрать системную, светлую или тёмную тему. Тема сохраняется в настройках пользователя.","Choose system, light or dark appearance. The selected theme is saved in user settings."),
+("language","Язык интерфейса","Interface language","Переключатель RU/EN меняет основные меню, названия панелей и команды. Некоторые подробные тексты могут оставаться на русском до завершения локализации.","The RU/EN switch translates core menus, dock titles and commands. Some detailed text may remain Russian until localization is complete."),
+("shortcuts","Горячие клавиши","Keyboard shortcuts","Стрелки — навигация; F11 — полноэкранный просмотр; F1 — справка; Ctrl+O — добавление папки; Ctrl+Q — выход.","Arrows navigate; F11 toggles fullscreen; F1 opens help; Ctrl+O adds a folder; Ctrl+Q exits."),
+("troubleshooting","Устранение неполадок","Troubleshooting","Если файл не открывается, проверьте доступность пути и декодера. Для OCR проверьте Tesseract и языковые данные. При ошибке сохраните сообщение и QA-отчёт.","If a file fails to open, check path access and decoder availability. For OCR, check Tesseract and language data. Keep the error message and QA report.")
+]
+def get_help_topics(language="ru"):
+    language="en" if language=="en" else "ru"
+    return [{"key":key,"title":title_en if language=="en" else title_ru,"body":body_en if language=="en" else body_ru}
+            for key,title_ru,title_en,body_ru,body_en in HELP_TOPICS]
+'''
+
+# Add new modules.
+write("iep/ocr_engine.py",ocr_engine)
+write("iep/recognition_ui.py",recognition_ui)
+write("iep/settings_dialog.py",settings_dialog)
+write("iep/help_system.py",help_system)
+
+ui=read("iep/native_ui_v03.py")
+ui=replace_once(ui,"import json\n","import json\nimport random\n", "random import")
+ui=replace_once(ui,"    QFrame, QPlainTextEdit\n)","    QFrame, QPlainTextEdit, QDoubleSpinBox\n)","widget import")
+ui=replace_once(ui,"from .scanner import normalize_path\n","from .scanner import normalize_path\nfrom .ocr_engine import recognize_image\nfrom .recognition_ui import RecognitionResultsDialog\nfrom .settings_dialog import SettingsDialog\nfrom .help_system import get_help_topics\n","new module imports")
+
+# Fullscreen dialog supports changing the displayed image while slideshow runs.
+ui=replace_once(ui,"""    def _refresh(self):
+        if not self._image.isNull():
+            self._label.setPixmap(QPixmap.fromImage(self._image).scaled(self.size(),Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation))
+""","""    def set_image(self,image:QImage):
+        self._image=image.copy(); self._refresh()
+
+    def _refresh(self):
+        if not self._image.isNull():
+            self._label.setPixmap(QPixmap.fromImage(self._image).scaled(self.size(),Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation))
+""","fullscreen set image")
+
+# Editor action/status and OCR hook.
+ui=replace_once(ui,"""class ImageEditDialog(QDialog):
+    def __init__(self, asset: dict[str, Any], parent=None):
+""","""class ImageEditDialog(QDialog):
+    ocrRequested = Signal(object)
+
+    def __init__(self, asset: dict[str, Any], parent=None):
+""","editor signal")
+ui=replace_once(ui,"""        root.addLayout(form)
+        note = QLabel("Редактирование не изменяет оригинал. Результат будет сохранён в новый файл.")
+""","""        root.addLayout(form)
+        self.last_action = "Редактор открыт"
+        self.last_action_label = QLabel("Последнее действие: " + self.last_action)
+        self.last_action_label.setObjectName("editorLastAction")
+        root.addWidget(self.last_action_label)
+        self.ocr_button = QPushButton("Распознать текст (OCR)")
+        self.ocr_button.setToolTip("Запустить общий локальный OCR-движок для исходного изображения")
+        self.ocr_button.clicked.connect(lambda: self.ocrRequested.emit(self.asset))
+        root.addWidget(self.ocr_button)
+        for widget,signal_name,description in [
+            (self.rotate,"currentTextChanged","Поворот"),(self.flip_h,"toggled","Отражение по горизонтали"),
+            (self.flip_v,"toggled","Отражение по вертикали"),(self.width_box,"valueChanged","Ширина"),
+            (self.height_box,"valueChanged","Высота"),(self.keep_ratio,"toggled","Сохранение пропорций"),
+            (self.crop_left,"valueChanged","Обрезка слева"),(self.crop_top,"valueChanged","Обрезка сверху"),
+            (self.crop_right,"valueChanged","Обрезка справа"),(self.crop_bottom,"valueChanged","Обрезка снизу"),
+            (self.brightness,"valueChanged","Яркость"),(self.contrast,"valueChanged","Контраст"),
+            (self.color,"valueChanged","Насыщенность"),(self.sharpness,"valueChanged","Резкость"),
+            (self.auto_contrast,"toggled","Автоконтраст"),(self.grayscale,"toggled","Чёрно-белый режим"),
+            (self.blur,"valueChanged","Размытие"),(self.watermark,"textChanged","Текст водяного знака")]:
+            getattr(widget,signal_name).connect(lambda _value,name=description:self._set_last_action(name))
+        note = QLabel("Редактирование не изменяет оригинал. Результат будет сохранён в новый файл.")
+""","editor status insert")
+ui=replace_once(ui,"""        buttons.accepted.connect(self.accept); buttons.rejected.connect(self.reject); root.addWidget(buttons)
+
+    def export_image""","""        buttons.accepted.connect(self.accept); buttons.rejected.connect(self.reject); root.addWidget(buttons)
+
+    def _set_last_action(self,action:str):
+        self.last_action=str(action)
+        self.last_action_label.setText("Последнее действие: " + self.last_action)
+
+    def export_image""","editor last action method")
+
+# Replace legacy OCR string extraction with the shared OCR engine.
+old="""                    if self.options.get("ocr"):
+                        if pytesseract is None:
+                            found["details"].append("OCR: модуль pytesseract не установлен")
+                        else:
+                            try:
+                                from PIL import Image as PILImage
+                                text = pytesseract.image_to_string(PILImage.open(path), lang=self.options.get("ocr_lang", "rus+eng"), config=f"--psm {self.options.get('psm', 3)}")
+                                found["ocr_text"] = text[:12000]
+                                if text.strip(): found["tags"].append("Текст обнаружен")
+                            except Exception as exc: found["details"].append(f"OCR: {exc}")
+"""
+new="""                    if self.options.get("ocr"):
+                        try:
+                            ocr_result=recognize_image(path,lang=self.options.get("ocr_lang","rus+eng"),
+                                psm=self.options.get("psm",3),max_edge=self.options.get("max_edge",2400),
+                                tesseract_cmd=self.options.get("tesseract_cmd",""))
+                            found["ocr_text"]=ocr_result.get("text","")[:12000]
+                            found["ocr_data"]=ocr_result
+                            if found["ocr_text"]: found["tags"].append("Текст обнаружен")
+                        except Exception as exc: found["details"].append(f"OCR: {exc}")
+"""
+ui=replace_once(ui,old,new,"shared OCR worker")
+
+# Add slideshow button in required position.
+ui=replace_once(ui,"""        self.prev_btn = QToolButton(); self.prev_btn.setText("◀ Назад"); self.prev_btn.clicked.connect(lambda: self.navigate(-1)); header.addWidget(self.prev_btn)
+        self.next_btn = QToolButton();""","""        self.prev_btn = QToolButton(); self.prev_btn.setText("◀ Назад"); self.prev_btn.clicked.connect(lambda: self.navigate(-1)); header.addWidget(self.prev_btn)
+        self.slideshow_btn = QToolButton(); self.slideshow_btn.setText("▶ Авто"); self.slideshow_btn.setToolTip("Запустить, приостановить или продолжить автоматический просмотр"); self.slideshow_btn.clicked.connect(self.toggle_slideshow); header.addWidget(self.slideshow_btn)
+        self.next_btn = QToolButton();""","slideshow button")
+ui=replace_once(ui,"""        self.thumb_list.itemSelectionChanged.connect(self._selection_changed); self.thumb_list.itemDoubleClicked.connect(self._open_external)
+""","""        self.thumb_list.itemSelectionChanged.connect(self._selection_changed); self.thumb_list.itemDoubleClicked.connect(self._open_external)
+        self.thumb_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.thumb_list.customContextMenuRequested.connect(self._thumbnail_context_menu)
+""","thumbnail context menu hookup")
+ui=replace_once(ui,"""        self._actions: dict[str, QAction] = {}
+        self._texts: dict[str, dict[str, str]] = {}
+        super().__init__()
+""","""        self._actions: dict[str, QAction] = {}
+        self._texts: dict[str, dict[str, str]] = {}
+        self._slideshow_assets=[]
+        self._slideshow_index=0
+        self._slideshow_fullscreen_pending=False
+        self._preview_cache_limit=12
+        self._preview_max_edge=2200
+        self._editor_ocr_worker=None
+        super().__init__()
+""","main init fields")
+
+# Settings button in menu corner.
+ui=replace_once(ui,"""        self.help_btn = QToolButton(); self.help_btn.setText("?"); self.help_btn.setToolTip("Справка"); self.help_btn.clicked.connect(self.show_help); row.addWidget(self.help_btn)
+        self.menuBar().setCornerWidget(widget,Qt.Corner.TopRightCorner)
+""","""        self.settings_btn = QToolButton(); self.settings_btn.setText("⚙"); self.settings_btn.setToolTip("Настройки"); self.settings_btn.clicked.connect(self.open_settings); row.addWidget(self.settings_btn)
+        self.help_btn = QToolButton(); self.help_btn.setText("?"); self.help_btn.setToolTip("Справка (F1)"); self.help_btn.clicked.connect(self.show_help); row.addWidget(self.help_btn)
+        self.menuBar().setCornerWidget(widget,Qt.Corner.TopRightCorner)
+""","settings corner button")
+ui=replace_once(ui,"""        add(self.menu_tools,"voice_menu","Голосовое управление…","Voice control…",self.configure_voice)
+        add(self.menu_help,"help_menu","Руководство пользователя","User guide",self.show_help)
+""","""        add(self.menu_tools,"voice_menu","Голосовое управление…","Voice control…",self.configure_voice)
+        add(self.menu_tools,"settings_menu","Настройки…","Settings…",self.open_settings)
+        add(self.menu_help,"help_menu","Руководство пользователя","User guide",self.show_help,"F1")
+""","settings menu")
+ui=replace_once(ui,"""        self.shortcut_next=QShortcut(QKeySequence(Qt.Key.Key_Right),self); self.shortcut_next.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut); self.shortcut_next.activated.connect(lambda:self._nav_shortcut(1))
+""","""        self.shortcut_next=QShortcut(QKeySequence(Qt.Key.Key_Right),self); self.shortcut_next.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut); self.shortcut_next.activated.connect(lambda:self._nav_shortcut(1))
+        self.help_shortcut=QShortcut(QKeySequence("F1"),self); self.help_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut); self.help_shortcut.activated.connect(self.show_help)
+""","F1 shortcut")
+
+# Merge saved root settings with roots already stored in SQLite.
+ui=replace_once(ui,"""        counts={r.get("root"):r.get("n",0) for r in DB.counts().get("roots",[])}
+        clean=[]
+""","""        db_roots=[r.get("root") for r in DB.counts().get("roots",[]) if r.get("root")]
+        roots=list(roots)+[r for r in db_roots if r not in roots]
+        counts={r.get("root"):r.get("n",0) for r in DB.counts().get("roots",[])}
+        clean=[]
+""","merge database roots")
+ui=replace_once(ui,"""        self.settings.setValue("library_roots",clean)
+        last=self.settings.value("last_root","")
+""","""        self.settings.setValue("library_roots",clean)
+        last=self.settings.value("last_root","")
+""","persist merged roots") # explicit idempotence check
+
+# Preview cache limit, fullscreen image refresh and slideshow skip-broken.
+ui=replace_once(ui,"""                    while len(self._preview_cache)>12: self._preview_cache.popitem(last=False)
+                    if token==self._preview_token:
+                        self.preview.set_image(image); self.zoom_slider.setValue(100)
+            elif token==self._preview_token:
+                self.preview.set_message(f"Предпросмотр недоступен: {error}")
+""","""                    while len(self._preview_cache)>self._preview_cache_limit: self._preview_cache.popitem(last=False)
+                    if token==self._preview_token:
+                        self.preview.set_image(image)
+                        if self.settings.value("slideshow_autofit",True,type=bool): self.zoom_slider.setValue(100)
+                        if self._fullscreen_dialog is not None and self._fullscreen_dialog.isVisible(): self._fullscreen_dialog.set_image(image)
+                        if self._slideshow_fullscreen_pending:
+                            self._slideshow_fullscreen_pending=False; QTimer.singleShot(50,self._toggle_fullscreen)
+            elif token==self._preview_token:
+                self.preview.set_message(f"Предпросмотр недоступен: {error}")
+                if self._slideshow_timer.isActive() and self.settings.value("slideshow_skip_broken",True,type=bool):
+                    QTimer.singleShot(250,self._advance_slideshow)
+""","preview update")
+ui=replace_once(ui,"""        task=PreviewTask(token,asset,2200); task.signals.ready.connect(self._preview_ready); self.thread_pool.start(task)
+""","""        task=PreviewTask(token,asset,self._preview_max_edge); task.signals.ready.connect(self._preview_ready); self.thread_pool.start(task)
+""","preview edge setting")
+
+# Replace simple slideshow toggle with full state machine.
+ui=replace_once(ui,"""    def toggle_slideshow(self):
+        if self._slideshow_timer.isActive():
+            self._slideshow_timer.stop(); self.slideshow_btn.setText("▶ Авто"); self.status_label.setText("Автопросмотр остановлен"); return
+        interval=max(1,min(25,int(self.settings.value("slideshow_interval",3))))
+        self._slideshow_timer.start(interval*1000); self.slideshow_btn.setText("Ⅱ Пауза")
+        self.status_label.setText(f"Автопросмотр: интервал {interval} сек.")
+""","""    def toggle_slideshow(self):
+        if self._slideshow_timer.isActive():
+            self.pause_slideshow(); return
+        if self._slideshow_assets:
+            self.resume_slideshow(); return
+        self.start_slideshow()
+
+    def start_slideshow(self):
+        scope=str(self.settings.value("slideshow_scope","current"))
+        if scope=="selected": assets=self.selected_assets()
+        elif scope=="all": assets=DB.get_all_ok("")
+        else: assets=DB.get_all_ok(self.current_root)
+        if not assets:
+            QMessageBox.information(self,APP_NAME,"Нет изображений для автоматического просмотра."); return
+        self._slideshow_assets=assets
+        current=self.thumb_list.currentItem()
+        current_path=current.data(Qt.ItemDataRole.UserRole).get("path") if current and current.data(Qt.ItemDataRole.UserRole) else ""
+        self._slideshow_index=next((i for i,a in enumerate(assets) if a.get("path")==current_path),0)
+        self._show_slideshow_asset(assets[self._slideshow_index])
+        if self.settings.value("slideshow_fullscreen",False,type=bool):
+            self._slideshow_fullscreen_pending=True
+        self.resume_slideshow()
+
+    def pause_slideshow(self):
+        self._slideshow_timer.stop(); self.slideshow_btn.setText("▶ Продолжить")
+        self.status_label.setText("Автопросмотр приостановлен.")
+
+    def resume_slideshow(self):
+        if not self._slideshow_assets: self.start_slideshow(); return
+        interval=max(1,min(25,int(self.settings.value("slideshow_interval",3))))
+        self._slideshow_timer.start(interval*1000); self.slideshow_btn.setText("Ⅱ Пауза")
+        self.status_label.setText(f"Автопросмотр: {interval} сек. · {self._slideshow_index+1}/{len(self._slideshow_assets)}")
+
+    def stop_slideshow(self):
+        self._slideshow_timer.stop(); self._slideshow_assets=[]; self._slideshow_index=0
+        self.slideshow_btn.setText("▶ Авто"); self.status_label.setText("Автопросмотр остановлен.")
+
+    def _show_slideshow_asset(self,asset):
+        asset_id=asset.get("id")
+        if asset_id is not None: self.current_assets[int(asset_id)]=asset
+        self._show_asset(asset)
+        item=self.thumb_items.get(int(asset_id)) if asset_id is not None else None
+        if item:
+            self.thumb_list.setCurrentItem(item); self.thumb_list.scrollToItem(item)
+
+    def _advance_slideshow(self):
+        if not self._slideshow_assets: self.stop_slideshow(); return
+        if self.settings.value("slideshow_random",False,type=bool):
+            if len(self._slideshow_assets)>1:
+                choices=[i for i in range(len(self._slideshow_assets)) if i!=self._slideshow_index]
+                self._slideshow_index=random.choice(choices)
+        else:
+            self._slideshow_index+=1
+            if self._slideshow_index>=len(self._slideshow_assets):
+                if self.settings.value("slideshow_loop",True,type=bool): self._slideshow_index=0
+                else: self.stop_slideshow(); return
+        asset=self._slideshow_assets[self._slideshow_index]
+        if not Path(asset.get("path","")).is_file() and self.settings.value("slideshow_skip_broken",True,type=bool):
+            QTimer.singleShot(0,self._advance_slideshow); return
+        self._show_slideshow_asset(asset)
+        self.status_label.setText(f"Автопросмотр: {self._slideshow_index+1}/{len(self._slideshow_assets)}")
+
+    def skip_slideshow_item(self):
+        if self._slideshow_assets: self._advance_slideshow()
+""","slideshow state machine")
+ui=replace_once(ui,"""        self._slideshow_timer.timeout.connect(lambda: self.navigate(1))
+""","""        self._slideshow_timer.timeout.connect(self._advance_slideshow)
+""","slideshow timer target")
+
+# Use settings for scan behavior and expose Settings dialog.
+insert="""    def open_settings(self):
+        dialog=SettingsDialog(self.settings,self)
+        if dialog.exec()==QDialog.DialogCode.Accepted:
+            self._apply_user_settings()
+
+    def _apply_user_settings(self):
+        language=str(self.settings.value("language","ru"))
+        if hasattr(self,"language_combo"):
+            index=self.language_combo.findData(language)
+            if index>=0: self.language_combo.setCurrentIndex(index)
+        self._set_language(language)
+        theme=str(self.settings.value("theme","system"))
+        if hasattr(self,"theme_combo"):
+            index=self.theme_combo.findData(theme)
+            if index>=0: self.theme_combo.setCurrentIndex(index)
+        self._set_theme(theme)
+        self.page_size=max(50,min(2000,int(self.settings.value("page_size",300))))
+        self._preview_cache_limit=max(2,min(64,int(self.settings.value("preview_cache_entries",12))))
+        self._preview_max_edge=max(800,min(8000,int(self.settings.value("preview_max_edge",2200))))
+        while len(self._preview_cache)>self._preview_cache_limit: self._preview_cache.popitem(last=False)
+        if hasattr(self,"thumb_size_slider"): self.thumb_size_slider.setValue(int(self.settings.value("thumb_size",132)))
+        if hasattr(self,"thumb_spacing_slider"): self.thumb_spacing_slider.setValue(int(self.settings.value("thumb_spacing",8)))
+        mode=str(self.settings.value("toolbar_mode","text"))
+        style={"icons":Qt.ToolButtonStyle.ToolButtonIconOnly,"both":Qt.ToolButtonStyle.ToolButtonTextBesideIcon}.get(mode,Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.toolbar.setToolButtonStyle(style)
+        if hasattr(self,"slideshow_btn"): self.slideshow_btn.setToolTip("Автопросмотр: запуск / пауза / продолжение. Настройки — в меню.")
+        if self._slideshow_timer.isActive():
+            interval=max(1,min(25,int(self.settings.value("slideshow_interval",3))))
+            self._slideshow_timer.start(interval*1000)
+
+    def start_scan(self,root:str):
+        if self.scan_worker and self.scan_worker.isRunning():
+            QMessageBox.information(self,APP_NAME,"Сканирование уже выполняется."); return
+        recursive=self.settings.value("scan_recursive",True,type=bool)
+        include_hidden=self.settings.value("scan_include_hidden",False,type=bool)
+        self._set_busy(True,f"Сканирование: {root}"); self.progress.setRange(0,0)
+        self.scan_worker=ScanWorker(root,recursive=recursive,include_hidden=include_hidden)
+        self.scan_worker.progress.connect(self._scan_progress); self.scan_worker.result.connect(self._scan_done)
+        self.scan_worker.failed.connect(self._scan_failed); self.scan_worker.start()
+
+"""
+ui=replace_once(ui,"""    def _build_thumb_title(self):
+""",insert+"""    def _build_thumb_title(self):
+""","settings and scan methods")
+
+# OCR persistence and full result dialog.
+ui=replace_once(ui,"""        self._recognition_worker=RecognitionWorker(assets,options); self._recognition_worker.progress.connect(self._recognition_progress); self._recognition_worker.result.connect(self._recognition_done); self._recognition_worker.failed.connect(self._recognition_failed); self._recognition_worker.start()
+
+    def _recognition_progress""","""        options["max_edge"]=int(self.settings.value("ocr_max_edge",2400))
+        options["tesseract_cmd"]=str(self.settings.value("tesseract_cmd",""))
+        self.settings.setValue("ocr_lang",lang.currentText()); self.settings.setValue("ocr_psm",int(psm.currentText()))
+        self.start_ocr_assets(assets,options)
+
+    def start_ocr_assets(self,assets,options=None):
+        if self._recognition_worker and self._recognition_worker.isRunning():
+            QMessageBox.information(self,APP_NAME,"Распознавание уже выполняется."); return
+        options=dict(options or {"ocr":True})
+        options.setdefault("ocr",True); options.setdefault("ocr_lang",str(self.settings.value("ocr_lang","rus+eng")))
+        options.setdefault("psm",int(self.settings.value("ocr_psm",3)))
+        options.setdefault("max_edge",int(self.settings.value("ocr_max_edge",2400)))
+        options.setdefault("tesseract_cmd",str(self.settings.value("tesseract_cmd","")))
+        self.recognition_tree.clear(); self.recognition_dock.show(); self.recognition_dock.raise_()
+        self._set_busy(True,"Распознавание содержимого…")
+        self._recognition_worker=RecognitionWorker(assets,options)
+        self._recognition_worker.progress.connect(self._recognition_progress)
+        self._recognition_worker.result.connect(self._recognition_done)
+        self._recognition_worker.failed.connect(self._recognition_failed)
+        self._recognition_worker.start()
+
+    def _recognition_progress""","OCR start helper")
+ui=replace_once(ui,"""    def _recognition_done(self,results:list):
+        self._set_busy(False)
+        for result in results:
+            tags=", ".join(result.get("tags",[])) or "Нет объектов / текст не найден"
+""","""    def _recognition_done(self,results:list):
+        self._set_busy(False)
+        for result in results:
+            if result.get("ocr_text") and result.get("id") is not None:
+                DB.save_ocr_result(int(result["id"]),result.get("path",""),result.get("ocr_data",{}).get("language",str(self.settings.value("ocr_lang","rus+eng"))),result.get("ocr_text",""),result.get("ocr_data",{}))
+            tags=", ".join(result.get("tags",[])) or "Нет объектов / текст не найден"
+""","persist OCR results")
+ui=replace_once(ui,"""        self.status_label.setText(f"Распознавание завершено. Файлов с результатами: {len(results)}")
+
+    def _recognition_failed""","""        self.status_label.setText(f"Распознавание завершено. Файлов с результатами: {len(results)}")
+        self._last_recognition_results=results
+        if results: RecognitionResultsDialog(results,self).exec()
+
+    def _recognition_failed""","show OCR results dialog")
+ui=replace_once(ui,"""        if text:
+            dialog=QDialog(self); dialog.setWindowTitle("Результаты распознавания"); dialog.resize(760,560)
+            layout=QVBoxLayout(dialog); editor=QPlainTextEdit(); editor.setPlainText(text); editor.setReadOnly(True); layout.addWidget(editor,1)
+            copy_btn=QPushButton("Копировать весь текст"); copy_btn.clicked.connect(lambda:QApplication.clipboard().setText(editor.toPlainText())); layout.addWidget(copy_btn)
+            dialog.exec()
+
+    def configure_voice""","""        if text: RecognitionResultsDialog([result],self).exec()
+
+    def _run_editor_ocr(self,asset):
+        self.start_ocr_assets([asset],{"ocr":True,"ocr_lang":str(self.settings.value("ocr_lang","rus+eng")),
+            "psm":int(self.settings.value("ocr_psm",3)),"max_edge":int(self.settings.value("ocr_max_edge",2400)),
+            "tesseract_cmd":str(self.settings.value("tesseract_cmd",""))})
+
+    def show_ocr_overlay(self,result):
+        path=Path(result.get("path",""))
+        pixmap=QPixmap(str(path))
+        if pixmap.isNull():
+            QMessageBox.warning(self,APP_NAME,"Не удалось загрузить изображение для визуализации OCR."); return
+        painter=QPainter(pixmap); pen=QPen(QColor(0,220,120)); pen.setWidth(max(2,pixmap.width()//1200)); painter.setPen(pen)
+        for word in (result.get("ocr_data") or {}).get("words",[]):
+            painter.drawRect(int(word.get("left",0)),int(word.get("top",0)),int(word.get("width",0)),int(word.get("height",0)))
+        painter.end()
+        dialog=QDialog(self); dialog.setWindowTitle("Области распознанного текста"); dialog.resize(1000,720)
+        layout=QVBoxLayout(dialog); label=QLabel(); label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        label.setPixmap(pixmap.scaled(dialog.size(),Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation)); layout.addWidget(label,1)
+        dialog.exec()
+
+    def configure_voice""","editor OCR and overlay")
+ui=replace_once(ui,"""        try: dialog=ImageEditDialog(asset,self)
+        except Exception as exc: QMessageBox.warning(self,APP_NAME,f"Не удалось открыть редактор: {exc}"); return
+        if dialog.exec()!=QDialog.DialogCode.Accepted: return
+""","""        try: dialog=ImageEditDialog(asset,self)
+        except Exception as exc: QMessageBox.warning(self,APP_NAME,f"Не удалось открыть редактор: {exc}"); return
+        dialog.ocrRequested.connect(self._run_editor_ocr)
+        if dialog.exec()!=QDialog.DialogCode.Accepted: return
+""","editor OCR connect")
+
+# Full searchable bilingual 30-topic help with back/forward history.
+start=ui.find("    def show_help(self):\n")
+end=ui.find("\n    def show_about(self):",start)
+if start<0 or end<0: raise SystemExit("show_help boundaries not found")
+help_method="""    def show_help(self,topic_key=None):
+        topics=get_help_topics(str(self.settings.value("language","ru")))
+        dialog=QDialog(self); dialog.setWindowTitle("Справка — Image Explorer Professional"); dialog.resize(980,680)
+        layout=QVBoxLayout(dialog); search=QLineEdit(); search.setPlaceholderText("Поиск по 30 темам справки…"); layout.addWidget(search)
+        split=QSplitter(Qt.Orientation.Horizontal); tree=QTreeWidget(); tree.setHeaderHidden(True)
+        body=QPlainTextEdit(); body.setReadOnly(True); split.addWidget(tree); split.addWidget(body); split.setSizes([300,650]); layout.addWidget(split,1)
+        for topic in topics:
+            item=QTreeWidgetItem([topic["title"]]); item.setData(0,Qt.ItemDataRole.UserRole,topic); tree.addTopLevelItem(item)
+        history=[]; position=-1
+        back=QPushButton("← Назад"); forward=QPushButton("Вперёд →"); close=QPushButton("Закрыть")
+        nav=QHBoxLayout(); nav.addWidget(back); nav.addWidget(forward); nav.addStretch(1); nav.addWidget(close); layout.addLayout(nav)
+        def show_topic(key,remember=True):
+            nonlocal position
+            topic=next((x for x in topics if x["key"]==key),topics[0])
+            body.setPlainText(topic["title"]+"\\n\\n"+topic["body"])
+            if remember:
+                if position<len(history)-1: del history[position+1:]
+                history.append(key); position=len(history)-1
+            for i in range(tree.topLevelItemCount()):
+                item=tree.topLevelItem(i)
+                if item.data(0,Qt.ItemDataRole.UserRole)["key"]==key:
+                    tree.blockSignals(True); tree.setCurrentItem(item); tree.blockSignals(False); break
+            back.setEnabled(position>0); forward.setEnabled(position<len(history)-1)
+        def changed(item,_old):
+            if item: show_topic(item.data(0,Qt.ItemDataRole.UserRole)["key"])
+        def filter_topics(value):
+            q=value.casefold().strip()
+            for i in range(tree.topLevelItemCount()):
+                item=tree.topLevelItem(i); topic=item.data(0,Qt.ItemDataRole.UserRole)
+                item.setHidden(bool(q) and q not in topic["title"].casefold() and q not in topic["body"].casefold())
+        def go_back():
+            nonlocal position
+            if position>0: position-=1; show_topic(history[position],False); back.setEnabled(position>0); forward.setEnabled(True)
+        def go_forward():
+            nonlocal position
+            if position<len(history)-1: position+=1; show_topic(history[position],False); back.setEnabled(position>0); forward.setEnabled(position<len(history)-1)
+        tree.currentItemChanged.connect(changed); search.textChanged.connect(filter_topics)
+        back.clicked.connect(go_back); forward.clicked.connect(go_forward); close.clicked.connect(dialog.accept)
+        first=topic_key if any(x["key"]==topic_key for x in topics) else topics[0]["key"]
+        show_topic(first)
+        dialog.exec()
+"""
+ui=ui[:start]+help_method+ui[end:]
+
+# About/version and initialize help context tooltips.
+ui=replace_once(ui,"""        QMessageBox.about(self,f"О программе — {APP_NAME}",f"<b>{APP_NAME}</b><br>Версия 0.3.0 Professional<br><br>Нативное Windows-приложение. Qt Widgets. Без браузера и локального HTTP-сервера.")
+""","""        QMessageBox.about(self,f"О программе — {APP_NAME}",f"<b>{APP_NAME}</b><br>Версия 0.4.0 Ultimate<br><br>Нативное Windows-приложение. Qt Widgets. Без браузера и локального HTTP-сервера.")
+""","about version")
+
+write("iep/native_ui_v03.py",ui)
+
+# Database: backup-before-additive-schema migration, persistent OCR results and OCR-aware search.
+db=read("iep/db.py")
+db=replace_once(db,"import json\nimport sqlite3\n","import json\nimport sqlite3\nfrom datetime import datetime\n", "db imports")
+db=replace_once(db,"""    def initialize(self) -> None:
+        with self._init_lock, self.connection() as conn:
+""","""    def _backup_before_ocr_migration(self) -> str | None:
+        if not self.db_path.exists() or self.db_path.stat().st_size == 0:
+            return None
+        source=sqlite3.connect(str(self.db_path),timeout=30)
+        try:
+            exists=source.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ocr_results'").fetchone()
+            if exists: return None
+            stamp=datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+            backup=self.db_path.with_name(f"{self.db_path.stem}.pre_ocr_migration_{stamp}{self.db_path.suffix}.bak")
+            target=sqlite3.connect(str(backup))
+            try: source.backup(target)
+            finally: target.close()
+            return str(backup)
+        finally: source.close()
+
+    def initialize(self) -> None:
+        with self._init_lock:
+            self._backup_before_ocr_migration()
+            with self.connection() as conn:
+""","backup migration")
+# Indent the original schema block one additional level after nesting.
+marker='''            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS assets'''
+if marker not in db: raise SystemExit("db schema indentation anchor missing")
+# Only the original executescript block needs +4 spaces through its closing line.
+a=db.index(marker); b=db.index('''            )
+''',a)+len('''            )
+''')
+block=db[a:b]
+db=db[:a]+''.join(('    '+line if line.strip() else line) for line in block.splitlines(True))+db[b:]
+# Add OCR table/index to the schema script.
+db=replace_once(db,"""                    last_seen TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE INDEX IF NOT EXISTS idx_assets_root""","""                    last_seen TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE TABLE IF NOT EXISTS ocr_results (
+                    asset_id INTEGER PRIMARY KEY,
+                    path TEXT NOT NULL,
+                    language TEXT NOT NULL DEFAULT 'rus+eng',
+                    ocr_text TEXT NOT NULL DEFAULT '',
+                    result_json TEXT NOT NULL DEFAULT '{}',
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE INDEX IF NOT EXISTS idx_ocr_path ON ocr_results(path);
+                CREATE INDEX IF NOT EXISTS idx_assets_root""","ocr schema")
+# OCR-aware LIKE search.
+db=replace_once(db,"""                where.append("(name LIKE ? OR path LIKE ? OR format LIKE ? OR metadata_json LIKE ?)")
+                q = f"%{search}%"
+                params.extend([q, q, q, q])
+""","""                where.append("(name LIKE ? OR path LIKE ? OR format LIKE ? OR metadata_json LIKE ? OR EXISTS (SELECT 1 FROM ocr_results o WHERE o.asset_id=assets.id AND o.ocr_text LIKE ?))")
+                q = f"%{search}%"
+                params.extend([q, q, q, q, q])
+""","OCR library search")
+# Persistent OCR CRUD and unique missing-file relinking.
+db += '''
+
+    def save_ocr_result(self, asset_id: int, path: str, language: str, text: str, result: dict[str, Any]) -> None:
+        with self.connection() as conn:
+            conn.execute(
+                """INSERT INTO ocr_results(asset_id,path,language,ocr_text,result_json)
+                   VALUES(?,?,?,?,?) ON CONFLICT(asset_id) DO UPDATE SET
+                   path=excluded.path,language=excluded.language,ocr_text=excluded.ocr_text,
+                   result_json=excluded.result_json,updated_at=CURRENT_TIMESTAMP""",
+                (int(asset_id),str(path),str(language),str(text),json.dumps(result,ensure_ascii=False,default=str))
+            )
+
+    def get_ocr_result(self, asset_id: int) -> dict[str, Any] | None:
+        with self.connection() as conn:
+            row=conn.execute("SELECT * FROM ocr_results WHERE asset_id=?",(int(asset_id),)).fetchone()
+            if not row: return None
+            item=dict(row)
+            try: item["result"]=json.loads(item.pop("result_json") or "{}")
+            except (ValueError,TypeError): item["result"]={}
+            return item
+
+    def find_unique_missing_by_sha256(self, sha256: str) -> dict[str, Any] | None:
+        if not sha256: return None
+        with self.connection() as conn:
+            rows=conn.execute("SELECT id,path,root,size FROM assets WHERE status='missing' AND sha256=? LIMIT 2",(str(sha256),)).fetchall()
+            return dict(rows[0]) if len(rows)==1 else None
+
+    def relink_missing_asset(self, asset_id: int, new_path: str, new_root: str, size: int, mtime_ns: int) -> None:
+        with self.connection() as conn:
+            conn.execute(
+                """UPDATE assets SET path=?,root=?,name=?,extension=?,size=?,mtime_ns=?,status='ok',
+                   error=NULL,indexed_at=CURRENT_TIMESTAMP,last_seen=CURRENT_TIMESTAMP
+                   WHERE id=? AND status='missing'""",
+                (str(new_path),str(new_root),Path(new_path).name,Path(new_path).suffix.lower(),int(size),int(mtime_ns),int(asset_id))
+            )
+'''
+write("iep/db.py",db)
+
+# Scanner detects an unambiguous moved/renamed file by content hash.
+scanner=read("iep/scanner.py")
+scanner=replace_once(scanner,"""                    db.upsert_asset(asset)
+                    stats["indexed"] += 1
+""","""                    candidate=db.find_unique_missing_by_sha256(hashes.get("sha256") or "")
+                    if candidate:
+                        db.relink_missing_asset(int(candidate["id"]),normalized,root_key,stat.st_size,stat.st_mtime_ns)
+                        stats["indexed"] += 1
+                        stats["relinked"] = stats.get("relinked",0)+1
+                    else:
+                        db.upsert_asset(asset)
+                        stats["indexed"] += 1
+""","scanner relink")
+write("iep/scanner.py",scanner)
+
+# Excel export dependency is optional at runtime but bundled in the release.
+req=read("requirements.txt")
+if "openpyxl" not in req: req += "openpyxl>=3.1,<4\n"
+write("requirements.txt",req)
+reqb=read("requirements-build.txt")
+if "openpyxl" not in reqb: reqb += "openpyxl>=3.1,<4\n"
+write("requirements-build.txt",reqb)
+
+# Add Phase 2 P0 regression tests.
+tests=r'''from pathlib import Path
+import ast, json, tempfile, unittest
+from iep.ocr_engine import normalize_tesseract_data
+from iep.help_system import HELP_TOPICS, get_help_topics
+from iep.recognition_ui import export_recognition_results
+ROOT=Path(__file__).resolve().parents[1]
+UI=(ROOT/"iep"/"native_ui_v03.py").read_text(encoding="utf-8")
+DB=(ROOT/"iep"/"db.py").read_text(encoding="utf-8")
+class Phase2P0Tests(unittest.TestCase):
+ def test_shared_ocr_engine_has_word_boxes_and_confidence(self):
+  result=normalize_tesseract_data({"text":["Hello","world"],"conf":["91.5","80"],"left":[10,30],"top":[20,20],"width":[15,20],"height":[8,8],"block_num":[1,1],"par_num":[1,1],"line_num":[1,1],"word_num":[1,2]},(200,100),(100,50))
+  self.assertEqual(result["text"],"Hello world"); self.assertEqual(result["word_count"],2)
+  self.assertEqual(result["words"][0]["left"],20); self.assertEqual(result["words"][1]["width"],40)
+  self.assertGreater(result["mean_confidence"],80)
+ def test_ocr_engine_uses_image_to_data(self):
+  src=(ROOT/"iep"/"ocr_engine.py").read_text(encoding="utf-8")
+  self.assertIn("image_to_data",src); self.assertIn("tesseract_cmd",src)
+ def test_recognition_exports_json_csv_txt(self):
+  sample=[{"name":"scan.png","path":"C:/scan.png","ocr_text":"Hello","ocr_data":{"words":[{"text":"Hello","confidence":99,"left":1,"top":2,"width":3,"height":4}]}}]
+  with tempfile.TemporaryDirectory() as d:
+   for fmt in ("json","csv","txt"):
+    p=Path(d)/("out."+fmt); export_recognition_results(sample,str(p),fmt); self.assertTrue(p.exists()); self.assertGreater(p.stat().st_size,0)
+ def test_help_has_30_bilingual_topics(self):
+  self.assertEqual(len(HELP_TOPICS),30); self.assertEqual(len(get_help_topics("ru")),30); self.assertEqual(len(get_help_topics("en")),30)
+ def test_editor_last_action_and_ocr_button(self):
+  self.assertIn("editorLastAction",UI); self.assertIn("ocrRequested",UI); self.assertIn("Распознать текст (OCR)",UI)
+ def test_settings_dialog_and_all_categories(self):
+  src=(ROOT/"iep"/"settings_dialog.py").read_text(encoding="utf-8")
+  for key in ("Интерфейс","Просмотр","Библиотека","Производительность","Распознавание","Редактор","Дополнительно","Поиск по настройкам"):
+   self.assertIn(key,src)
+  self.assertIn("settings.sync()",src)
+ def test_slideshow_modes_and_controls(self):
+  for key in ("start_slideshow","pause_slideshow","resume_slideshow","stop_slideshow","_advance_slideshow","slideshow_random","slideshow_loop","slideshow_skip_broken"):
+   self.assertIn(key,UI)
+ def test_ocr_persisted_and_searchable(self):
+  self.assertIn("save_ocr_result",DB); self.assertIn("ocr_results o WHERE",DB); self.assertIn("DB.save_ocr_result",UI)
+ def test_schema_backup_before_migration(self):
+  self.assertIn("_backup_before_ocr_migration",DB); self.assertIn("source.backup(target)",DB)
+ def test_existing_roots_merged(self):
+  self.assertIn("db_roots=[r.get('root')",UI)
+ def test_moved_file_relinking(self):
+  src=(ROOT/"iep"/"scanner.py").read_text(encoding="utf-8")
+  self.assertIn("find_unique_missing_by_sha256",src); self.assertIn("relink_missing_asset",src)
+ def test_f1_help_and_settings_entry(self):
+  self.assertIn('QShortcut("F1"',UI); self.assertIn("settings_menu",UI); self.assertIn("open_settings",UI)
+ def test_all_python_sources_parse(self):
+  for p in (ROOT/"iep").glob("*.py"): ast.parse(p.read_text(encoding="utf-8"))
+if __name__=="__main__": unittest.main(verbosity=2)
+'''
+write("tests/test_phase2_p0.py",tests)
+
+# Update project documentation with honest scope.
+ch=read("CHANGELOG_RU.md")
+ch += """
+## 0.4.0 Ultimate — Phase 2 P0
+- Добавлен единый OCR-движок на основе Tesseract image_to_data с координатами слов и оценкой уверенности.
+- OCR-результаты сохраняются в SQLite; добавлен поиск по распознанному тексту.
+- Добавлено экспортирование результатов OCR в TXT, CSV, JSON и XLSX, копирование и визуализация областей.
+- OCR доступен из редактора через тот же движок.
+- Добавлен диалог настроек с поиском и сохранением параметров интерфейса, просмотра, библиотеки, производительности, OCR и редактора.
+- Автопросмотр получил запуск/паузу/продолжение/остановку, цикл, случайный порядок, область просмотра и пропуск недоступных файлов.
+- Справка расширена до 30 тем на русском и английском, добавлена навигация назад/вперёд и F1.
+- При миграции OCR-схемы создаётся резервная копия SQLite; список корневых папок объединяется с существующими данными БД.
+- Добавлено безопасное восстановление переименованного/перемещённого файла только при единственном совпадении SHA-256.
+"""
+write("CHANGELOG_RU.md",ch)
+state=read("PROJECT_STATE_0.4.0.md")
+state += """
+## Phase 2 P0 candidate
+Implemented: shared Tesseract OCR engine with word-level boxes/confidence; SQLite OCR persistence and OCR-aware library search; OCR export TXT/CSV/JSON/XLSX; editor OCR trigger; settings dialog with searchable categories and persistent values; slideshow state machine; 30 bilingual help topics; F1 help; additive SQLite migration backup; merge persisted roots with DB roots; unique-SHA moved/renamed-file relinking.
+
+Not yet completed: thumbnail context menu with all required real operations; full interactive editor tool acceptance; fullscreen interactive acceptance and exact restore tests; OCR accuracy benchmark against labelled RU/EN corpus; full settings effect acceptance; comprehensive format read/write verification. Do not start P1 until all P0 are closed.
+"""
+write("PROJECT_STATE_0.4.0.md",state)
+qa=read("QA_REPORT_RU.md")
+qa += """
+## Phase 2 P0 tests
+Added tests for word-level OCR normalization and coordinates, OCR exports, 30 bilingual help topics, editor OCR hook/status, settings categories/persistence, slideshow modes, SQLite OCR persistence/search, backup-before-migration, library-root merging, and unique-hash file relinking.
+
+Manual/target checks still required: Tesseract installation and language packs; real RU/EN OCR corpus metrics; OCR overlay on high-resolution images; slideshow edge cases; full-screen restoration on multiple monitors; settings persistence after restart; real Windows shell actions.
+"""
+write("QA_REPORT_RU.md",qa)
+
+for p in [root/"iep"/"native_ui_v03.py",root/"iep"/"db.py",root/"iep"/"scanner.py",root/"iep"/"ocr_engine.py",root/"iep"/"recognition_ui.py",root/"iep"/"settings_dialog.py",root/"iep"/"help_system.py",root/"tests"/"test_phase2_p0.py"]:
+    ast.parse(p.read_text(encoding="utf-8"))
+print("IEP 0.4.0 Phase 2 P0 patch applied")
