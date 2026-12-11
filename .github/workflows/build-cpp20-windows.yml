@@ -37,6 +37,7 @@ jobs:
           host: 'windows'
           target: 'desktop'
           arch: 'win64_msvc2022_64'
+          archives: 'qtimageformats'
           cache: true
 
       - name: Bootstrap pinned vcpkg baseline
@@ -84,8 +85,26 @@ jobs:
           if (Test-Path $testStdout) { Get-Content $testStdout -Raw | Write-Host }
           if (Test-Path $testStderr) { Get-Content $testStderr -Raw | Write-Host }
           if ($proc.ExitCode -ne 0) { throw 'Native C++20 QtTest executable failed; captured reports are printed above.' }
-          ctest --test-dir build/native --output-on-failure --verbose
-          if ($LASTEXITCODE -ne 0) { throw 'Native C++20 CTest gate failed.' }
+          $ctestReport = Join-Path $env:RUNNER_TEMP 'iep-ctest.txt'
+          $ctestXml = Join-Path $env:GITHUB_WORKSPACE 'build/native/ctest-results.xml'
+          ctest --test-dir build/native --output-on-failure --verbose --output-junit $ctestXml *> $ctestReport
+          $ctestExitCode = $LASTEXITCODE
+          if (Test-Path $ctestReport) { Get-Content $ctestReport -Raw | Write-Host }
+          if ($ctestExitCode -ne 0) { throw 'Native C++20 CTest gate failed.' }
+
+      - name: Upload native test diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: IEP-0.4.6-native-test-diagnostics
+          path: |
+            ${{ runner.temp }}/iep-native-qttest.txt
+            ${{ runner.temp }}/iep-native-qttest-stdout.txt
+            ${{ runner.temp }}/iep-native-qttest-stderr.txt
+            ${{ runner.temp }}/iep-ctest.txt
+            build/native/ctest-results.xml
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Deploy Qt runtime and package native application
         shell: pwsh
@@ -99,6 +118,11 @@ jobs:
           if (!(Test-Path $deploy)) { throw "windeployqt not found: $deploy" }
           & $deploy --release --no-translations --compiler-runtime --dir $stage (Join-Path $stage 'ImageExplorerProfessional.exe')
           if ($LASTEXITCODE -ne 0) { throw 'windeployqt deployment failed.' }
+          $imagePluginDir = Join-Path $stage 'imageformats'
+          foreach ($plugin in @('qtiff.dll', 'qwebp.dll')) {
+            $pluginPath = Join-Path $imagePluginDir $plugin
+            if (!(Test-Path $pluginPath)) { throw "Required Qt image format plugin is missing from deployment: $pluginPath" }
+          }
 
       - name: Smoke test the actual native Qt EXE
         shell: pwsh
@@ -142,20 +166,68 @@ jobs:
           $exe = 'dist/native/ImageExplorerProfessional.exe'
           $exeHash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
           "$exeHash  ImageExplorerProfessional.exe" | Set-Content 'dist/native/ImageExplorerProfessional.exe.sha256.txt'
+          $compilerOutput = (& cl /Bv 2>&1 | Out-String)
+          $compilerMatch = [regex]::Match($compilerOutput, 'Compiler Version\s+([0-9.]+)\s+for\s+(\S+)')
+          if (!$compilerMatch.Success) { throw 'Could not determine the exact MSVC compiler version from cl /Bv.' }
+          $compilerVersion = "MSVC $($compilerMatch.Groups[1].Value) $($compilerMatch.Groups[2].Value)"
+
+          $qtTestReport = Join-Path $env:RUNNER_TEMP 'iep-native-qttest.txt'
+          $qtTestText = Get-Content $qtTestReport -Raw
+          $qtTotals = [regex]::Match($qtTestText, 'Totals:\s+(\d+) passed,\s+(\d+) failed,\s+(\d+) skipped')
+          if (!$qtTotals.Success) { throw 'QtTest summary is missing from the captured report.' }
+          $qtPassed = [int]$qtTotals.Groups[1].Value
+          $qtFailed = [int]$qtTotals.Groups[2].Value
+          if ($qtFailed -ne 0) { throw "QtTest reports $qtFailed failed tests." }
+
+          $ctestDocument = [xml](Get-Content 'build/native/ctest-results.xml' -Raw)
+          $ctestCases = @($ctestDocument.SelectNodes('//testcase'))
+          $ctestFailures = @($ctestDocument.SelectNodes('//testcase/failure')).Count + @($ctestDocument.SelectNodes('//testcase/error')).Count
+          $ctestNames = @($ctestCases | ForEach-Object { $_.GetAttribute('name') })
+          if ($ctestFailures -ne 0 -or $ctestCases.Count -lt 2) { throw 'CTest did not report a clean native suite and 100k catalogue benchmark.' }
+          if ($ctestNames -notcontains 'iep_catalog_100k') { throw 'The 100k catalogue benchmark is missing from CTest results.' }
+
+          $exeSize = (Get-Item $exe).Length
           $manifest = [ordered]@{
             product = 'Image Explorer Professional'
             version = '0.4.6'
             language = 'C++20'
-            compiler = (cl 2>&1 | Select-Object -First 1)
+            compiler = $compilerVersion
             qt = '6.8.3'
             vcpkgBaseline = 'dc0f219e397cea305777b0f86782fbcdb7ac8850'
             triplet = 'x64-windows-static-md'
             sourceCommit = '${{ github.sha }}'
             nativeTests = 'PASS'
+            nativeTestPassedCount = $qtPassed
+            ctestTestCaseCount = $ctestCases.Count
+            catalogBenchmark = 'PASS'
             exeSmokeTest = 'PASS'
+            exeSizeBytes = $exeSize
             exeSha256 = $exeHash
           }
           $manifest | ConvertTo-Json -Depth 5 | Set-Content 'dist/native/BUILD_MANIFEST.json' -Encoding utf8
+
+          $acceptance = [ordered]@{
+            product = 'Image Explorer Professional'
+            version = '0.4.6'
+            sourceCommit = '${{ github.sha }}'
+            status = 'PASS'
+            builtAtUtc = (Get-Date).ToUniversalTime().ToString('o')
+            compiler = $compilerVersion
+            qt = '6.8.3'
+            tests = [ordered]@{
+              qtTestPassed = $qtPassed
+              qtTestFailed = $qtFailed
+              ctestTestCases = $ctestCases.Count
+              ctestFailures = $ctestFailures
+              catalog100kBenchmark = 'PASS'
+            }
+            exe = [ordered]@{
+              sizeBytes = $exeSize
+              sha256 = $exeHash
+              smokeTest = 'PASS'
+            }
+          }
+          $acceptance | ConvertTo-Json -Depth 6 | Set-Content 'dist/native/acceptance_latest.json' -Encoding utf8
           Compress-Archive -Path 'dist/native/*' -DestinationPath 'IEP_0.4.6_CPP20_WINDOWS_X64.zip' -Force
           $zipHash = (Get-FileHash 'IEP_0.4.6_CPP20_WINDOWS_X64.zip' -Algorithm SHA256).Hash.ToLower()
           "$zipHash  IEP_0.4.6_CPP20_WINDOWS_X64.zip" | Set-Content 'IEP_0.4.6_CPP20_WINDOWS_X64_SHA256.txt'

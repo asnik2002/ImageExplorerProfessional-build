@@ -58,7 +58,12 @@ void NativeCoreTests::imageProbeAndPreview() {
 
 void NativeCoreTests::decoderRegistryListsInstalledFormats() {
     const QStringList formats = ImageDecoder::supportedFormats();
-    QVERIFY2(formats.contains(QStringLiteral("png")), "PNG decoder must be available in the base Qt runtime.");
+    for (const QString& required : {
+             QStringLiteral("png"), QStringLiteral("jpeg"),
+             QStringLiteral("tiff"), QStringLiteral("webp")}) {
+        QVERIFY2(formats.contains(required),
+                 qPrintable(QStringLiteral("Required image format plugin is unavailable: %1").arg(required)));
+    }
     QCOMPARE(formats, [&formats]() {
         QStringList sorted = formats;
         sorted.sort(Qt::CaseInsensitive);
