@@ -96,7 +96,7 @@ def translate_local_query(query: str) -> str:
             continue
         category = _CATEGORY_TERMS.get(token)
         if category:
-            result.append(f"tag:category:{category}")
+            result.append(f"smartcategory:{category}")
         elif token in aliases:
             result.append(aliases[token])
         elif token not in skip:
