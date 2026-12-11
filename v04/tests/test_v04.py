@@ -107,6 +107,8 @@ class IEP040CoreTests(unittest.TestCase):
             self.assertTrue(annotation["favorite"])
             self.assertEqual(annotation["rating"], 5)
             self.assertEqual(annotation["tags"], ["invoice"])
+            filtered = db.list_assets(search="fav:1 rating:5 tag:invoice album:2026 ext:png")
+            self.assertEqual(len(filtered), 1)
             result_id = db.save_recognition_result(
                 asset_id, 20, "Tesseract fake", "rus+eng", {"psm": 6}, "Счёт 123",
                 {"words": 2}, [{"text": "Счёт", "confidence": 90, "left": 1, "top": 2,
