@@ -1,0 +1,181 @@
+from __future__ import annotations
+
+import os
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PIL import Image
+
+from iep.db import Database
+from iep.ocr import _normalise_tesseract_data, recognize_image
+from iep.scanner import scan_folder
+
+
+class FakeOutput:
+    DICT = "dict"
+
+
+class FakeTesseract:
+    Output = FakeOutput
+
+    @staticmethod
+    def get_tesseract_version():
+        return "fake-5.0"
+
+    @staticmethod
+    def image_to_data(image, lang, config, output_type):
+        words = ["one", "two", "three"] if "--psm 6" in config else ["one"]
+        n = len(words)
+        return {
+            "text": words, "conf": ["95"] * n, "left": list(range(n)),
+            "top": [2] * n, "width": [20] * n, "height": [10] * n,
+            "block_num": [1] * n, "par_num": [1] * n,
+            "line_num": [1] * n, "word_num": list(range(1, n + 1)),
+        }
+
+
+class IEP040CoreTests(unittest.TestCase):
+    def test_ocr_normalises_word_boxes_and_text(self):
+        data = {
+            "text": ["Hello", "world", ""], "conf": ["91", "87", "-1"],
+            "left": [1, 30, 0], "top": [2, 2, 0], "width": [20, 25, 0],
+            "height": [10, 10, 0], "block_num": [1, 1, 0],
+            "par_num": [1, 1, 0], "line_num": [1, 1, 0], "word_num": [1, 2, 0],
+        }
+        text, regions, metrics = _normalise_tesseract_data(data)
+        self.assertEqual(text, "Hello world")
+        self.assertEqual(len(regions), 2)
+        self.assertEqual(metrics["words"], 2)
+        self.assertEqual(regions[0]["left"], 1)
+
+    def test_ocr_auto_tune_selects_max_word_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "ocr.png"
+            Image.new("RGB", (120, 80), "white").save(path)
+            result = recognize_image(path, auto_tune=True, tesseract_module=FakeTesseract)
+            self.assertEqual(result["metrics"]["words"], 3)
+            self.assertEqual(result["best_config"]["psm"], 6)
+            self.assertEqual(result["language"], "rus+eng")
+
+    def test_database_migration_preserves_existing_assets_and_creates_backup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "old.sqlite3"
+            conn = sqlite3.connect(path)
+            conn.executescript("""
+                CREATE TABLE assets (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL UNIQUE,
+                    root TEXT NOT NULL, name TEXT NOT NULL, extension TEXT NOT NULL,
+                    size INTEGER NOT NULL DEFAULT 0, mtime_ns INTEGER NOT NULL DEFAULT 0,
+                    width INTEGER, height INTEGER, format TEXT, mode TEXT,
+                    frames INTEGER NOT NULL DEFAULT 1, bit_depth INTEGER, sha256 TEXT,
+                    phash TEXT, dhash TEXT, metadata_json TEXT NOT NULL DEFAULT '{}',
+                    status TEXT NOT NULL DEFAULT 'ok', error TEXT,
+                    indexed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    last_seen TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                INSERT INTO assets(path,root,name,extension,size,status)
+                VALUES('/photos/a.png','/photos','a.png','.png',10,'ok');
+            """)
+            conn.close()
+            db = Database(path)
+            self.assertEqual(db.counts()["assets"], 1)
+            with db.connection() as check:
+                version = check.execute("PRAGMA user_version").fetchone()[0]
+                tables = {r[0] for r in check.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            self.assertEqual(version, 1)
+            self.assertIn("recognition_results", tables)
+            self.assertIn("recognition_regions", tables)
+            self.assertIn("asset_annotations", tables)
+            self.assertTrue(list(Path(tmp).glob("old.sqlite3.pre_0_4_0_*.bak")))
+
+    def test_annotation_round_trip_and_ocr_persistence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "db.sqlite3")
+            asset_id = db.upsert_asset({
+                "path": str(Path(tmp) / "a.png"), "root": tmp, "name": "a.png",
+                "extension": ".png", "size": 10, "mtime_ns": 20, "status": "ok",
+            })
+            db.set_annotation(asset_id, favorite=True, rating=5, tags=["invoice"], albums=["2026"])
+            annotation = db.get_annotation(asset_id)
+            self.assertTrue(annotation["favorite"])
+            self.assertEqual(annotation["rating"], 5)
+            self.assertEqual(annotation["tags"], ["invoice"])
+            result_id = db.save_recognition_result(
+                asset_id, 20, "Tesseract fake", "rus+eng", {"psm": 6}, "Счёт 123",
+                {"words": 2}, [{"text": "Счёт", "confidence": 90, "left": 1, "top": 2,
+                                "width": 20, "height": 10, "line_num": 1}],
+            )
+            saved = db.get_recognition_result(asset_id, 20, "rus+eng")
+            self.assertEqual(saved["id"], result_id)
+            self.assertEqual(saved["text"], "Счёт 123")
+            self.assertEqual(saved["regions"][0]["left"], 1)
+            self.assertEqual(len(db.search_ocr("123")), 1)
+
+    def test_root_filter_does_not_match_sibling_prefix(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root_a = base / "photos"
+            root_b = base / "photos_extra"
+            root_a.mkdir(); root_b.mkdir()
+            Image.new("RGB", (20, 20), "red").save(root_a / "a.png")
+            Image.new("RGB", (20, 20), "blue").save(root_b / "b.png")
+            db = Database(base / "db.sqlite3")
+            scan_folder(db, str(root_a))
+            scan_folder(db, str(root_b))
+            rows = db.get_all_ok(str(root_a))
+            self.assertEqual([Path(x["path"]).name for x in rows], ["a.png"])
+
+    def test_scanner_keeps_original_catalog_after_new_folder_scan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            first = base / "first"; second = base / "second"
+            first.mkdir(); second.mkdir()
+            Image.new("RGB", (24, 24), "red").save(first / "first.png")
+            Image.new("RGB", (24, 24), "blue").save(second / "second.png")
+            db = Database(base / "db.sqlite3")
+            scan_folder(db, str(first))
+            scan_folder(db, str(second))
+            self.assertEqual(len(db.get_all_ok()), 2)
+
+
+class IEP040ArchitectureTests(unittest.TestCase):
+    def test_entrypoint_uses_v04_native_ui(self):
+        root = Path(__file__).resolve().parents[1]
+        source = (root / "run.py").read_text(encoding="utf-8")
+        self.assertIn("iep.native_ui_v04", source)
+        self.assertNotIn("iep.server", source)
+
+    def test_help_system_has_at_least_30_topics(self):
+        from iep.native_ui_v04 import HELP_TOPICS
+        self.assertGreaterEqual(len(HELP_TOPICS), 30)
+
+    def test_native_fullscreen_is_a_frameless_image_only_widget(self):
+        from PySide6.QtGui import QImage
+        from PySide6.QtCore import Qt
+        from iep.native_ui_v04 import FullscreenViewer
+        app = __import__("PySide6.QtWidgets", fromlist=["QApplication"]).QApplication.instance()
+        if app is None:
+            app = __import__("PySide6.QtWidgets", fromlist=["QApplication"]).QApplication([])
+        viewer = FullscreenViewer(QImage(16, 16, QImage.Format.Format_RGB32))
+        self.assertTrue(viewer.windowFlags() & Qt.WindowType.FramelessWindowHint)
+        viewer.close()
+
+    def test_editor_initializes_using_pillow_width_height_properties(self):
+        from PySide6.QtWidgets import QApplication
+        from iep.native_ui_v04 import ImageEditDialogV04
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "editor.png"
+            Image.new("RGBA", (321, 123), "white").save(path)
+            dialog = ImageEditDialogV04({"path": str(path), "name": path.name}, None)
+            self.assertEqual(dialog.width_box.value(), 321)
+            self.assertEqual(dialog.height_box.value(), 123)
+            dialog.close()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
