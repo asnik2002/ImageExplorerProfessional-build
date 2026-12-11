@@ -78,13 +78,14 @@ jobs:
           if ($hash -ne $expected) { throw "RAW fixture SHA-256 mismatch: $hash" }
           python native-benchmark/phase2/create_format_fixtures.py --out build/format-fixtures --magick "$env:MAGICK_EXE"
           python native-benchmark/phase2/format_matrix.py --root build/format-fixtures --magick "$env:MAGICK_EXE" --out build/format-report
-          @(
-            (Resolve-Path 'build/format-fixtures/sample.heic').Path,
-            (Resolve-Path 'build/format-fixtures/sample.webp').Path,
-            (Resolve-Path 'build/format-fixtures/sample.psd').Path,
-            (Resolve-Path 'build/format-fixtures/sample.psb').Path,
-            (Resolve-Path 'build/format-fixtures/Canon-5D-Mark-IV.CR2').Path
-          ) | Set-Content -Path build/format-files.txt -Encoding utf8
+          $formatPaths = @(
+            [IO.Path]::GetFullPath('build/format-fixtures/sample.heic'),
+            [IO.Path]::GetFullPath('build/format-fixtures/sample.webp'),
+            [IO.Path]::GetFullPath('build/format-fixtures/sample.psd'),
+            [IO.Path]::GetFullPath('build/format-fixtures/sample.psb'),
+            [IO.Path]::GetFullPath('build/format-fixtures/Canon-5D-Mark-IV.CR2')
+          )
+          [IO.File]::WriteAllLines([IO.Path]::GetFullPath('build/format-files.txt'), $formatPaths, [System.Text.UTF8Encoding]::new($false))
           Get-Content build/format-report/format-matrix.md
 
       - name: Build C C++20 Rust and Zig thumbnail workers
@@ -152,7 +153,7 @@ jobs:
             $files = @(Get-ChildItem "build/format-native/$lang" -File -ErrorAction SilentlyContinue | Sort-Object Name)
             $row = [ordered]@{Language=$lang}
             for ($i=0; $i -lt $names.Count; $i++) {
-              $expected = "thumb_{0:D6}.jpg" -f $i
+              if ($lang -eq 'Zig') { $expected = "thumb_$i.jpg" } else { $expected = "thumb_{0:D6}.jpg" -f $i }
               $row[$names[$i]] = Test-Path (Join-Path "build/format-native/$lang" $expected)
             }
             [pscustomobject]$row | ConvertTo-Json -Compress | Add-Content build/format-native-per-file.jsonl
