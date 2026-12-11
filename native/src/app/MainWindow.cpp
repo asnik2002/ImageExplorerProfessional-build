@@ -10,8 +10,8 @@
 #include <QPlainTextEdit>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QListWidget>
-#include <QListWidgetItem>
+#include <QListView>
+#include <QItemSelectionModel>
 #include <QMessageBox>
 #include <QPixmap>
 #include <QPushButton>
@@ -93,8 +93,11 @@ void MainWindow::buildUi() {
     toolbar->addWidget(journalButton);
 
     auto* splitter = new QSplitter(Qt::Horizontal, this);
-    assetList_ = new QListWidget(splitter);
+    assetList_ = new QListView(splitter);
     assetList_->setMinimumWidth(300);
+    assetList_->setUniformItemSizes(true);
+    assetModel_ = new iep::app::AssetListModel(database_.get(), 500, assetList_);
+    assetList_->setModel(assetModel_);
 
     auto* previewPanel = new QWidget(splitter);
     auto* previewLayout = new QVBoxLayout(previewPanel);
@@ -115,7 +118,8 @@ void MainWindow::buildUi() {
     connect(journalButton, &QPushButton::clicked, this, [this]() { showJournal(); });
     connect(scanButton_, &QPushButton::clicked, this, [this]() { chooseFolderAndScan(); });
     connect(openButton, &QPushButton::clicked, this, [this]() { chooseAndOpenImage(); });
-    connect(assetList_, &QListWidget::currentRowChanged, this, [this](int) { showSelectedPreview(); });
+    connect(assetList_->selectionModel(), &QItemSelectionModel::currentChanged,
+            this, [this](const QModelIndex&, const QModelIndex&) { showSelectedPreview(); });
 }
 
 void MainWindow::chooseFolderAndScan() {
@@ -179,21 +183,14 @@ void MainWindow::chooseAndOpenImage() {
 }
 
 void MainWindow::loadLibrary() {
-    assetList_->clear();
-    const auto assets = database_->listAssets(0, 5000);
-    for (const auto& asset : assets) {
-        auto* item = new QListWidgetItem(QString::fromStdString(asset.nameUtf8));
-        item->setData(Qt::UserRole, QString::fromStdString(asset.pathUtf8));
-        item->setToolTip(QString::fromStdString(asset.pathUtf8));
-        assetList_->addItem(item);
-    }
+    assetModel_->reload();
     statusBar()->showMessage(tr("В каталоге: %1 изображений").arg(database_->assetCount()));
 }
 
 void MainWindow::showSelectedPreview() {
-    const auto* item = assetList_->currentItem();
-    if (item == nullptr) return;
-    const QString path = item->data(Qt::UserRole).toString();
+    const QModelIndex current = assetList_->currentIndex();
+    if (!current.isValid()) return;
+    const QString path = current.data(Qt::UserRole).toString();
     showImage(std::filesystem::u8path(path.toUtf8().constData()));
 }
 
