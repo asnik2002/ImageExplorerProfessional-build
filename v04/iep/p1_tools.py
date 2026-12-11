@@ -162,3 +162,86 @@ def process_batch(
         "results": results,
         "output_dir": str(output),
     }
+
+
+def apply_color_adjustments(image: Image.Image, options: dict[str, Any]) -> Image.Image:
+    result = image.convert("RGB").copy()
+    brightness = max(0, min(300, int(options.get("brightness", 100)))) / 100.0
+    contrast = max(0, min(300, int(options.get("contrast", 100)))) / 100.0
+    saturation = max(0, min(300, int(options.get("saturation", 100)))) / 100.0
+    sharpness = max(0, min(300, int(options.get("sharpness", 100)))) / 100.0
+    gamma = max(25, min(300, int(options.get("gamma", 100)))) / 100.0
+    exposure = max(-300, min(300, int(options.get("exposure", 0)))) / 100.0
+    temperature = max(-100, min(100, int(options.get("temperature", 0))))
+    result = ImageEnhance.Brightness(result).enhance(brightness * (2.0 ** exposure))
+    result = ImageEnhance.Contrast(result).enhance(contrast)
+    result = ImageEnhance.Color(result).enhance(saturation)
+    if abs(gamma - 1.0) > 0.001:
+        lut = [max(0, min(255, int(round(255 * ((value / 255.0) ** (1.0 / gamma)))))) for value in range(256)]
+        result = result.point(lut * 3)
+    if temperature:
+        red, green, blue = result.split()
+        red_gain = 1.0 + temperature / 200.0
+        blue_gain = 1.0 - temperature / 200.0
+        red = red.point([max(0, min(255, int(value * red_gain))) for value in range(256)])
+        blue = blue.point([max(0, min(255, int(value * blue_gain))) for value in range(256)])
+        result = Image.merge("RGB", (red, green, blue))
+    result = ImageEnhance.Sharpness(result).enhance(sharpness)
+    return result
+
+
+EXIF_EDITABLE_TAGS = {
+    "description": 270,
+    "software": 305,
+    "datetime": 306,
+    "artist": 315,
+    "copyright": 33432,
+}
+
+
+def read_exif_fields(path: str | Path) -> dict[str, str]:
+    with Image.open(path) as image:
+        exif = image.getexif()
+        return {name: str(exif.get(tag, "")) for name, tag in EXIF_EDITABLE_TAGS.items()}
+
+
+def write_exif_copy(
+    source_path: str | Path,
+    output_path: str | Path,
+    fields: dict[str, str],
+) -> str:
+    source = Path(source_path)
+    target = Path(output_path)
+    if target.resolve() == source.resolve():
+        raise ValueError("Запись поверх оригинала запрещена.")
+    supported = {".jpg", ".jpeg", ".tif", ".tiff", ".png", ".webp"}
+    if source.suffix.lower() not in supported:
+        raise ValueError(f"Формат {source.suffix} не поддерживает эту операцию в текущем EXIF-редакторе.")
+    with Image.open(source) as opened:
+        image = ImageOps.exif_transpose(opened).copy()
+        exif = opened.getexif()
+    for name, tag in EXIF_EDITABLE_TAGS.items():
+        value = str(fields.get(name, "")).strip()
+        if value:
+            exif[tag] = value
+        elif tag in exif:
+            del exif[tag]
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.exists():
+        target = _unique_target(target.parent, target.stem, target.suffix)
+    kwargs = {"exif": exif.tobytes()}
+    if target.suffix.lower() in (".jpg", ".jpeg"):
+        image = image.convert("RGB")
+        kwargs["quality"] = 95
+    image.save(target, **kwargs)
+    return str(target)
+
+
+def histogram_channels(image: Image.Image) -> dict[str, list[int]]:
+    rgb = image.convert("RGB")
+    hist = rgb.histogram()
+    return {
+        "red": hist[0:256],
+        "green": hist[256:512],
+        "blue": hist[512:768],
+    }
