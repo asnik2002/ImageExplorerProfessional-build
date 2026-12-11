@@ -1,0 +1,211 @@
+from __future__ import annotations
+
+import shutil
+import sys
+from pathlib import Path
+
+repo = Path(__file__).resolve().parent
+project = Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(repo / "v04"))
+from apply_db_patch import apply as apply_database_patch
+
+apply_database_patch(project)
+
+for relative in ("iep/native_ui_v04.py", "iep/ocr.py", "tests/test_v04.py"):
+    source = repo / "v04" / relative
+    target = project / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, target)
+
+
+def replace_once(path: Path, old: str, new: str, label: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    if text.count(old) != 1:
+        raise SystemExit(f"{label}: expected one anchor in {path}")
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+
+ui03 = project / "iep" / "native_ui_v03.py"
+replace_once(
+    ui03,
+    "while len(self._preview_cache)>12: self._preview_cache.popitem(last=False)",
+    "while len(self._preview_cache)>max(2,min(100,int(self.settings.value('preview_cache_size',12)))): self._preview_cache.popitem(last=False)",
+    "preview cache setting",
+)
+replace_once(
+    ui03,
+    """        # Prefetch adjacent previews in the background so arrow-key navigation is immediate.
+        row=self.thumb_list.currentRow()
+        for neighbour in (row-1,row+1):
+            if 0<=neighbour<self.thumb_list.count():
+                other=self.thumb_list.item(neighbour).data(Qt.ItemDataRole.UserRole)
+                if other:
+                    prefetch=PreviewTask(-1,other,1800); prefetch.signals.ready.connect(self._preview_ready); self.thread_pool.start(prefetch)
+""",
+    """        # Optional adjacent-image prefetch, controlled in Settings.
+        row=self.thumb_list.currentRow()
+        if str(self.settings.value("preview_prefetch","true")).lower() in ("1","true","yes"):
+            for neighbour in (row-1,row+1):
+                if 0<=neighbour<self.thumb_list.count():
+                    other=self.thumb_list.item(neighbour).data(Qt.ItemDataRole.UserRole)
+                    if other:
+                        prefetch=PreviewTask(-1,other,1800); prefetch.signals.ready.connect(self._preview_ready); self.thread_pool.start(prefetch)
+""",
+    "preview prefetch setting",
+)
+
+test_entry = project / "tests" / "test_native_entry.py"
+replace_once(test_entry, 'self.assertIn("iep.native_ui_v03", source)', 'self.assertIn("iep.native_ui_v04", source)', "native v04 entry test")
+replace_once(test_entry, 'self.assertIn(\'"0.3.0"\', source)', 'self.assertIn(\'"0.4.0"\', source)', "native v04 version test")
+
+(project / "requirements-build.txt").write_text(
+    "pyinstaller==6.22.3\nPillow>=11.0.0\nPySide6>=6.8,<7\n"
+    "opencv-python-headless>=4.10,<5\npytesseract>=0.3.13\n"
+    "openpyxl>=3.1,<4\nsend2trash>=1.8,<2\nvosk>=0.3.45\nsounddevice>=0.5.1\n",
+    encoding="utf-8",
+)
+(project / "requirements.txt").write_text(
+    "Pillow>=11.0.0\nPySide6>=6.8,<7\nopencv-python-headless>=4.10,<5\n"
+    "pytesseract>=0.3.13\nopenpyxl>=3.1,<4\nsend2trash>=1.8,<2\n",
+    encoding="utf-8",
+)
+
+spec = project / "ImageExplorerProfessional.spec"
+spec_text = spec.read_text(encoding="utf-8")
+spec_text = spec_text.replace(
+    '("cv2", "pytesseract", "vosk", "sounddevice")',
+    '("cv2", "pytesseract", "openpyxl", "send2trash", "vosk", "sounddevice")',
+)
+spec.write_text(spec_text, encoding="utf-8")
+
+(project / "CHANGELOG_RU.md").write_text("""# Изменения Image Explorer Professional 0.4.0 Ultimate
+
+## P0 — реализованные изменения исходного кандидата
+- Исправлена первопричина ошибки редактора: свойства Pillow Image.width/height больше не вызываются как методы.
+- Добавлен отдельный полноэкранный просмотрщик без элементов интерфейса; выход по Esc; главное окно восстанавливается.
+- После сканирования новой папки отображается объединённая библиотека ранее найденных и новых файлов.
+- Добавлены команды Показать всё, Очистить фильтр и Назад к библиотеке для панели групп.
+- Кнопка расположения миниатюр показывает следующее действие и реагирует на изменение dock area.
+- Добавлен общий локальный OCR-движок для главного окна и редактора, координаты слов, confidence и автоподбор PSM/preprocessing.
+- Добавлено окно результатов OCR с копированием и экспортом TXT/CSV/JSON/XLSX.
+- Результаты OCR и пользовательские аннотации сохраняются в SQLite.
+- Добавлена миграция SQLite с резервной копией до изменения схемы.
+- Добавлено контекстное меню миниатюр с копированием, переименованием, удалением, перемещением/копированием, редактором, конвертацией, обоями, метаданными, OCR, рейтингами, тегами и альбомами.
+- Добавлен автоматический просмотр с интервалом 1–25 секунд.
+- Добавлен раздел настроек и режим панели инструментов Иконки / Текст / Иконки и текст.
+- Добавлена поисковая справочная система RU/EN с описанием основных разделов и команд.
+- Добавлено повторное связывание перемещённого/переименованного файла по SHA-256, если прежний путь больше не существует.
+- Исправлено сравнение корневых путей, чтобы каталог photos не захватывал соседний photos_extra.
+
+## Ограничения, требующие отдельной проверки
+- Для OCR нужен внешний исполняемый файл Tesseract и соответствующие языковые данные; pytesseract сам по себе не содержит движок.
+- Vosk-модель речи остаётся отдельной загрузкой пользователя.
+- Объектное распознавание через OpenCV основано на классических детекторах и не заменяет современные обученные модели.
+- Профессиональное RAW-развитие, многослойные PSD/PSB и специализированные CAD/DICOM-декодеры не заявляются как полностью поддерживаемые без отдельных тестовых файлов.
+- Приёмка интерактивной работы на чистом Windows 11 компьютере остаётся обязательной.
+""", encoding="utf-8")
+
+(project / "PROJECT_STATE_0.4.0.md").write_text("""# PROJECT_STATE — Image Explorer Professional 0.4.0 Ultimate
+
+- Parent branch: professional-0.3.0
+- Parent commit: c33a66051ebc6e9266904574bbced43a21833434
+- Release branch: professional-0.4.0
+- Target: Windows 11 x64, native Qt Widgets, one-file EXE.
+- Entry point: run.py -> iep.native_ui_v04.main.
+- Persistent catalog: existing SQLite database in LOCALAPPDATA/ImageExplorerProfessional.
+- Settings: QSettings.
+- Database migration: PRAGMA user_version=1; online backup before migration.
+- New DB tables: recognition_results, recognition_regions, asset_annotations.
+- OCR: local Tesseract via pytesseract; word boxes, confidence, deterministic auto-tune.
+- Recognition: OCR plus OpenCV face/person/document detectors.
+- Full-screen: separate frameless image-only window, Esc exit.
+- Slideshow: configurable 1–25 seconds.
+- Help: searchable RU/EN guide with 30+ topics and command reference.
+- Build: PyInstaller one-file Windows x64.
+
+Only tests and CI steps explicitly recorded in QA_REPORT_RU.md may be considered verified. Clean Windows 11 interactive acceptance is separate from CI smoke testing.
+""", encoding="utf-8")
+
+(project / "RELEASE_NOTES_RU.md").write_text("""# Image Explorer Professional 0.4.0 Ultimate — Release Candidate
+
+Нативная редакция Windows x64 расширяет 0.3.0: исправляет ошибку открытия редактора, добавляет полноэкранный просмотр только изображения, объединённую библиотеку, команды возврата из групп совпадений, автоматический просмотр, настройки, справку, контекстное меню и общий OCR с координатами распознанных слов.
+
+Оригинальные изображения не перезаписываются редактором. Перед миграцией SQLite создаётся резервная копия. OCR выполняется локально при наличии Tesseract и языковых данных.
+
+Статус сборки, тестов, SHA-256 и ограничения указываются в QA_REPORT_RU.md и в CI evidence. Версия является кандидатом до интерактивной проверки на чистой Windows 11 x64.
+""", encoding="utf-8")
+
+(project / "SUPPORTED_FORMATS_RU.md").write_text("""# Реестр графических форматов
+
+Фактический статус чтения/записи определяется установленными декодерами Pillow и обнаруженными внешними декодерами. Не считайте расширение поддерживаемым только по наличию его имени в этом документе.
+
+Основные растровые форматы: JPEG/JPG, PNG, BMP, GIF, TIFF, WEBP, ICO, TGA, PCX, DDS, JPEG 2000 и форматы, доступные через установленные плагины Pillow.
+
+Специализированные форматы: AVIF, HEIF/HEIC, JPEG XL, SVG/SVGZ, PSD/PSB, RAW/DNG, PDF, EXR/HDR и DICOM требуют отдельных декодеров и проверки на реальных образцах. Для каждого такого формата статус должен отражать обнаруженный декодер и результат тестового открытия/сохранения.
+
+Окончательная таблица runtime-реестра находится в приложении: Инструменты → Реестр графических форматов.
+""", encoding="utf-8")
+
+(project / "DEPENDENCIES_AND_LICENSES.md").write_text("""# Зависимости и лицензии
+
+| Компонент | Назначение | Лицензия / примечание |
+|---|---|---|
+| Python | Runtime | PSF |
+| PySide6 / Qt for Python | Нативный GUI | LGPLv3/GPLv3 или коммерческая лицензия Qt; соблюдать условия выбранного дистрибутива |
+| Pillow | Декодирование и обработка | HPND |
+| OpenCV headless | Локальная детекция объектов | Apache-2.0 |
+| pytesseract | Python wrapper OCR | Apache-2.0; не содержит Tesseract executable |
+| Tesseract OCR | Внешний OCR engine | Apache-2.0; устанавливается отдельно, если не включён в пакет |
+| openpyxl | Экспорт XLSX | MIT |
+| send2trash | Перемещение файлов в корзину | BSD |
+| Vosk | Офлайн распознавание речи | Apache-2.0; языковая модель распространяется отдельно |
+| sounddevice | Захват аудио | MIT |
+| PyInstaller | Упаковка приложения | GPL with exception |
+
+Перед коммерческим распространением следует включить полные тексты лицензий фактически упакованных бинарных зависимостей и проверить лицензионные условия Qt для выбранного способа распространения.
+""", encoding="utf-8")
+
+(project / "QA_REPORT_RU.md").write_text("""# QA Report — Image Explorer Professional 0.4.0 Ultimate
+
+## Статус
+Отчёт заполняется CI-процессом после тестов и сборки. До получения успешного workflow run функции не считаются проверенными.
+
+## Обязательные проверки
+- Unit tests и DB migration tests.
+- Editor construction regression test.
+- OCR normalization и auto-tune tests с fake engine.
+- SQLite migration backup and data-preservation tests.
+- Root path boundary and rename-relink tests.
+- Help topic coverage.
+- Fullscreen image-only widget architecture test.
+- Windows PyInstaller one-file build.
+- Windows offscreen Qt startup smoke test.
+
+## Внешние условия
+- Tesseract executable и rus/eng traineddata требуются для реального OCR.
+- Vosk model требуется для голосового управления.
+- Чистая интерактивная приёмка на Windows 11 пользователем не заменяется CI smoke test.
+""", encoding="utf-8")
+
+readme = project / "README_RU.md"
+if readme.exists():
+    readme.write_text(readme.read_text(encoding="utf-8") + """
+
+## Версия 0.4.0 Ultimate
+Нативное приложение Qt Widgets. Новые функции: image-only fullscreen (Esc), единая библиотека, группы совпадений, автопросмотр, настройки, справка RU/EN, контекстное меню, SQLite persistence для OCR и аннотаций. OCR требует установленного Tesseract; голосовой режим требует отдельную Vosk-модель.
+Подробности: RELEASE_NOTES_RU.md, CHANGELOG_RU.md, QA_REPORT_RU.md.
+""", encoding="utf-8")
+
+licenses = project / "LICENSES_AND_NOTICES.md"
+if licenses.exists():
+    licenses.write_text(licenses.read_text(encoding="utf-8") + "\n\nСм. DEPENDENCIES_AND_LICENSES.md для списка runtime/build зависимостей и лицензионных замечаний версии 0.4.0.\n", encoding="utf-8")
+
+for cache in project.rglob("__pycache__"):
+    shutil.rmtree(cache, ignore_errors=True)
+for pyc in project.rglob("*.pyc"):
+    try:
+        pyc.unlink()
+    except OSError:
+        pass
+
+print("IEP 0.4.0 patch applied to", project)
