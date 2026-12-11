@@ -296,8 +296,17 @@ bool Database::initializeSchema() {
 }
 
 bool Database::upsertAsset(const AssetRecord& asset) {
+    const std::vector<AssetRecord> single{asset};
+    return upsertAssets(single);
+}
+
+bool Database::upsertAssets(const std::vector<AssetRecord>& assets) {
+    if (assets.empty()) return true;
+
     std::scoped_lock lock(mutex_);
     if (db_ == nullptr) { setError("Database is not open."); return false; }
+    if (!execute("BEGIN IMMEDIATE;")) return false;
+
     const char* sql = R"SQL(
         INSERT INTO assets (path,root,name,extension,size,mtime_ns,width,height,format,mode,
                             frames,bit_depth,sha256,metadata_json,status,error)
@@ -310,31 +319,59 @@ bool Database::upsertAsset(const AssetRecord& asset) {
             sha256=COALESCE(excluded.sha256,assets.sha256),
             metadata_json=excluded.metadata_json, status=excluded.status, error=excluded.error;
     )SQL";
+
     sqlite3_stmt* statement = nullptr;
     if (sqlite3_prepare_v2(db_, sql, -1, &statement, nullptr) != SQLITE_OK) {
         setError(sqlite3_errmsg(db_));
+        (void)execute("ROLLBACK;");
         return false;
     }
+
     const auto bindText = [statement](int index, const std::string& value) {
         return sqlite3_bind_text(statement, index, value.c_str(),
                                  static_cast<int>(value.size()), SQLITE_TRANSIENT);
     };
-    bool ok =
-        bindText(1, asset.pathUtf8) == SQLITE_OK && bindText(2, asset.rootUtf8) == SQLITE_OK &&
-        bindText(3, asset.nameUtf8) == SQLITE_OK && bindText(4, asset.extension) == SQLITE_OK &&
-        sqlite3_bind_int64(statement, 5, asset.size) == SQLITE_OK &&
-        sqlite3_bind_int64(statement, 6, asset.mtimeNs) == SQLITE_OK &&
-        sqlite3_bind_int(statement, 7, asset.width) == SQLITE_OK &&
-        sqlite3_bind_int(statement, 8, asset.height) == SQLITE_OK &&
-        bindText(9, asset.format) == SQLITE_OK && bindText(10, asset.mode) == SQLITE_OK &&
-        sqlite3_bind_int(statement, 11, asset.frames) == SQLITE_OK &&
-        sqlite3_bind_int(statement, 12, asset.bitDepth) == SQLITE_OK &&
-        bindText(13, asset.sha256) == SQLITE_OK && bindText(14, asset.metadataJson) == SQLITE_OK &&
-        bindText(15, asset.status) == SQLITE_OK && bindText(16, asset.error) == SQLITE_OK;
-    if (ok) ok = sqlite3_step(statement) == SQLITE_DONE;
-    if (!ok) setError(sqlite3_errmsg(db_));
+
+    bool ok = true;
+    for (const auto& asset : assets) {
+        if (sqlite3_reset(statement) != SQLITE_OK ||
+            sqlite3_clear_bindings(statement) != SQLITE_OK) {
+            setError(sqlite3_errmsg(db_));
+            ok = false;
+            break;
+        }
+
+        ok =
+            bindText(1, asset.pathUtf8) == SQLITE_OK && bindText(2, asset.rootUtf8) == SQLITE_OK &&
+            bindText(3, asset.nameUtf8) == SQLITE_OK && bindText(4, asset.extension) == SQLITE_OK &&
+            sqlite3_bind_int64(statement, 5, asset.size) == SQLITE_OK &&
+            sqlite3_bind_int64(statement, 6, asset.mtimeNs) == SQLITE_OK &&
+            sqlite3_bind_int(statement, 7, asset.width) == SQLITE_OK &&
+            sqlite3_bind_int(statement, 8, asset.height) == SQLITE_OK &&
+            bindText(9, asset.format) == SQLITE_OK && bindText(10, asset.mode) == SQLITE_OK &&
+            sqlite3_bind_int(statement, 11, asset.frames) == SQLITE_OK &&
+            sqlite3_bind_int(statement, 12, asset.bitDepth) == SQLITE_OK &&
+            bindText(13, asset.sha256) == SQLITE_OK && bindText(14, asset.metadataJson) == SQLITE_OK &&
+            bindText(15, asset.status) == SQLITE_OK && bindText(16, asset.error) == SQLITE_OK;
+
+        if (ok && sqlite3_step(statement) != SQLITE_DONE) ok = false;
+        if (!ok) {
+            setError(sqlite3_errmsg(db_));
+            break;
+        }
+    }
+
     sqlite3_finalize(statement);
-    return ok;
+    if (!ok) {
+        (void)execute("ROLLBACK;");
+        return false;
+    }
+    if (!execute("COMMIT;")) {
+        (void)execute("ROLLBACK;");
+        return false;
+    }
+    lastError_.clear();
+    return true;
 }
 
 std::vector<AssetRecord> Database::listAssets(int offset, int limit) {

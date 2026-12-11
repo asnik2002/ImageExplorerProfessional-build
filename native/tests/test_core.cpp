@@ -14,8 +14,12 @@
 #include <QtTest>
 #include <sqlite3.h>
 
+#include <algorithm>
+#include <array>
 #include <filesystem>
 #include <cstdint>
+#include <thread>
+#include <vector>
 
 using namespace iep::core;
 
@@ -31,12 +35,14 @@ private slots:
     void sqliteFts5FeatureIsAvailable();
     void databaseCreatesAndPersistsAssets();
     void databaseOpenFailureClosesConnectionAndCanRetry();
+    void databaseBatchUpsertIsAtomic();
     void databaseMigratesLegacyRowsWithoutDroppingData();
     void assetModelLoadsCatalogByKeysetPages();
     void assetModelLoadsThumbnailsAsynchronously();
     void previewCacheEvictsLeastRecentlyUsedEntry();
     void verifiedCopyPreservesOriginalAndRejectsOverwrite();
     void atomicWriteCreatesNewFile();
+    void atomicWriteConcurrentWritersNeverOverwrite();
     void sessionJournalIsTimestampedBoundedAndVolatile();
 };
 
@@ -213,6 +219,53 @@ void NativeCoreTests::databaseCreatesAndPersistsAssets() {
     QCOMPARE(QString::fromStdString(rows.front().nameUtf8), QStringLiteral("пример.png"));
 }
 
+void NativeCoreTests::databaseBatchUpsertIsAtomic() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString dbPath = QDir(temporary.path()).filePath(QStringLiteral("batch.sqlite3"));
+    Database database(std::filesystem::path(dbPath.toStdWString()));
+    QVERIFY2(database.open(), database.lastError().c_str());
+
+    const QByteArray dbUtf8 = dbPath.toUtf8();
+    sqlite3* triggerDb = nullptr;
+    QCOMPARE(sqlite3_open(dbUtf8.constData(), &triggerDb), SQLITE_OK);
+    char* error = nullptr;
+    const char* triggerSql =
+        "CREATE TRIGGER fail_batch BEFORE INSERT ON assets "
+        "WHEN NEW.path='C:/Batch/fail.png' "
+        "BEGIN SELECT RAISE(ABORT,'forced batch failure'); END;";
+    const int triggerResult = sqlite3_exec(triggerDb, triggerSql, nullptr, nullptr, &error);
+    if (error != nullptr) sqlite3_free(error);
+    QCOMPARE(triggerResult, SQLITE_OK);
+    sqlite3_close(triggerDb);
+
+    const auto makeAsset = [](const std::string& path, const std::string& name) {
+        AssetRecord asset;
+        asset.pathUtf8 = path;
+        asset.rootUtf8 = "C:/Batch";
+        asset.nameUtf8 = name;
+        asset.extension = ".png";
+        asset.format = "png";
+        return asset;
+    };
+    const AssetRecord first = makeAsset("C:/Batch/first.png", "first.png");
+    const AssetRecord failing = makeAsset("C:/Batch/fail.png", "fail.png");
+    QVERIFY(!database.upsertAssets({first, failing}));
+    QCOMPARE(database.assetCount(), std::int64_t(0));
+
+    triggerDb = nullptr;
+    QCOMPARE(sqlite3_open(dbUtf8.constData(), &triggerDb), SQLITE_OK);
+    error = nullptr;
+    const int dropResult = sqlite3_exec(triggerDb, "DROP TRIGGER fail_batch;", nullptr, nullptr, &error);
+    if (error != nullptr) sqlite3_free(error);
+    QCOMPARE(dropResult, SQLITE_OK);
+    sqlite3_close(triggerDb);
+
+    const AssetRecord second = makeAsset("C:/Batch/second.png", "second.png");
+    QVERIFY2(database.upsertAssets({first, second}), database.lastError().c_str());
+    QCOMPARE(database.assetCount(), std::int64_t(2));
+}
+
 void NativeCoreTests::databaseMigratesLegacyRowsWithoutDroppingData() {
     QTemporaryDir temporary;
     QVERIFY(temporary.isValid());
@@ -240,6 +293,25 @@ void NativeCoreTests::databaseMigratesLegacyRowsWithoutDroppingData() {
     const auto backups = QDir(temporary.path()).entryList(
         {QStringLiteral("legacy.sqlite3.pre_cpp20_*.bak")}, QDir::Files);
     QVERIFY2(!backups.isEmpty(), "Pre-migration backup was not created.");
+
+    const QString backupPath = QDir(temporary.path()).filePath(backups.front());
+    const QByteArray backupUtf8 = backupPath.toUtf8();
+    sqlite3* backupDb = nullptr;
+    QCOMPARE(sqlite3_open_v2(backupUtf8.constData(), &backupDb, SQLITE_OPEN_READONLY, nullptr), SQLITE_OK);
+    sqlite3_stmt* integrity = nullptr;
+    QCOMPARE(sqlite3_prepare_v2(backupDb, "PRAGMA integrity_check;", -1, &integrity, nullptr), SQLITE_OK);
+    QCOMPARE(sqlite3_step(integrity), SQLITE_ROW);
+    QCOMPARE(QString::fromUtf8(reinterpret_cast<const char*>(sqlite3_column_text(integrity, 0))),
+             QStringLiteral("ok"));
+    sqlite3_finalize(integrity);
+
+    sqlite3_stmt* preservedRow = nullptr;
+    QCOMPARE(sqlite3_prepare_v2(backupDb, "SELECT COUNT(*) FROM assets WHERE id=7;", -1,
+                                &preservedRow, nullptr), SQLITE_OK);
+    QCOMPARE(sqlite3_step(preservedRow), SQLITE_ROW);
+    QCOMPARE(sqlite3_column_int64(preservedRow, 0), sqlite3_int64(1));
+    sqlite3_finalize(preservedRow);
+    sqlite3_close(backupDb);
 }
 
 void NativeCoreTests::assetModelLoadsCatalogByKeysetPages() {
@@ -411,6 +483,38 @@ void NativeCoreTests::atomicWriteCreatesNewFile() {
     const auto overwrite = SafeFileOps::writeNewAtomically(
         std::filesystem::path(path.toStdWString()), QByteArray("changed"));
     QVERIFY(!overwrite.ok);
+}
+
+void NativeCoreTests::atomicWriteConcurrentWritersNeverOverwrite() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString destination = temporary.filePath(QStringLiteral("single-winner.json"));
+    const std::filesystem::path destinationPath(destination.toStdWString());
+
+    constexpr std::size_t writerCount = 8;
+    std::array<QByteArray, writerCount> payloads;
+    std::array<FileOperationResult, writerCount> results{};
+    std::vector<std::thread> writers;
+    writers.reserve(writerCount);
+
+    for (std::size_t i = 0; i < writerCount; ++i) {
+        payloads[i] = QByteArray("writer-") + QByteArray::number(static_cast<qulonglong>(i));
+        writers.emplace_back([&, i]() {
+            results[i] = SafeFileOps::writeNewAtomically(destinationPath, payloads[i]);
+        });
+    }
+    for (auto& writer : writers) writer.join();
+
+    const auto successes = std::count_if(results.begin(), results.end(),
+        [](const FileOperationResult& result) { return result.ok; });
+    QCOMPARE(successes, 1);
+
+    QFile file(destination);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray actual = file.readAll();
+    const bool matchesWinner = std::any_of(payloads.begin(), payloads.end(),
+        [&actual](const QByteArray& payload) { return payload == actual; });
+    QVERIFY(matchesWinner);
 }
 
 QTEST_MAIN(NativeCoreTests)

@@ -25,6 +25,8 @@
 #include <chrono>
 #include <stdexcept>
 #include <system_error>
+#include <utility>
+#include <vector>
 
 namespace iep::app {
 namespace {
@@ -169,8 +171,28 @@ void MainWindow::chooseFolderAndScan() {
             return summary;
         }
         journal->log(QStringLiteral("scan.worker.started"));
+        constexpr std::size_t batchSize = 256;
+        std::vector<iep::core::AssetRecord> pendingAssets;
+        pendingAssets.reserve(batchSize);
+        std::atomic_bool cancelRequested{false};
+        bool batchWriteFailed = false;
+        bool failedDuringCallback = false;
+        std::string batchWriteError;
+
+        const auto flushBatch = [&]() {
+            if (pendingAssets.empty()) return true;
+            if (!workerDatabase.upsertAssets(pendingAssets)) {
+                batchWriteFailed = true;
+                batchWriteError = workerDatabase.lastError();
+                return false;
+            }
+            pendingAssets.clear();
+            return true;
+        };
+
         iep::core::FileScanner scanner;
-        summary = scanner.scan(root, [&workerDatabase, &root](const std::filesystem::path& path) {
+        summary = scanner.scan(root, [&](const std::filesystem::path& path) {
+            if (batchWriteFailed) return false;
             const auto info = iep::core::ImageDecoder::probe(path);
             if (!info.ok) return false;
 
@@ -188,8 +210,37 @@ void MainWindow::chooseFolderAndScan() {
             asset.mtimeNs = modifiedNs(path);
             asset.width = info.width;
             asset.height = info.height;
-            return workerDatabase.upsertAsset(asset);
-        });
+            pendingAssets.push_back(std::move(asset));
+
+            if (pendingAssets.size() >= batchSize && !flushBatch()) {
+                failedDuringCallback = true;
+                cancelRequested.store(true, std::memory_order_relaxed);
+                return false;
+            }
+            return true;
+        }, &cancelRequested);
+
+        if (!batchWriteFailed && !pendingAssets.empty()) {
+            const auto uncommitted = static_cast<std::uint64_t>(pendingAssets.size());
+            if (!flushBatch()) {
+                const auto counted = std::min(summary.indexedImages, uncommitted);
+                summary.indexedImages -= counted;
+                summary.errors += uncommitted;
+            }
+        } else if (batchWriteFailed && failedDuringCallback) {
+            // The current callback returned false and FileScanner already counted its error.
+            // Earlier items in the failed transaction were counted as indexed, but rolled back.
+            const auto previouslyCounted = pendingAssets.empty()
+                ? std::uint64_t(0)
+                : static_cast<std::uint64_t>(pendingAssets.size() - 1);
+            const auto counted = std::min(summary.indexedImages, previouslyCounted);
+            summary.indexedImages -= counted;
+            summary.errors += previouslyCounted;
+        }
+
+        if (batchWriteFailed) {
+            summary.fatalError = "Database batch write failed: " + batchWriteError;
+        }
         journal->log(QStringLiteral("scan.worker.completed"),
             QStringLiteral("candidates=%1 indexed=%2 errors=%3")
                 .arg(summary.candidateImages).arg(summary.indexedImages).arg(summary.errors));

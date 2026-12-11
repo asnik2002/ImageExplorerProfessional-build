@@ -5,11 +5,11 @@
 #include <QElapsedTimer>
 #include <QTemporaryDir>
 #include <QtTest>
-#include <sqlite3.h>
 
 #include <cstdint>
 #include <filesystem>
-#include <string>
+#include <utility>
+#include <vector>
 
 class CatalogBenchmarkTests final : public QObject {
     Q_OBJECT
@@ -19,6 +19,7 @@ private slots:
 
 void CatalogBenchmarkTests::catalogPagesOneHundredThousandRows() {
     constexpr int rowCount = 100'000;
+    constexpr int batchSize = 1'000;
     constexpr int pageSize = 1'000;
 
     QTemporaryDir temporary;
@@ -29,58 +30,35 @@ void CatalogBenchmarkTests::catalogPagesOneHundredThousandRows() {
     iep::core::Database database(databasePath);
     QVERIFY2(database.open(), database.lastError().c_str());
 
-    const auto encodedPath = databasePath.u8string();
-    const std::string filename(reinterpret_cast<const char*>(encodedPath.data()), encodedPath.size());
-    sqlite3* writer = nullptr;
-    QCOMPARE(sqlite3_open(filename.c_str(), &writer), SQLITE_OK);
-    sqlite3_busy_timeout(writer, 10000);
-
-    char* error = nullptr;
-    const int beginResult = sqlite3_exec(writer, "BEGIN IMMEDIATE;", nullptr, nullptr, &error);
-    if (error != nullptr) sqlite3_free(error);
-    error = nullptr;
-    QCOMPARE(beginResult, SQLITE_OK);
-
-    const char* insertSql =
-        "INSERT INTO assets(path,root,name,extension,size,mtime_ns,width,height,format,status) "
-        "VALUES(?,?,?,?,?,?,?,?,?,'ok');";
-    sqlite3_stmt* insert = nullptr;
-    QCOMPARE(sqlite3_prepare_v2(writer, insertSql, -1, &insert, nullptr), SQLITE_OK);
-
-    bool insertOk = true;
+    QElapsedTimer insertTimer;
+    insertTimer.start();
+    std::vector<iep::core::AssetRecord> batch;
+    batch.reserve(batchSize);
     for (int i = 0; i < rowCount; ++i) {
         const QString name = QStringLiteral("%1.png").arg(i, 6, 10, QChar(u'0'));
-        const QByteArray nameUtf8 = name.toUtf8();
-        const QByteArray pathUtf8 = QByteArray("C:/IEP-Benchmark/") + nameUtf8;
+        const std::string nameUtf8 = name.toStdString();
 
-        insertOk =
-            sqlite3_bind_text(insert, 1, pathUtf8.constData(), static_cast<int>(pathUtf8.size()), SQLITE_TRANSIENT) == SQLITE_OK &&
-            sqlite3_bind_text(insert, 2, "C:/IEP-Benchmark", -1, SQLITE_STATIC) == SQLITE_OK &&
-            sqlite3_bind_text(insert, 3, nameUtf8.constData(), static_cast<int>(nameUtf8.size()), SQLITE_TRANSIENT) == SQLITE_OK &&
-            sqlite3_bind_text(insert, 4, ".png", -1, SQLITE_STATIC) == SQLITE_OK &&
-            sqlite3_bind_int64(insert, 5, 4096) == SQLITE_OK &&
-            sqlite3_bind_int64(insert, 6, i) == SQLITE_OK &&
-            sqlite3_bind_int(insert, 7, 128) == SQLITE_OK &&
-            sqlite3_bind_int(insert, 8, 128) == SQLITE_OK &&
-            sqlite3_bind_text(insert, 9, "png", -1, SQLITE_STATIC) == SQLITE_OK;
-        if (!insertOk || sqlite3_step(insert) != SQLITE_DONE) {
-            insertOk = false;
-            break;
+        iep::core::AssetRecord asset;
+        asset.pathUtf8 = "C:/IEP-Benchmark/" + nameUtf8;
+        asset.rootUtf8 = "C:/IEP-Benchmark";
+        asset.nameUtf8 = nameUtf8;
+        asset.extension = ".png";
+        asset.size = 4096;
+        asset.mtimeNs = i;
+        asset.width = 128;
+        asset.height = 128;
+        asset.format = "png";
+        batch.push_back(std::move(asset));
+
+        if (static_cast<int>(batch.size()) >= batchSize) {
+            QVERIFY2(database.upsertAssets(batch), database.lastError().c_str());
+            batch.clear();
         }
-        sqlite3_reset(insert);
-        sqlite3_clear_bindings(insert);
     }
-    sqlite3_finalize(insert);
-    if (insertOk) {
-        const int commitResult = sqlite3_exec(writer, "COMMIT;", nullptr, nullptr, &error);
-        if (error != nullptr) sqlite3_free(error);
-        error = nullptr;
-        insertOk = commitResult == SQLITE_OK;
-    } else {
-        (void)sqlite3_exec(writer, "ROLLBACK;", nullptr, nullptr, nullptr);
+    if (!batch.empty()) {
+        QVERIFY2(database.upsertAssets(batch), database.lastError().c_str());
     }
-    sqlite3_close(writer);
-    QVERIFY2(insertOk, "Bulk insertion of the 100,000-row benchmark dataset failed.");
+    const qint64 insertMs = insertTimer.elapsed();
 
     QCOMPARE(database.assetCount(), std::int64_t(rowCount));
 
@@ -90,8 +68,8 @@ void CatalogBenchmarkTests::catalogPagesOneHundredThousandRows() {
     QCOMPARE(model.rowCount(), 500);
     QVERIFY(model.canFetchMore(QModelIndex()));
 
-    QElapsedTimer timer;
-    timer.start();
+    QElapsedTimer queryTimer;
+    queryTimer.start();
     std::int64_t lastId = 0;
     std::uint64_t visited = 0;
     std::uint64_t pages = 0;
@@ -103,13 +81,13 @@ void CatalogBenchmarkTests::catalogPagesOneHundredThousandRows() {
         ++pages;
         QVERIFY(page.size() <= static_cast<std::size_t>(pageSize));
     }
-    const qint64 elapsedMs = timer.elapsed();
+    const qint64 queryMs = queryTimer.elapsed();
 
     QCOMPARE(visited, std::uint64_t(rowCount));
     QCOMPARE(pages, std::uint64_t(rowCount / pageSize));
     qInfo().noquote() << QStringLiteral(
-        "IEP_CATALOG_BENCHMARK rows=%1 page_size=%2 pages=%3 query_ms=%4 initial_model_rows=%5")
-        .arg(rowCount).arg(pageSize).arg(pages).arg(elapsedMs).arg(model.rowCount());
+        "IEP_CATALOG_BENCHMARK rows=%1 batch_size=%2 page_size=%3 pages=%4 insert_ms=%5 query_ms=%6 initial_model_rows=%7")
+        .arg(rowCount).arg(batchSize).arg(pageSize).arg(pages).arg(insertMs).arg(queryMs).arg(model.rowCount());
 }
 
 QTEST_GUILESS_MAIN(CatalogBenchmarkTests)

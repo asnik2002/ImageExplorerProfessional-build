@@ -117,16 +117,26 @@ jobs:
           Copy-Item $exe (Join-Path $stage 'ImageExplorerProfessional.exe') -Force
           $deploy = Join-Path $env:QT_ROOT_DIR 'bin/windeployqt.exe'
           if (!(Test-Path $deploy)) { throw "windeployqt not found: $deploy" }
-          & $deploy --release --no-translations --compiler-runtime --dir $stage (Join-Path $stage 'ImageExplorerProfessional.exe')
+          & $deploy --release --no-translations --compiler-runtime --no-system-d3d-compiler --no-opengl-sw --dir $stage (Join-Path $stage 'ImageExplorerProfessional.exe')
           if ($LASTEXITCODE -ne 0) { throw 'windeployqt deployment failed.' }
           $imagePluginDir = Join-Path $stage 'imageformats'
           $sourceImagePluginDir = Join-Path $env:QT_ROOT_DIR 'plugins/imageformats'
           if (!(Test-Path $sourceImagePluginDir)) { throw "Qt imageformats plugin directory is missing: $sourceImagePluginDir" }
           New-Item -ItemType Directory -Force $imagePluginDir | Out-Null
-          Copy-Item -Path (Join-Path $sourceImagePluginDir '*.dll') -Destination $imagePluginDir -Force
+          Get-ChildItem -Path $sourceImagePluginDir -Filter '*.dll' |
+            Where-Object { $_.Name -notlike '*d.dll' } |
+            ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $imagePluginDir -Force }
           foreach ($plugin in @('qtiff.dll', 'qwebp.dll')) {
             $pluginPath = Join-Path $imagePluginDir $plugin
             if (!(Test-Path $pluginPath)) { throw "Required Qt image format plugin is missing from deployment: $pluginPath" }
+          }
+          foreach ($unusedRuntime in @('opengl32sw.dll', 'd3dcompiler_47.dll')) {
+            if (Test-Path (Join-Path $stage $unusedRuntime)) {
+              throw "Unused graphics runtime was unexpectedly deployed: $unusedRuntime"
+            }
+          }
+          if (Get-ChildItem -Path $imagePluginDir -Filter '*d.dll' -ErrorAction SilentlyContinue) {
+            throw 'Debug-only Qt image plugins must not be included in the Release package.'
           }
 
       - name: Smoke test the actual native Qt EXE
