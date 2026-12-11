@@ -1,6 +1,5 @@
 #include "iep/app/MainWindow.h"
 #include "iep/core/OcrEngine.h"
-#include "iep/core/OcrBitmapFixture.h"
 #include <QApplication>
 #include <QDir>
 #include <QFile>
@@ -76,8 +75,19 @@ int main(int argc, char* argv[]) {
                 return 5;
             }
 
-            QImage sample(1200, 180, QImage::Format_RGB32);
-            iep::core::test::drawBitmapText(sample, QStringLiteral("IMAGE 12345"));
+            const QString fixturePath = QDir(QCoreApplication::applicationDirPath())
+                .filePath(QStringLiteral("ocr-smoke/ocr_en.png"));
+            QImage sample(fixturePath);
+            if (sample.isNull()) {
+                const QString message = QStringLiteral("OCR smoke fixture is missing: %1").arg(fixturePath);
+                const QString errorPath = qEnvironmentVariable("IEP_SMOKE_ERROR");
+                if (!errorPath.isEmpty()) {
+                    QFile errorFile(errorPath);
+                    if (errorFile.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                        errorFile.write(message.toUtf8());
+                }
+                return 6;
+            }
             iep::core::OcrOptions options;
             options.pageSegMode = 7;
             const auto recognized = ocrEngine->recognize(sample, options);
