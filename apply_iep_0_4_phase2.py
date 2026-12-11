@@ -920,6 +920,253 @@ t1=t1.replace('''self.assertIn("Копировать весь текст",UI); s
 t1=t1.replace('''self.assertIn("Поиск по справке",UI); self.assertIn("Горячие клавиши",UI)''','''self.assertIn("Поиск по 30 темам справки",UI); self.assertIn("Горячие клавиши",HELP)''')
 write("tests/test_phase1_p0.py",t1)
 
+methods = r'''
+    def _thumbnail_context_menu(self,pos):
+        clicked=self.thumb_list.itemAt(pos)
+        if clicked is not None and not clicked.isSelected(): self.thumb_list.setCurrentItem(clicked)
+        assets=self.selected_assets()
+        if not assets and clicked is not None:
+            asset=clicked.data(Qt.ItemDataRole.UserRole)
+            if asset: assets=[asset]
+        actions=[
+            ("Открыть во внешней программе",self._context_open_external,bool(assets)),
+            ("Показать в просмотрщике",self._context_show_viewer,bool(assets)),
+            ("Редактировать",self.edit_selected,bool(assets)),
+            ("Сравнить выделенные",self.compare_selected,len(assets)==2),
+            ("Распознать текст OCR",lambda:self.start_ocr_assets(assets,{"ocr":True}),bool(assets)),
+            ("Копировать путь",self._context_copy_paths,bool(assets)),
+            ("Копировать изображение",self._context_copy_image,len(assets)==1),
+            ("Копировать файлы",self._context_copy_files,bool(assets)),
+            ("Переименовать",self._context_rename,len(assets)==1),
+            ("Открыть папку",self._context_open_folder,bool(assets)),
+            ("Показать в Проводнике",self._context_reveal,bool(assets)),
+            ("Экспортировать метаданные JSON",self._context_export_metadata,bool(assets)),
+            ("Повернуть влево (копия)",lambda:self._context_transform("rotate_left"),bool(assets)),
+            ("Повернуть вправо (копия)",lambda:self._context_transform("rotate_right"),bool(assets)),
+            ("Отразить по горизонтали (копия)",lambda:self._context_transform("mirror"),bool(assets)),
+            ("Отразить по вертикали (копия)",lambda:self._context_transform("flip"),bool(assets)),
+            ("Конвертировать в JPEG",lambda:self._context_convert("JPEG"),bool(assets)),
+            ("Конвертировать в PNG",lambda:self._context_convert("PNG"),bool(assets)),
+            ("Конвертировать в WebP",lambda:self._context_convert("WEBP"),bool(assets)),
+            ("Конвертировать в TIFF",lambda:self._context_convert("TIFF"),bool(assets)),
+            ("Копировать в папку",lambda:self._context_copy_move(False),bool(assets)),
+            ("Переместить в папку",lambda:self._context_copy_move(True),bool(assets)),
+            ("Переместить в карантин",self.quarantine_selected,bool(assets)),
+            ("В корзину Windows",self._context_recycle,bool(assets)),
+            ("Удалить безвозвратно",self._context_delete_permanently,bool(assets)),
+            ("Обои: заполнение",lambda:self._context_wallpaper("fill"),len(assets)==1),
+            ("Обои: по размеру",lambda:self._context_wallpaper("fit"),len(assets)==1),
+            ("Обои: растянуть",lambda:self._context_wallpaper("stretch"),len(assets)==1),
+            ("Обои: по центру",lambda:self._context_wallpaper("center"),len(assets)==1),
+            ("Обои: замостить",lambda:self._context_wallpaper("tile"),len(assets)==1),
+            ("Выделить все",self.thumb_list.selectAll,True),
+            ("Снять выделение",self.thumb_list.clearSelection,True),
+            ("Обновить библиотеку",lambda:self.reload_assets(reset=True),True)
+        ]
+        if len(actions)!=THUMBNAIL_CONTEXT_COMMANDS: raise RuntimeError("Thumbnail context menu command registry is inconsistent")
+        menu=QMenu(self); self._thumb_context_actions=[]
+        for index,(title,callback,enabled) in enumerate(actions,1):
+            action=menu.addAction(title); action.setEnabled(bool(enabled)); action.triggered.connect(callback)
+            self._thumb_context_actions.append(action)
+            if index in (5,11,16,20,24,29): menu.addSeparator()
+        menu.exec(self.thumb_list.mapToGlobal(pos))
+
+    def _context_open_external(self):
+        assets=self.selected_assets()
+        if assets: QDesktopServices.openUrl(QUrl.fromLocalFile(assets[0]["path"]))
+
+    def _context_show_viewer(self):
+        assets=self.selected_assets()
+        if assets:
+            asset=assets[0]; self._show_asset(asset); self._select_by_path(asset.get("path",""))
+
+    def _context_copy_paths(self):
+        QApplication.clipboard().setText("\n".join(a.get("path","") for a in self.selected_assets()))
+
+    def _context_copy_image(self):
+        assets=self.selected_assets()
+        if not assets: return
+        pixmap=QPixmap(assets[0]["path"])
+        if pixmap.isNull(): QMessageBox.warning(self,APP_NAME,"Не удалось загрузить изображение в буфер обмена."); return
+        QApplication.clipboard().setPixmap(pixmap)
+
+    def _context_copy_files(self):
+        mime=QMimeData(); mime.setUrls([QUrl.fromLocalFile(a["path"]) for a in self.selected_assets()])
+        QApplication.clipboard().setMimeData(mime)
+
+    def _context_rename(self):
+        assets=self.selected_assets()
+        if len(assets)!=1: return
+        source=Path(assets[0]["path"])
+        name,ok=QInputDialog.getText(self,"Переименовать файл","Новое имя:",text=source.name)
+        if not ok or not name.strip(): return
+        target=source.with_name(name.strip())
+        if target.suffix=="" and source.suffix: target=target.with_suffix(source.suffix)
+        if target.exists(): QMessageBox.warning(self,APP_NAME,"Файл с таким именем уже существует."); return
+        try:
+            source.rename(target); DB.update_asset_path(int(assets[0]["id"]),str(target),str(target.parent))
+            self._restore_roots(); self.reload_assets(reset=True); self._select_by_path(str(target))
+            self.status_label.setText(f"Переименовано: {target.name}")
+        except Exception as exc: QMessageBox.critical(self,APP_NAME,f"Не удалось переименовать файл: {exc}")
+
+    def _context_open_folder(self):
+        assets=self.selected_assets()
+        if assets: QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(assets[0]["path"]).parent)))
+
+    def _context_reveal(self):
+        assets=self.selected_assets()
+        if not assets: return
+        if os.name!="nt": QMessageBox.information(self,APP_NAME,"Показ в Проводнике доступен только в Windows."); return
+        try: subprocess.Popen(["explorer.exe",f"/select,{assets[0]['path']}"])
+        except Exception as exc: QMessageBox.warning(self,APP_NAME,f"Не удалось открыть Проводник: {exc}")
+
+    def _context_export_metadata(self):
+        assets=self.selected_assets()
+        if not assets: return
+        records=[]
+        for asset in assets:
+            full=DB.get_asset(int(asset["id"])) or asset
+            try: metadata=json.loads(full.get("metadata_json","{}") or "{}")
+            except (ValueError,TypeError): metadata={}
+            records.append({"path":full.get("path"),"name":full.get("name"),"size":full.get("size"),
+                "width":full.get("width"),"height":full.get("height"),"format":full.get("format"),"metadata":metadata})
+        target,_=QFileDialog.getSaveFileName(self,"Экспорт метаданных","metadata.json","JSON (*.json)")
+        if target:
+            try: Path(target).write_text(json.dumps(records,ensure_ascii=False,indent=2,default=str),encoding="utf-8")
+            except Exception as exc: QMessageBox.critical(self,APP_NAME,f"Ошибка экспорта: {exc}")
+
+    def _context_transform(self,operation):
+        assets=self.selected_assets()
+        if not assets: return
+        output=EXPORT_DIR/"context_transforms"; output.mkdir(parents=True,exist_ok=True)
+        done=0; errors=[]
+        for asset in assets:
+            src=Path(asset["path"])
+            try:
+                with Image.open(src) as original:
+                    image=ImageOps.exif_transpose(original).copy()
+                if operation=="rotate_left": image=image.transpose(Image.Transpose.ROTATE_90)
+                elif operation=="rotate_right": image=image.transpose(Image.Transpose.ROTATE_270)
+                elif operation=="mirror": image=ImageOps.mirror(image)
+                elif operation=="flip": image=ImageOps.flip(image)
+                target=output/f"{src.stem}_{operation}.png"; suffix=1
+                while target.exists():
+                    target=output/f"{src.stem}_{operation}_{suffix}.png"; suffix+=1
+                image.save(target,format="PNG"); done+=1
+            except Exception as exc: errors.append(f"{src.name}: {exc}")
+        QMessageBox.information(self,APP_NAME,f"Создано копий: {done}. Ошибок: {len(errors)}.\nПапка: {output}"+("\n"+"\n".join(errors[:5]) if errors else ""))
+
+    def _context_convert(self,fmt):
+        assets=self.selected_assets()
+        if not assets: return
+        folder=QFileDialog.getExistingDirectory(self,"Папка для сохранения",str(EXPORT_DIR))
+        if not folder: return
+        output=Path(folder); done=0; errors=[]
+        for asset in assets:
+            src=Path(asset["path"])
+            try:
+                with Image.open(src) as original:
+                    image=ImageOps.exif_transpose(original).copy()
+                    if fmt=="JPEG" and image.mode not in ("RGB","L"): image=image.convert("RGB")
+                    ext={"JPEG":"jpg","WEBP":"webp","PNG":"png","TIFF":"tif"}[fmt]
+                    target=output/f"{src.stem}.{ext}"; n=1
+                    while target.exists(): target=output/f"{src.stem}_{n}.{ext}"; n+=1
+                    options={"quality":int(self.settings.value("editor_jpeg_quality",93))} if fmt in ("JPEG","WEBP") else {}
+                    image.save(target,format=fmt,**options); done+=1
+            except Exception as exc: errors.append(f"{src.name}: {exc}")
+        QMessageBox.information(self,APP_NAME,f"Конвертировано: {done}. Ошибок: {len(errors)}.\nПапка: {output}"+("\n"+"\n".join(errors[:5]) if errors else ""))
+
+    def _context_copy_move(self,move):
+        assets=self.selected_assets()
+        if not assets: return
+        folder=QFileDialog.getExistingDirectory(self,"Папка назначения",str(Path(assets[0]["path"]).parent))
+        if not folder: return
+        target_dir=Path(folder); done=0; errors=[]
+        for asset in assets:
+            src=Path(asset["path"]); target=target_dir/src.name; n=1
+            while target.exists():
+                target=target_dir/f"{src.stem}_{n}{src.suffix}"; n+=1
+            try:
+                if move:
+                    shutil.move(str(src),str(target)); DB.update_asset_path(int(asset["id"]),str(target),str(target_dir))
+                else: shutil.copy2(src,target)
+                done+=1
+            except Exception as exc: errors.append(f"{src.name}: {exc}")
+        self.reload_assets(reset=True)
+        QMessageBox.information(self,APP_NAME,f"Обработано файлов: {done}. Ошибок: {len(errors)}."+("\n"+"\n".join(errors[:5]) if errors else ""))
+
+    def _context_recycle(self):
+        assets=self.selected_assets()
+        if not assets: return
+        answer=QMessageBox.question(self,"Корзина Windows",f"Переместить {len(assets)} файл(ов) в корзину Windows?",QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No)
+        if answer!=QMessageBox.StandardButton.Yes: return
+        if os.name!="nt": QMessageBox.warning(self,APP_NAME,"Корзина Windows доступна только в Windows."); return
+        try:
+            from ctypes import wintypes
+            class SHFILEOPSTRUCTW(ctypes.Structure):
+                _fields_=[("hwnd",wintypes.HWND),("wFunc",wintypes.UINT),("pFrom",wintypes.LPCWSTR),
+                    ("pTo",wintypes.LPCWSTR),("fFlags",wintypes.WORD),("fAnyOperationsAborted",wintypes.BOOL),
+                    ("hNameMappings",wintypes.LPVOID),("lpszProgressTitle",wintypes.LPCWSTR)]
+            paths=[str(Path(a["path"])) for a in assets if Path(a["path"]).exists()]
+            if not paths: return
+            buffer=ctypes.create_unicode_buffer("\0".join(paths)+"\0\0")
+            op=SHFILEOPSTRUCTW(); op.hwnd=None; op.wFunc=3; op.pFrom=ctypes.cast(buffer,wintypes.LPCWSTR); op.pTo=None
+            op.fFlags=0x0040|0x0010|0x0004; op.fAnyOperationsAborted=False; op.hNameMappings=None; op.lpszProgressTitle=None
+            result=ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+            if result!=0 or op.fAnyOperationsAborted: raise OSError(f"SHFileOperationW returned {result}")
+            for asset in assets: DB.mark_asset_missing(int(asset["id"]))
+            self.reload_assets(reset=True); self._restore_roots()
+        except Exception as exc: QMessageBox.critical(self,APP_NAME,f"Не удалось переместить файлы в корзину: {exc}")
+
+    def _context_delete_permanently(self):
+        assets=self.selected_assets()
+        if not assets: return
+        answer=QMessageBox.warning(self,"Безвозвратное удаление",
+            f"Безвозвратно удалить {len(assets)} файл(ов)? Это действие нельзя отменить.",
+            QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)
+        if answer!=QMessageBox.StandardButton.Yes: return
+        errors=[]; removed=0
+        for asset in assets:
+            try:
+                Path(asset["path"]).unlink(); DB.mark_asset_missing(int(asset["id"])); removed+=1
+            except Exception as exc: errors.append(f"{asset.get('name','')}: {exc}")
+        self.reload_assets(reset=True); self._restore_roots()
+        QMessageBox.information(self,APP_NAME,f"Удалено безвозвратно: {removed}. Ошибок: {len(errors)}."+("\n"+"\n".join(errors[:5]) if errors else ""))
+
+    def _context_wallpaper(self,mode):
+        assets=self.selected_assets()
+        if not assets: return
+        if os.name!="nt": QMessageBox.information(self,APP_NAME,"Установка обоев доступна только в Windows."); return
+        path=str(Path(assets[0]["path"]))
+        styles={"fill":("10","0"),"fit":("6","0"),"stretch":("2","0"),"center":("0","0"),"tile":("0","1")}
+        try:
+            import winreg
+            style,tile=styles[mode]
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,r"Control Panel\Desktop",0,winreg.KEY_SET_VALUE) as key:
+                winreg.SetValueEx(key,"WallpaperStyle",0,winreg.REG_SZ,style)
+                winreg.SetValueEx(key,"TileWallpaper",0,winreg.REG_SZ,tile)
+            ok=ctypes.windll.user32.SystemParametersInfoW(20,0,path,3)
+            if not ok: raise OSError("SystemParametersInfoW failed")
+        except Exception as exc: QMessageBox.critical(self,APP_NAME,f"Не удалось установить обои: {exc}")
+'''
+ui=replace_once(ui,"""    def configure_voice(self):
+""",methods+"""
+    def configure_voice(self):
+""","thumbnail context command implementation")
+ui=replace_once(ui,"""from .help_system import get_help_topics
+""","""from .help_system import get_help_topics
+
+THUMBNAIL_CONTEXT_COMMANDS = 33
+""","thumbnail context command count")
+ui=replace_once(ui,"""import random
+""","""import random
+import ctypes
+import subprocess
+""","context operation imports")
+ui=replace_once(ui,"""QIODevice, QUrl
+""","""QIODevice, QUrl, QMimeData
+""","clipboard MIME import")
+
 # Add Phase 2 P0 regression tests.
 tests=r'''from pathlib import Path
 import ast, json, tempfile, unittest
