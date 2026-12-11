@@ -1,6 +1,7 @@
 #pragma once
 #include "iep/core/Database.h"
 #include "iep/core/FileScanner.h"
+#include "iep/core/SessionJournal.h"
 #include <QFutureWatcher>
 #include <QImage>
 #include <QMainWindow>
@@ -27,8 +28,10 @@ private:
     void showSelectedPreview();
     void showImage(const std::filesystem::path& path);
     void updateStatus(const iep::core::ScanSummary& summary);
+    void showJournal();
     std::filesystem::path databasePath_;
     std::unique_ptr<iep::core::Database> database_;
+    std::shared_ptr<iep::core::SessionJournal> journal_;
     QFutureWatcher<iep::core::ScanSummary> scanWatcher_;
     QListWidget* assetList_{nullptr};
     QLabel* previewLabel_{nullptr};
