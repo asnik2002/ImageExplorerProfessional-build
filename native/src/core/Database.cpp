@@ -1,0 +1,355 @@
+#include "iep/core/Database.h"
+#include <sqlite3.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
+#include <algorithm>
+#include <chrono>
+#include <ctime>
+#include <iomanip>
+#include <sstream>
+#include <system_error>
+
+namespace iep::core {
+namespace {
+std::string pathUtf8(const std::filesystem::path& path) {
+#ifdef _WIN32
+    const auto wide = path.native();
+    const int required = WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    if (required <= 1) return {};
+    std::string result(static_cast<std::size_t>(required), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), -1, result.data(), required, nullptr, nullptr);
+    result.pop_back();
+    return result;
+#else
+    const auto value = path.u8string();
+    return std::string(reinterpret_cast<const char*>(value.data()), value.size());
+#endif
+}
+std::string timestamp() {
+    const auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+    std::tm local{};
+#ifdef _WIN32
+    localtime_s(&local, &now);
+#else
+    localtime_r(&now, &local);
+#endif
+    std::ostringstream stream;
+    stream << std::put_time(&local, "%Y%m%d_%H%M%S");
+    return stream.str();
+}
+std::string columnText(sqlite3_stmt* statement, int column) {
+    const auto* value = sqlite3_column_text(statement, column);
+    return value ? reinterpret_cast<const char*>(value) : "";
+}
+} // namespace
+
+Database::Database(std::filesystem::path databasePath) : databasePath_(std::move(databasePath)) {}
+Database::~Database() { close(); }
+void Database::setError(std::string message) { lastError_ = std::move(message); }
+
+bool Database::execute(const char* sql) {
+    char* errorMessage = nullptr;
+    const int result = sqlite3_exec(db_, sql, nullptr, nullptr, &errorMessage);
+    if (result != SQLITE_OK) {
+        setError(errorMessage ? errorMessage : sqlite3_errmsg(db_));
+        sqlite3_free(errorMessage);
+        return false;
+    }
+    return true;
+}
+
+bool Database::open() {
+    std::scoped_lock lock(mutex_);
+    if (db_ != nullptr) return true;
+
+    std::error_code error;
+    if (!databasePath_.parent_path().empty()) {
+        std::filesystem::create_directories(databasePath_.parent_path(), error);
+        if (error) {
+            setError("Cannot create database directory: " + error.message());
+            return false;
+        }
+    }
+
+    const std::string filename = pathUtf8(databasePath_);
+    const int result = sqlite3_open_v2(filename.c_str(), &db_,
+        SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nullptr);
+    if (result != SQLITE_OK) {
+        setError(db_ ? sqlite3_errmsg(db_) : "SQLite open failed.");
+        if (db_ != nullptr) { sqlite3_close(db_); db_ = nullptr; }
+        return false;
+    }
+    sqlite3_busy_timeout(db_, 10000);
+    if (!execute("PRAGMA foreign_keys=ON;") ||
+        !execute("PRAGMA journal_mode=WAL;") ||
+        !execute("PRAGMA synchronous=NORMAL;")) return false;
+
+    const int currentVersion = userVersion();
+    if (!backupBeforeMigration(currentVersion)) return false;
+    return initializeSchema();
+}
+
+void Database::close() noexcept {
+    std::scoped_lock lock(mutex_);
+    if (db_ != nullptr) {
+        sqlite3_close_v2(db_);
+        db_ = nullptr;
+    }
+}
+bool Database::isOpen() const noexcept { return db_ != nullptr; }
+
+int Database::userVersion() {
+    if (db_ == nullptr) return 0;
+    sqlite3_stmt* statement = nullptr;
+    if (sqlite3_prepare_v2(db_, "PRAGMA user_version;", -1, &statement, nullptr) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_));
+        return 0;
+    }
+    int version = 0;
+    if (sqlite3_step(statement) == SQLITE_ROW) version = sqlite3_column_int(statement, 0);
+    sqlite3_finalize(statement);
+    return version;
+}
+
+bool Database::backupBeforeMigration(int currentVersion) {
+    if (currentVersion >= 2 || !std::filesystem::exists(databasePath_)) return true;
+    std::error_code error;
+    const auto size = std::filesystem::file_size(databasePath_, error);
+    if (error || size == 0) return true;
+
+    std::filesystem::path backupPath = databasePath_;
+    backupPath += ".pre_cpp20_" + timestamp() + ".bak";
+    sqlite3* destination = nullptr;
+    const std::string backupName = pathUtf8(backupPath);
+    if (sqlite3_open_v2(backupName.c_str(), &destination,
+        SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nullptr) != SQLITE_OK) {
+        setError(destination ? sqlite3_errmsg(destination) : "Cannot create pre-migration backup.");
+        if (destination) sqlite3_close(destination);
+        return false;
+    }
+
+    sqlite3_backup* backup = sqlite3_backup_init(destination, "main", db_, "main");
+    if (backup == nullptr) {
+        setError(sqlite3_errmsg(destination));
+        sqlite3_close(destination);
+        return false;
+    }
+
+    int result = SQLITE_OK;
+    int retries = 0;
+    while (true) {
+        result = sqlite3_backup_step(backup, 256);
+        if (result == SQLITE_DONE) break;
+        if (result == SQLITE_OK) continue;
+        if ((result == SQLITE_BUSY || result == SQLITE_LOCKED) && retries++ < 500) {
+            sqlite3_sleep(10);
+            continue;
+        }
+        break;
+    }
+    const int finishResult = sqlite3_backup_finish(backup);
+    const int closeResult = sqlite3_close(destination);
+    if (result != SQLITE_DONE || finishResult != SQLITE_OK || closeResult != SQLITE_OK) {
+        setError("Pre-migration SQLite backup failed; migration was blocked.");
+        return false;
+    }
+    return true;
+}
+
+bool Database::ensureColumn(const char* table, const char* column, const char* declaration) {
+    const std::string pragma = std::string("PRAGMA table_info(") + table + ");";
+    sqlite3_stmt* statement = nullptr;
+    if (sqlite3_prepare_v2(db_, pragma.c_str(), -1, &statement, nullptr) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_));
+        return false;
+    }
+    bool found = false;
+    while (sqlite3_step(statement) == SQLITE_ROW) {
+        if (columnText(statement, 1) == column) { found = true; break; }
+    }
+    sqlite3_finalize(statement);
+    if (found) return true;
+    const std::string alter = std::string("ALTER TABLE ") + table + " ADD COLUMN " +
+                              column + " " + declaration + ";";
+    return execute(alter.c_str());
+}
+
+bool Database::initializeSchema() {
+    if (!execute("BEGIN IMMEDIATE;")) return false;
+    const char* schema = R"SQL(
+        CREATE TABLE IF NOT EXISTS assets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL,
+            root TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '',
+            extension TEXT NOT NULL DEFAULT '', size INTEGER NOT NULL DEFAULT 0,
+            mtime_ns INTEGER NOT NULL DEFAULT 0, width INTEGER NOT NULL DEFAULT 0,
+            height INTEGER NOT NULL DEFAULT 0, format TEXT NOT NULL DEFAULT '',
+            mode TEXT NOT NULL DEFAULT '', frames INTEGER NOT NULL DEFAULT 1,
+            bit_depth INTEGER NOT NULL DEFAULT 0, sha256 TEXT, phash TEXT, dhash TEXT,
+            metadata_json TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL DEFAULT 'ok', error TEXT
+        );
+        CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS scan_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, root TEXT NOT NULL,
+            started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, completed_at TEXT,
+            files_seen INTEGER NOT NULL DEFAULT 0, files_indexed INTEGER NOT NULL DEFAULT 0,
+            errors INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'running'
+        );
+        CREATE TABLE IF NOT EXISTS recognition_results (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, asset_id INTEGER NOT NULL,
+            source_mtime_ns INTEGER NOT NULL DEFAULT 0, engine TEXT NOT NULL DEFAULT 'Tesseract',
+            language TEXT NOT NULL DEFAULT '', options_json TEXT NOT NULL DEFAULT '{}',
+            text TEXT NOT NULL DEFAULT '', metrics_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(asset_id) REFERENCES assets(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS recognition_regions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, result_id INTEGER NOT NULL,
+            ordinal INTEGER NOT NULL DEFAULT 0, text TEXT NOT NULL DEFAULT '',
+            confidence REAL NOT NULL DEFAULT 0, left_px INTEGER NOT NULL DEFAULT 0,
+            top_px INTEGER NOT NULL DEFAULT 0, width_px INTEGER NOT NULL DEFAULT 0,
+            height_px INTEGER NOT NULL DEFAULT 0, block_num INTEGER NOT NULL DEFAULT 0,
+            par_num INTEGER NOT NULL DEFAULT 0, line_num INTEGER NOT NULL DEFAULT 0,
+            word_num INTEGER NOT NULL DEFAULT 0,
+            FOREIGN KEY(result_id) REFERENCES recognition_results(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS asset_annotations (
+            asset_id INTEGER PRIMARY KEY, favorite INTEGER NOT NULL DEFAULT 0,
+            rating INTEGER, color_label TEXT NOT NULL DEFAULT '',
+            tags_json TEXT NOT NULL DEFAULT '[]', albums_json TEXT NOT NULL DEFAULT '[]',
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(asset_id) REFERENCES assets(id) ON DELETE CASCADE
+        );
+    )SQL";
+    if (!execute(schema)) { execute("ROLLBACK;"); return false; }
+
+    const struct { const char* name; const char* declaration; } columns[] = {
+        {"root", "TEXT NOT NULL DEFAULT ''"}, {"name", "TEXT NOT NULL DEFAULT ''"},
+        {"extension", "TEXT NOT NULL DEFAULT ''"}, {"size", "INTEGER NOT NULL DEFAULT 0"},
+        {"mtime_ns", "INTEGER NOT NULL DEFAULT 0"}, {"width", "INTEGER NOT NULL DEFAULT 0"},
+        {"height", "INTEGER NOT NULL DEFAULT 0"}, {"format", "TEXT NOT NULL DEFAULT ''"},
+        {"mode", "TEXT NOT NULL DEFAULT ''"}, {"frames", "INTEGER NOT NULL DEFAULT 1"},
+        {"bit_depth", "INTEGER NOT NULL DEFAULT 0"}, {"sha256", "TEXT"},
+        {"phash", "TEXT"}, {"dhash", "TEXT"}, {"metadata_json", "TEXT NOT NULL DEFAULT '{}'"},
+        {"status", "TEXT NOT NULL DEFAULT 'ok'"}, {"error", "TEXT"}
+    };
+    for (const auto& column : columns) {
+        if (!ensureColumn("assets", column.name, column.declaration)) {
+            execute("ROLLBACK;");
+            return false;
+        }
+    }
+
+    const char* indexes = R"SQL(
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_assets_path_unique ON assets(path);
+        CREATE INDEX IF NOT EXISTS idx_assets_sha256 ON assets(sha256);
+        CREATE INDEX IF NOT EXISTS idx_assets_mtime ON assets(mtime_ns);
+        CREATE INDEX IF NOT EXISTS idx_recognition_asset_mtime
+            ON recognition_results(asset_id, source_mtime_ns, language);
+        CREATE INDEX IF NOT EXISTS idx_recognition_regions_result
+            ON recognition_regions(result_id, ordinal);
+    )SQL";
+    if (!execute(indexes) || !execute("PRAGMA user_version=2;") || !execute("COMMIT;")) {
+        execute("ROLLBACK;");
+        return false;
+    }
+    return true;
+}
+
+bool Database::upsertAsset(const AssetRecord& asset) {
+    std::scoped_lock lock(mutex_);
+    if (db_ == nullptr) { setError("Database is not open."); return false; }
+    const char* sql = R"SQL(
+        INSERT INTO assets (path,root,name,extension,size,mtime_ns,width,height,format,mode,
+                            frames,bit_depth,sha256,metadata_json,status,error)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(path) DO UPDATE SET
+            root=excluded.root, name=excluded.name, extension=excluded.extension,
+            size=excluded.size, mtime_ns=excluded.mtime_ns, width=excluded.width,
+            height=excluded.height, format=excluded.format, mode=excluded.mode,
+            frames=excluded.frames, bit_depth=excluded.bit_depth,
+            sha256=COALESCE(excluded.sha256,assets.sha256),
+            metadata_json=excluded.metadata_json, status=excluded.status, error=excluded.error;
+    )SQL";
+    sqlite3_stmt* statement = nullptr;
+    if (sqlite3_prepare_v2(db_, sql, -1, &statement, nullptr) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_));
+        return false;
+    }
+    const auto bindText = [statement](int index, const std::string& value) {
+        return sqlite3_bind_text(statement, index, value.c_str(),
+                                 static_cast<int>(value.size()), SQLITE_TRANSIENT);
+    };
+    bool ok =
+        bindText(1, asset.pathUtf8) == SQLITE_OK && bindText(2, asset.rootUtf8) == SQLITE_OK &&
+        bindText(3, asset.nameUtf8) == SQLITE_OK && bindText(4, asset.extension) == SQLITE_OK &&
+        sqlite3_bind_int64(statement, 5, asset.size) == SQLITE_OK &&
+        sqlite3_bind_int64(statement, 6, asset.mtimeNs) == SQLITE_OK &&
+        sqlite3_bind_int(statement, 7, asset.width) == SQLITE_OK &&
+        sqlite3_bind_int(statement, 8, asset.height) == SQLITE_OK &&
+        bindText(9, asset.format) == SQLITE_OK && bindText(10, asset.mode) == SQLITE_OK &&
+        sqlite3_bind_int(statement, 11, asset.frames) == SQLITE_OK &&
+        sqlite3_bind_int(statement, 12, asset.bitDepth) == SQLITE_OK &&
+        bindText(13, asset.sha256) == SQLITE_OK && bindText(14, asset.metadataJson) == SQLITE_OK &&
+        bindText(15, asset.status) == SQLITE_OK && bindText(16, asset.error) == SQLITE_OK;
+    if (ok) ok = sqlite3_step(statement) == SQLITE_DONE;
+    if (!ok) setError(sqlite3_errmsg(db_));
+    sqlite3_finalize(statement);
+    return ok;
+}
+
+std::vector<AssetRecord> Database::listAssets(int offset, int limit) {
+    std::scoped_lock lock(mutex_);
+    std::vector<AssetRecord> assets;
+    if (db_ == nullptr) { setError("Database is not open."); return assets; }
+    sqlite3_stmt* statement = nullptr;
+    const char* sql = R"SQL(
+        SELECT path,root,name,extension,size,mtime_ns,width,height,format,mode,frames,bit_depth,
+               COALESCE(sha256,''),metadata_json,status,COALESCE(error,'')
+        FROM assets WHERE status='ok' ORDER BY name COLLATE NOCASE,path LIMIT ? OFFSET ?;
+    )SQL";
+    if (sqlite3_prepare_v2(db_, sql, -1, &statement, nullptr) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_));
+        return assets;
+    }
+    sqlite3_bind_int(statement, 1, std::max(1, limit));
+    sqlite3_bind_int(statement, 2, std::max(0, offset));
+    while (sqlite3_step(statement) == SQLITE_ROW) {
+        AssetRecord record;
+        record.pathUtf8 = columnText(statement, 0);
+        record.rootUtf8 = columnText(statement, 1);
+        record.nameUtf8 = columnText(statement, 2);
+        record.extension = columnText(statement, 3);
+        record.size = sqlite3_column_int64(statement, 4);
+        record.mtimeNs = sqlite3_column_int64(statement, 5);
+        record.width = sqlite3_column_int(statement, 6);
+        record.height = sqlite3_column_int(statement, 7);
+        record.format = columnText(statement, 8);
+        record.mode = columnText(statement, 9);
+        record.frames = sqlite3_column_int(statement, 10);
+        record.bitDepth = sqlite3_column_int(statement, 11);
+        record.sha256 = columnText(statement, 12);
+        record.metadataJson = columnText(statement, 13);
+        record.status = columnText(statement, 14);
+        record.error = columnText(statement, 15);
+        assets.push_back(std::move(record));
+    }
+    sqlite3_finalize(statement);
+    return assets;
+}
+
+std::int64_t Database::assetCount() {
+    std::scoped_lock lock(mutex_);
+    if (db_ == nullptr) return 0;
+    sqlite3_stmt* statement = nullptr;
+    if (sqlite3_prepare_v2(db_, "SELECT COUNT(*) FROM assets WHERE status='ok';",
+                           -1, &statement, nullptr) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_));
+        return 0;
+    }
+    std::int64_t count = 0;
+    if (sqlite3_step(statement) == SQLITE_ROW) count = sqlite3_column_int64(statement, 0);
+    sqlite3_finalize(statement);
+    return count;
+}
+} // namespace iep::core
