@@ -113,8 +113,7 @@ def process_batch(
             if options.get("grayscale"):
                 image = ImageOps.grayscale(image)
             if watermark:
-                if image.mode not in ("RGB", "RGBA"):
-                    image = image.convert("RGBA")
+                image = image.convert("RGBA")
                 draw = ImageDraw.Draw(image)
                 try:
                     font = ImageFont.truetype("arial.ttf", max(14, image.width // 45))
