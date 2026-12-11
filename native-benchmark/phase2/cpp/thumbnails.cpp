@@ -25,7 +25,7 @@ extern "C" int benchmark_thumbnails(const char *list_file, const char *out_dir, 
             if (!line.empty()) paths.emplace_back(std::move(line));
         }
         if (paths.empty()) { std::snprintf(out, cap, "language=C++;status=FAIL;error=empty-list"); return 1; }
-        std::filesystem::create_directories(std::filesystem::u8path(out_dir));
+        std::filesystem::create_directories(std::filesystem::path(out_dir));
         std::atomic_size_t next{0}, completed{0}, failed{0};
         auto started = std::chrono::steady_clock::now();
         std::vector<std::thread> pool;
@@ -53,7 +53,7 @@ extern "C" int benchmark_thumbnails(const char *list_file, const char *out_dir, 
             (unsigned long long)completed.load(), (unsigned long long)failed.load(), (unsigned long long)paths.size(), workers,
             (long long)elapsed, (unsigned long long)peak, pass ? "PASS" : "FAIL");
         return pass ? 0 : 1;
-    } catch (const std::exception &e) {
+    } catch (const std::exception &) {
         std::snprintf(out, cap, "language=C++;status=FAIL;error=exception");
         return 1;
     }
