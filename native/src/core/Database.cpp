@@ -588,7 +588,7 @@ std::vector<RecognitionSearchResult> Database::searchRecognition(
     const std::string phrase = escapeFtsPhrase(query);
     sqlite3_stmt* statement = nullptr;
     const char* sql = R"SQL(
-        SELECT rr.id, rr.asset_id, a.path, a.name,
+        SELECT rr.id, rr.asset_id, rr.source_mtime_ns, a.path, a.name,
                snippet(recognition_fts, 0, '[', ']', ' … ', 12), bm25(recognition_fts)
         FROM recognition_fts
         JOIN recognition_results rr ON rr.id=recognition_fts.rowid
@@ -616,10 +616,11 @@ std::vector<RecognitionSearchResult> Database::searchRecognition(
         RecognitionSearchResult result;
         result.resultId = sqlite3_column_int64(statement, 0);
         result.assetId = sqlite3_column_int64(statement, 1);
-        result.pathUtf8 = columnText(statement, 2);
-        result.nameUtf8 = columnText(statement, 3);
-        result.snippet = columnText(statement, 4);
-        result.rank = sqlite3_column_double(statement, 5);
+        result.sourceMtimeNs = sqlite3_column_int64(statement, 2);
+        result.pathUtf8 = columnText(statement, 3);
+        result.nameUtf8 = columnText(statement, 4);
+        result.snippet = columnText(statement, 5);
+        result.rank = sqlite3_column_double(statement, 6);
         results.push_back(std::move(result));
     }
     if (stepResult != SQLITE_DONE) setError(sqlite3_errmsg(db_));

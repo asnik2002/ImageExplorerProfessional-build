@@ -329,6 +329,7 @@ void MainWindow::recognizeSelected() {
     ocrWatcher_.setFuture(QtConcurrent::run([engine, databasePath, journal, tessdataPath,
                                               path, assetId, indexedMtime]() {
         OcrTaskResult task;
+        task.assetId = assetId;
         std::int64_t beforeMtime = 0;
         if (!readModifiedNs(path, beforeMtime) || beforeMtime != indexedMtime) {
             task.error = QStringLiteral("Файл изменился после индексации. Обновите каталог и повторите OCR.");
@@ -399,6 +400,14 @@ void MainWindow::recognizeSelected() {
 
 void MainWindow::applyOcrResult(const OcrTaskResult& result) {
     ocrButton_->setEnabled(assetList_->currentIndex().isValid());
+    const QModelIndex selected = assetList_->currentIndex();
+    if (result.assetId > 0 &&
+        (!selected.isValid() || selected.data(Qt::UserRole + 1).toLongLong() != result.assetId)) {
+        statusBar()->showMessage(tr("OCR завершён для ранее выбранного изображения; результат сохранён в каталоге."), 10000);
+        journal_->log(QStringLiteral("ocr.ui.result_for_previous_selection"),
+                      QStringLiteral("asset=%1 persisted=%2").arg(result.assetId).arg(result.persisted));
+        return;
+    }
     if (!result.error.isEmpty()) {
         ocrText_->setPlainText(tr("Ошибка OCR: %1").arg(result.error));
         statusBar()->showMessage(tr("Распознавание не завершено: %1").arg(result.error), 15000);
@@ -444,6 +453,7 @@ void MainWindow::searchOcr() {
     auto* summary = new QLabel(tr("Найдено совпадений: %1. Дважды щёлкните результат, чтобы открыть изображение.")
                                    .arg(results.size()), &dialog);
     auto* list = new QListWidget(&dialog);
+    std::size_t displayedResults = 0;
     for (const auto& result : results) {
         const QString name = QString::fromUtf8(result.nameUtf8.data(),
                                                 static_cast<qsizetype>(result.nameUtf8.size()));
@@ -451,10 +461,23 @@ void MainWindow::searchOcr() {
                                                    static_cast<qsizetype>(result.snippet.size()));
         const QString path = QString::fromUtf8(result.pathUtf8.data(),
                                                 static_cast<qsizetype>(result.pathUtf8.size()));
+        std::int64_t currentMtime = 0;
+        if (!readModifiedNs(pathFromQString(path), currentMtime) ||
+            currentMtime != result.sourceMtimeNs) {
+            continue;
+        }
         auto* item = new QListWidgetItem(name + QStringLiteral("\n") + snippet, list);
         item->setData(Qt::UserRole, path);
         item->setToolTip(path);
+        ++displayedResults;
     }
+    if (displayedResults == 0) {
+        statusBar()->showMessage(tr("Найденные OCR-записи устарели или файлы недоступны. Обновите каталог и повторите поиск."), 12000);
+        journal_->log(QStringLiteral("ocr.search.stale_results"), query);
+        return;
+    }
+    summary->setText(tr("Найдено актуальных совпадений: %1. Дважды щёлкните результат, чтобы открыть изображение.")
+                         .arg(displayedResults));
     auto* closeButton = new QPushButton(tr("Закрыть"), &dialog);
     layout->addWidget(summary);
     layout->addWidget(list, 1);

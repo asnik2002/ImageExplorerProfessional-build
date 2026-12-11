@@ -306,6 +306,7 @@ void NativeCoreTests::recognitionResultsPersistAndSearch() {
     auto results = database.searchRecognition("professional");
     QCOMPARE(results.size(), std::size_t(1));
     QCOMPARE(results.front().assetId, stored.front().id);
+    QCOMPARE(results.front().sourceMtimeNs, std::int64_t(1234));
     QVERIFY(results.front().snippet.find("[professional]") != std::string::npos);
 
     region.text = "replacement";
