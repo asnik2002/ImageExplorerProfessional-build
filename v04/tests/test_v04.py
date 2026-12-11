@@ -97,7 +97,10 @@ class IEP040CoreTests(unittest.TestCase):
             db = Database(Path(tmp) / "db.sqlite3")
             asset_id = db.upsert_asset({
                 "path": str(Path(tmp) / "a.png"), "root": tmp, "name": "a.png",
-                "extension": ".png", "size": 10, "mtime_ns": 20, "status": "ok",
+                "extension": ".png", "size": 10, "mtime_ns": 20, "width": 4, "height": 4,
+                "format": "PNG", "mode": "RGBA", "frames": 1, "bit_depth": 8,
+                "sha256": "a" * 64, "phash": "b" * 16, "dhash": "c" * 16,
+                "metadata_json": "{}", "status": "ok", "error": None,
             })
             db.set_annotation(asset_id, favorite=True, rating=5, tags=["invoice"], albums=["2026"])
             annotation = db.get_annotation(asset_id)
@@ -126,8 +129,26 @@ class IEP040CoreTests(unittest.TestCase):
             db = Database(base / "db.sqlite3")
             scan_folder(db, str(root_a))
             scan_folder(db, str(root_b))
-            rows = db.get_all_ok(str(root_a))
+            from iep.scanner import normalize_path
+            rows = db.get_all_ok(normalize_path(root_a))
             self.assertEqual([Path(x["path"]).name for x in rows], ["a.png"])
+
+
+    def test_scanner_relinks_renamed_file_without_creating_duplicate_asset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "photos"
+            root.mkdir()
+            first = root / "before.png"
+            Image.new("RGB", (30, 30), "purple").save(first)
+            db = Database(Path(tmp) / "db.sqlite3")
+            scan_folder(db, str(root))
+            before = db.get_all_ok()[0]
+            first.rename(root / "after.png")
+            scan_folder(db, str(root))
+            after = db.get_all_ok()
+            self.assertEqual(len(after), 1)
+            self.assertEqual(after[0]["id"], before["id"])
+            self.assertEqual(after[0]["name"], "after.png")
 
     def test_scanner_keeps_original_catalog_after_new_folder_scan(self):
         with tempfile.TemporaryDirectory() as tmp:
