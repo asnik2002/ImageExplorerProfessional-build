@@ -84,7 +84,8 @@ jobs:
       - name: Record successful one-file Windows build
         shell: pwsh
         working-directory: source/ImageExplorerProfessional
-        run: 'Windows x64 one-file PyInstaller build: PASS' | Add-Content QA_REPORT_RU.md
+        run: |
+          'Windows x64 one-file PyInstaller build: PASS' | Add-Content QA_REPORT_RU.md
 
       - name: Smoke test actual Qt window (no browser and no localhost server)
         shell: pwsh
@@ -126,7 +127,8 @@ jobs:
       - name: Record successful Qt startup smoke test
         shell: pwsh
         working-directory: source/ImageExplorerProfessional
-        run: 'Windows Qt startup smoke test: PASS (offscreen CI)' | Add-Content QA_REPORT_RU.md
+        run: |
+          'Windows Qt startup smoke test: PASS (offscreen CI)' | Add-Content QA_REPORT_RU.md
 
       - name: Package patched source snapshot
         shell: pwsh
