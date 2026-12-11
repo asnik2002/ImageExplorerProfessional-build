@@ -1416,6 +1416,9 @@ rec=replace_once(rec,'''        QApplication.clipboard().setText("\\n\\n".join(f
 write("iep/recognition_ui.py",rec)
 write("iep/native_ui_v03.py",ui)
 
+# Fix the second Pillow dimension call site in editor export (the constructor was fixed in Phase 1).
+ui=replace_once(ui,"""if right > left and bottom > top and (left or top or right < image.width() or bottom < image.height()):""",
+"""if right > left and bottom > top and (left or top or right < image.width or bottom < image.height):""","editor crop dimensions are Pillow properties")
 # Phase 5: runtime integration checks for settings, editor, OCR, database migration, formats and fullscreen restore.
 rec=read("iep/recognition_ui.py")
 rec=replace_once(rec,'''    def _show_selected(self,row,*_):
@@ -1523,8 +1526,9 @@ class Phase5P0Tests(unittest.TestCase):
    Database(path)
    backups=list(Path(d).glob("*.bak"))
    self.assertEqual(len(backups),1)
-   with sqlite3.connect(backups[0]) as conn:
-    tables={r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+   conn=sqlite3.connect(backups[0])
+   try: tables={r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+   finally: conn.close()
    self.assertIn("assets",tables); self.assertNotIn("ocr_results",tables)
  def test_common_formats_are_readable_and_renderable(self):
   with tempfile.TemporaryDirectory() as d:
@@ -1651,7 +1655,7 @@ class Phase4P0Tests(unittest.TestCase):
   for token in ("Распознавать QR-коды","Распознавать штрихкоды","detectAndDecode","detectAndDecodeWithType"):
    self.assertIn(token,UI)
  def test_codes_persist_in_searchable_text_and_results(self):
-  self.assertIn('found["codes"]',UI); self.assertIn("Декодированные коды",REC)
+  self.assertIn('found["codes"]',UI); self.assertIn("def _result_text",REC); self.assertIn('result.get("codes",[])',REC)
   self.assertIn("QR/штрихкоды",REC); self.assertIn("export QR",REC) if "export QR" in REC else self.assertIn('result.get("codes",[])',REC)
  def test_slideshow_has_stop_skip_and_shuffle_exhaustion(self):
   self.assertIn("Остановить",UI); self.assertIn("Следующее изображение",UI)
