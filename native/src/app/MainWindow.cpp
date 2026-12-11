@@ -48,6 +48,15 @@ std::int64_t modifiedNs(const std::filesystem::path& path) {
     if (error) return 0;
     return std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch()).count();
 }
+std::filesystem::path pathFromQString(const QString& value) {
+#ifdef _WIN32
+    return std::filesystem::path(value.toStdWString());
+#else
+    const QByteArray utf8 = value.toUtf8();
+    const auto* first = reinterpret_cast<const char8_t*>(utf8.constData());
+    return std::filesystem::path(std::u8string(first, first + utf8.size()));
+#endif
+}
 } // namespace
 
 MainWindow::MainWindow(std::filesystem::path databasePath, QWidget* parent)
@@ -191,7 +200,7 @@ void MainWindow::showSelectedPreview() {
     const QModelIndex current = assetList_->currentIndex();
     if (!current.isValid()) return;
     const QString path = current.data(Qt::UserRole).toString();
-    showImage(std::filesystem::u8path(path.toUtf8().constData()));
+    showImage(pathFromQString(path));
 }
 
 void MainWindow::showImage(const std::filesystem::path& path) {
