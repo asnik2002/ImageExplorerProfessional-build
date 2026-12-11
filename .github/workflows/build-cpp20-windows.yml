@@ -129,7 +129,7 @@ jobs:
             qt = '6.8.3'
             vcpkgBaseline = 'dc0f219e397cea305777b0f86782fbcdb7ac8850'
             triplet = 'x64-windows-static-md'
-            sourceCommit = '\${{ github.sha }}'
+            sourceCommit = '${{ github.sha }}'
             nativeTests = 'PASS'
             exeSmokeTest = 'PASS'
             exeSha256 = $exeHash
