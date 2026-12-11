@@ -4,6 +4,9 @@
 #include <QSaveFile>
 #include <QUuid>
 #include <system_error>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace iep::core {
 namespace {
@@ -40,11 +43,30 @@ std::filesystem::path temporaryPath(const std::filesystem::path& destination, co
         (destination.filename().wstring() + suffix +
          QUuid::createUuid().toString(QUuid::WithoutBraces).toStdWString());
 }
+bool isReparsePoint(const std::filesystem::path& path) {
+#ifdef _WIN32
+    const DWORD attributes = GetFileAttributesW(path.c_str());
+    return attributes != INVALID_FILE_ATTRIBUTES &&
+           (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+#else
+    std::error_code error;
+    return std::filesystem::is_symlink(std::filesystem::symlink_status(path, error)) || error;
+#endif
+}
+bool containsReparsePoint(const std::filesystem::path& path) {
+    std::filesystem::path current = path.root_path();
+    for (const auto& component : path.relative_path()) {
+        current /= component;
+        if (isReparsePoint(current)) return true;
+    }
+    return false;
+}
 bool validParent(const std::filesystem::path& destination) {
     std::error_code error;
     const auto parent = destination.parent_path();
     return !parent.empty() && std::filesystem::exists(parent, error) && !error &&
-           std::filesystem::is_directory(parent, error) && !error;
+           std::filesystem::is_directory(parent, error) && !error &&
+           !containsReparsePoint(parent);
 }
 } // namespace
 
@@ -55,6 +77,7 @@ FileOperationResult SafeFileOps::copyVerified(
     std::error_code error;
     const auto sourceStatus = std::filesystem::symlink_status(source, error);
     if (error || std::filesystem::is_symlink(sourceStatus) ||
+        isReparsePoint(source) || containsReparsePoint(source.parent_path()) ||
         !std::filesystem::is_regular_file(sourceStatus)) {
         return {false, "Source must be a regular, non-symbolic-link file."};
     }
