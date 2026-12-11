@@ -43,7 +43,7 @@ HELP_TOPICS = [
     ("Главное окно", "Слева находится библиотека папок, в центре — просмотр, снизу или справа — миниатюры. Справа находятся свойства, группы совпадений и результаты распознавания. Панели можно перемещать и изменять их размеры."),
     ("Файл → Добавить папку", "Добавляет каталог изображений в библиотеку. Добавление не удаляет ранее зарегистрированные папки. После добавления выполняется сканирование выбранного каталога."),
     ("Сканирование", "Повторное сканирование проверяет размер и время изменения файла. Неизменившиеся файлы пропускаются. Недоступные каталоги не очищают библиотеку."),
-    ("Поиск", "Ищет по имени, пути, метаданным и сохранённому OCR-тексту. Нажмите крестик в поле поиска или используйте «Показать всё», чтобы снять фильтр."),
+    ("Поиск", "Ищет по имени, пути, метаданным и сохранённому OCR-тексту. Поддерживаются фильтры fav:1, rating:4+, tag:invoice, album:2026, ext:png и ocr:1. Нажмите крестик или используйте «Показать всё», чтобы снять фильтр."),
     ("Миниатюры", "Выберите изображение щелчком. Ctrl/Shift позволяют выбрать несколько файлов. Размер и расстояние регулируются ползунками в заголовке панели."),
     ("Положение миниатюр", "Кнопка показывает следующее действие: если панель справа — предлагает переместить её вниз; если снизу — вправо. Расположение сохраняется."),
     ("Назад и Вперёд", "Переходят к предыдущему или следующему изображению текущей выборки. Также доступны клавиши стрелок влево и вправо, если фокус не находится в поле ввода."),
@@ -78,7 +78,7 @@ HELP_TOPICS_EN = [
     ("Main window", "The library tree is on the left, the preview is in the center, thumbnails are docked at the bottom or right, and properties and analysis panels are on the right."),
     ("Add folder", "Adds a folder to the library and starts scanning it. Existing registered folders are preserved."),
     ("Scanning", "Incremental scanning checks file size and modification time. Unchanged files are skipped. An unavailable folder does not erase the catalog."),
-    ("Search", "Searches file names, paths, metadata and saved OCR text. Clear the search field or choose Show all to remove the filter."),
+    ("Search", "Searches file names, paths, metadata and saved OCR text. Filter tokens: fav:1, rating:4+, tag:invoice, album:2026, ext:png and ocr:1. Clear the search field or choose Show all to remove the filter."),
     ("Thumbnails", "Select an image with a click. Use Ctrl or Shift for multiple selection. Thumbnail size and spacing are adjusted in the dock title bar."),
     ("Thumbnail position", "The button describes the next action: a right dock offers Bottom; a bottom dock offers Right. The position is saved."),
     ("Previous and Next", "Navigate through the current result set. Left and Right arrow keys are also available when an input field does not have focus."),
@@ -127,6 +127,9 @@ ACTION_HELP_EN = {
     "Thumbnail position": "Moves the thumbnail dock between right and bottom.",
     "Settings": "Opens interface, library, OCR and performance settings.",
     "Help": "Opens the searchable user guide.",
+    "Batch processing": "Runs non-destructive batch conversion, resizing, rotation, watermarking and renaming.",
+    "Contact sheet": "Creates a labelled thumbnail sheet from selected images or the current library.",
+    "Compare": "Compares two to four images with synchronized zoom and pan.",
 }
 
 ACTION_HELP = {
@@ -1078,6 +1081,7 @@ class MainWindow(MainWindowV03):
         header_layout = center_layout.itemAt(0).layout()
         next_index = header_layout.indexOf(self.next_btn)
         header_layout.insertWidget(next_index, self.slide_btn)
+        self.search_edit.setPlaceholderText("Поиск… fav:1 rating:4+ tag:invoice album:2026 ext:png ocr:1")
 
     def _build_menus_v03(self):
         super()._build_menus_v03()
@@ -1167,6 +1171,8 @@ class MainWindow(MainWindowV03):
             self.contact_sheet_action.setText("Create contact sheet…" if language == "en" else "Создать контактный лист…")
         if hasattr(self, "slide_btn"):
             self.slide_btn.setToolTip("Start / pause slideshow" if language == "en" else "Автопросмотр: запуск / пауза")
+        if hasattr(self, "search_edit"):
+            self.search_edit.setPlaceholderText("Search… fav:1 rating:4+ tag:invoice album:2026 ext:png ocr:1" if language == "en" else "Поиск… fav:1 rating:4+ tag:invoice album:2026 ext:png ocr:1")
         if hasattr(self, "thumb_position_btn"):
             self._update_thumb_position_button()
 
@@ -1575,6 +1581,7 @@ class MainWindow(MainWindowV03):
         add("Конвертировать", self.convert_selected)
         add("Пакетная обработка", self.open_batch_processing)
         add("Создать контактный лист", self.create_contact_sheet)
+        add("Сравнить до четырёх изображений", self.compare_selected)
         add("Изменить размер / обрезать", self.edit_selected)
         add("Повернуть на 90° (копия)", lambda: self._transform_copy(asset, "rotate"))
         add("Отразить по горизонтали (копия)", lambda: self._transform_copy(asset, "mirror"))
