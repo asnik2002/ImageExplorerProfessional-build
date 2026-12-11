@@ -184,7 +184,7 @@ class RecognitionResultsDialog(QDialog):
         self.resize(1000, 700)
         root = QVBoxLayout(self)
         self.file_list = QTreeWidget()
-        self.file_list.setHeaderLabels(["Файл", "Слова", "Строки", "Уверенность"])
+        self.file_list.setHeaderLabels(["Файл", "Слова", "Строки", "Уверенность", "Объекты"])
         self.file_list.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.file_list.itemSelectionChanged.connect(self._select_result)
         root.addWidget(self.file_list, 1)
@@ -342,36 +342,89 @@ class OCRWorker(QThread):
 
     def run(self):
         results = []
+        cv2 = None
+        face_cascade = None
+        hog = None
+        if self.options.get("faces") or self.options.get("people") or self.options.get("documents"):
+            try:
+                import cv2 as _cv2
+                cv2 = _cv2
+                face_cascade = cv2.CascadeClassifier(str(Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml"))
+                hog = cv2.HOGDescriptor()
+                hog.setSVMDetector(cv2.HOGDescriptor_getDefaultPeopleDetector())
+            except Exception:
+                cv2 = None
         try:
             for index, asset in enumerate(self.assets, 1):
                 if self.cancel_event.is_set():
                     break
+                result = {
+                    "path": asset.get("path", ""), "name": asset.get("name", ""),
+                    "asset_id": asset.get("id"), "mtime_ns": asset.get("mtime_ns", 0),
+                    "root": asset.get("root", ""), "text": "", "regions": [],
+                    "metrics": {"words": 0, "lines": 0, "blocks": 0, "mean_confidence": 0, "score": 0},
+                    "tags": [], "details": [], "options": dict(self.options),
+                }
                 try:
-                    result = recognize_image(
-                        asset["path"],
-                        language=self.options.get("language", "rus+eng"),
-                        psm=int(self.options.get("psm", 6)),
-                        auto_tune=bool(self.options.get("auto_tune", False)),
-                        cancel_event=self.cancel_event,
-                        progress=lambda i, n, name, metrics, current=index, total=len(self.assets):
-                            self.progress.emit(current, total, f"{asset.get('name', '')}: {name}", metrics),
-                    )
-                    result["asset_id"] = asset.get("id")
-                    result["mtime_ns"] = asset.get("mtime_ns", 0)
-                    result["root"] = asset.get("root", "")
-                    result["options"] = dict(self.options)
-                    results.append(result)
+                    if self.options.get("ocr", True):
+                        ocr = recognize_image(
+                            asset["path"],
+                            language=self.options.get("language", "rus+eng"),
+                            psm=int(self.options.get("psm", 6)),
+                            auto_tune=bool(self.options.get("auto_tune", False)),
+                            cancel_event=self.cancel_event,
+                            progress=lambda i, n, name, metrics, current=index, total=len(self.assets):
+                                self.progress.emit(current, total, f"{asset.get('name', '')}: {name}", metrics),
+                        )
+                        result.update(ocr)
+                        result["asset_id"] = asset.get("id")
+                        result["mtime_ns"] = asset.get("mtime_ns", 0)
+                        result["root"] = asset.get("root", "")
+                        result["options"] = dict(self.options)
+                        if result.get("text", "").strip():
+                            result["tags"].append("Текст обнаружен")
+                    if self.options.get("faces") or self.options.get("people") or self.options.get("documents"):
+                        if cv2 is None:
+                            result["details"].append("OpenCV недоступен для распознавания объектов.")
+                        else:
+                            image = cv2.imread(str(asset["path"]))
+                            if image is None:
+                                raise ValueError("OpenCV не смог декодировать изображение")
+                            h, w = image.shape[:2]
+                            max_edge = int(self.options.get("max_edge", 1800))
+                            scale = min(1.0, max_edge / max(w, h))
+                            if scale < 1:
+                                image = cv2.resize(image, (max(1, int(w * scale)), max(1, int(h * scale))))
+                            gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+                            if self.options.get("faces") and face_cascade is not None and not face_cascade.empty():
+                                faces = face_cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=int(self.options.get("min_neighbors", 5)), minSize=(24, 24))
+                                if len(faces):
+                                    result["tags"].append(f"Лица: {len(faces)}")
+                            if self.options.get("people") and hog is not None:
+                                rects, weights = hog.detectMultiScale(image, winStride=(8, 8), padding=(8, 8), scale=1.05)
+                                count = sum(1 for weight in weights if float(weight) >= float(self.options.get("confidence", 0.35)))
+                                if count:
+                                    result["tags"].append(f"Люди: {count}")
+                            if self.options.get("documents"):
+                                edges = cv2.Canny(gray, 60, 180)
+                                contours, _ = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+                                area_total = gray.shape[0] * gray.shape[1]
+                                for contour in sorted(contours, key=cv2.contourArea, reverse=True)[:30]:
+                                    if cv2.contourArea(contour) < area_total * 0.12:
+                                        continue
+                                    perimeter = cv2.arcLength(contour, True)
+                                    polygon = cv2.approxPolyDP(contour, 0.02 * perimeter, True)
+                                    if len(polygon) == 4:
+                                        result["tags"].append("Документ/лист")
+                                        break
                 except OcrUnavailableError as exc:
                     self.failed.emit(str(exc))
                     return
                 except Exception as exc:
-                    results.append({
-                        "path": asset.get("path", ""), "name": asset.get("name", ""),
-                        "asset_id": asset.get("id"), "text": "", "regions": [],
-                        "metrics": {"words": 0, "lines": 0, "blocks": 0, "mean_confidence": 0, "score": 0},
-                        "error": str(exc),
-                    })
-                self.progress.emit(index, len(self.assets), asset.get("name", ""), {})
+                    result["error"] = str(exc)
+                if result.get("text") or result.get("tags") or result.get("error") or result.get("details"):
+                    results.append(result)
+                self.progress.emit(index, len(self.assets), asset.get("name", ""), result.get("metrics", {}))
             self.result.emit(results)
         except Exception as exc:
             self.failed.emit(f"{exc}\n{traceback.format_exc(limit=5)}")
@@ -960,6 +1013,15 @@ class MainWindow(MainWindowV03):
         dialog.resize(560, 400)
         root = QVBoxLayout(dialog)
         root.addWidget(QLabel("Обработка выполняется локально. Для OCR требуется установленный Tesseract и языковые данные."))
+        ocr_enabled = QCheckBox("Распознавать текст (OCR)")
+        ocr_enabled.setChecked(True)
+        faces_enabled = QCheckBox("Обнаруживать лица")
+        people_enabled = QCheckBox("Обнаруживать людей")
+        documents_enabled = QCheckBox("Обнаруживать документы / листы")
+        root.addWidget(ocr_enabled)
+        root.addWidget(faces_enabled)
+        root.addWidget(people_enabled)
+        root.addWidget(documents_enabled)
         form = QFormLayout()
         language = QComboBox()
         for label, value in [("Русский + английский","rus+eng"),("Русский","rus"),("English","eng"),("Немецкий + английский","deu+eng"),("Французский + английский","fra+eng")]:
@@ -983,6 +1045,9 @@ class MainWindow(MainWindowV03):
         root.addWidget(buttons)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
+        if not any(box.isChecked() for box in (ocr_enabled, faces_enabled, people_enabled, documents_enabled)):
+            QMessageBox.information(self, APP_NAME, "Выберите хотя бы один вид распознавания.")
+            return
         self.settings.setValue("ocr_language", language.currentData())
         self.settings.setValue("ocr_psm", psm.currentData())
         self.settings.setValue("ocr_auto_tune", auto.isChecked())
@@ -990,7 +1055,12 @@ class MainWindow(MainWindowV03):
         if not assets:
             QMessageBox.information(self, APP_NAME, "Нет изображений для распознавания.")
             return
-        self._start_ocr(assets, {"language": language.currentData(), "psm": int(psm.currentData()), "auto_tune": auto.isChecked()})
+        self._start_ocr(assets, {
+            "ocr": ocr_enabled.isChecked(), "faces": faces_enabled.isChecked(),
+            "people": people_enabled.isChecked(), "documents": documents_enabled.isChecked(),
+            "language": language.currentData(), "psm": int(psm.currentData()),
+            "auto_tune": auto.isChecked(), "min_neighbors": 5, "confidence": 0.35,
+        })
 
     def _ocr_progress(self, current, total, name, metrics):
         self.status_label.setText(f"OCR {current}/{total}: {name} · слов {metrics.get('words',0)}")
@@ -999,14 +1069,14 @@ class MainWindow(MainWindowV03):
         self._set_busy(False)
         valid = []
         for result in results:
-            if result.get("asset_id") and hasattr(DB, "save_recognition_result"):
+            if result.get("asset_id") and result.get("engine") and hasattr(DB, "save_recognition_result"):
                 DB.save_recognition_result(
                     int(result["asset_id"]), int(result.get("mtime_ns",0)),
                     result.get("engine","Tesseract"), result.get("language",""),
                     result.get("options",{}), result.get("text",""),
                     result.get("metrics",{}), result.get("regions",[])
                 )
-            if result.get("text") or result.get("regions") or result.get("error"):
+            if result.get("text") or result.get("regions") or result.get("tags") or result.get("error"):
                 valid.append(result)
         self.status_label.setText(f"OCR завершён. Файлов с результатами: {len(valid)}")
         if valid:
