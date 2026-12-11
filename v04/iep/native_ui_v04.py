@@ -70,6 +70,62 @@ HELP_TOPICS = [
     ("Устранение неисправностей", "Если OCR недоступен, проверьте установку Tesseract и языковые пакеты. Если файл не открывается, проверьте его доступность и декодер. Для отчёта об ошибке сохраните журнал и точный текст сообщения."),
 ]
 
+HELP_TOPICS_EN = [
+    ("Getting started", "Add one or more folders using Add folder. Folders are retained between sessions. Select All images to browse the combined library."),
+    ("Main window", "The library tree is on the left, the preview is in the center, thumbnails are docked at the bottom or right, and properties and analysis panels are on the right."),
+    ("Add folder", "Adds a folder to the library and starts scanning it. Existing registered folders are preserved."),
+    ("Scanning", "Incremental scanning checks file size and modification time. Unchanged files are skipped. An unavailable folder does not erase the catalog."),
+    ("Search", "Searches file names, paths, metadata and saved OCR text. Clear the search field or choose Show all to remove the filter."),
+    ("Thumbnails", "Select an image with a click. Use Ctrl or Shift for multiple selection. Thumbnail size and spacing are adjusted in the dock title bar."),
+    ("Thumbnail position", "The button describes the next action: a right dock offers Bottom; a bottom dock offers Right. The position is saved."),
+    ("Previous and Next", "Navigate through the current result set. Left and Right arrow keys are also available when an input field does not have focus."),
+    ("Slideshow", "The Play button between Previous and Next starts or pauses the slideshow. The interval is configurable from 1 to 25 seconds."),
+    ("Zoom and pan", "Use the mouse wheel to zoom. Drag with the left or middle mouse button to pan. Double-click toggles the zoom level."),
+    ("Full screen", "Full-screen mode displays only the image, without panels or controls. Press Esc to exit; the previous main-window state is restored."),
+    ("Exact duplicates", "Groups byte-identical files by SHA-256. Check the original before deleting any duplicate."),
+    ("Similar images", "Groups visually similar images using perceptual hashes. Results depend on image quality, crop, rotation and threshold."),
+    ("Duplicate groups", "Double-click a file to open it. Show all returns to the full library; Clear filter removes the search filter; Back to library hides the groups dock."),
+    ("Compare", "Select two images and choose Compare. Use the same zoom and pan position for visual inspection."),
+    ("Editor", "The editor saves a processed copy and never overwrites the original. It provides rotation, flip, crop, resize, tone and watermark controls."),
+    ("Last editor action", "The editor status line describes the latest parameter changes and reminds you that the original remains unchanged."),
+    ("OCR", "OCR runs locally through Tesseract. Tesseract and the requested language data must be installed."),
+    ("OCR auto-tune", "Auto-tune tries several preprocessing variants and Tesseract page segmentation modes. It selects the most detected words, then uses line count and confidence as tie-breakers."),
+    ("OCR results", "The results window shows text, word boxes and confidence. Copy text or export TXT, CSV, JSON or XLSX. Double-click a word to view its image region."),
+    ("Object recognition", "Face, person and document detection uses OpenCV. Results are suggestions and are not an expert assessment."),
+    ("Thumbnail context menu", "Right-click a thumbnail for copy, rename, delete, edit, convert, metadata, OCR, rating, tags, albums and other actions."),
+    ("Delete", "Normal delete sends a file to the Windows Recycle Bin. Permanent deletion requires a separate confirmation."),
+    ("Conversion", "Batch conversion writes copies to a selected folder. Source files are not overwritten. Available formats depend on installed encoders."),
+    ("Metadata", "The properties panel shows image information and metadata extracted by the installed decoder."),
+    ("Formats", "The registry lists read/write capability and the detected decoder. A format is not considered supported merely because it appears in the list."),
+    ("Favorites and rating", "Use the context menu to mark favorites, assign a 1–5 rating, color label, tag or album. Annotations are saved in the local database."),
+    ("Interface settings", "Choose language, theme and toolbar mode: icons only, text only, or icons and text."),
+    ("Performance", "Thumbnails and previews are loaded in the background. The preview cache speeds up repeated viewing."),
+    ("Database backup", "A SQLite backup is created before a schema migration. For extra protection, copy the data folder under %LOCALAPPDATA%\\ImageExplorerProfessional."),
+    ("Keyboard shortcuts", "Left/Right navigate; F11 toggles full-screen; Esc exits full-screen; F1 opens help; Ctrl+O adds a folder; Ctrl+Q exits."),
+    ("Troubleshooting", "If OCR is unavailable, check Tesseract and language packs. If an image cannot be opened, check file access and decoder availability."),
+]
+
+ACTION_HELP_EN = {
+    "Add folder": "Add a folder to the persistent library and scan it.",
+    "Scan": "Incrementally indexes the selected folder.",
+    "Exact duplicates": "Finds byte-identical files using SHA-256.",
+    "Similar photos": "Finds visually similar images using perceptual hashes.",
+    "Compare": "Compares two selected images.",
+    "Editor": "Opens a non-destructive editor; the original file is preserved.",
+    "Recognition": "Runs local OCR and image analysis.",
+    "Quarantine": "Moves selected files to a reversible local quarantine.",
+    "Convert": "Creates converted copies of selected images.",
+    "Previous": "Displays the previous image.",
+    "Next": "Displays the next image.",
+    "Slideshow": "Starts or pauses automatic image navigation.",
+    "Full screen": "Shows only the image. Press Esc to return.",
+    "Thumbnail size": "Changes thumbnail dimensions.",
+    "Thumbnail spacing": "Changes the distance between thumbnails.",
+    "Thumbnail position": "Moves the thumbnail dock between right and bottom.",
+    "Settings": "Opens interface, library, OCR and performance settings.",
+    "Help": "Opens the searchable user guide.",
+}
+
 ACTION_HELP = {
     "Добавить папку": "Выберите каталог. Он добавится к сохранённым корням библиотеки и будет просканирован.",
     "Сканировать": "Повторно индексирует выбранную папку, пропуская неизменившиеся файлы.",
@@ -544,10 +600,12 @@ class HelpDialog(QDialog):
         self.browser = QTextBrowser()
         body.addWidget(self.tree, 1); body.addWidget(self.browser, 3)
         root.addLayout(body, 1)
-        for title, description in HELP_TOPICS:
+        topics = HELP_TOPICS_EN if language == "en" else HELP_TOPICS
+        action_help = ACTION_HELP_EN if language == "en" else ACTION_HELP
+        for title, description in topics:
             item = QTreeWidgetItem([title]); item.setData(0, Qt.ItemDataRole.UserRole, description); self.tree.addTopLevelItem(item)
-        actions = QTreeWidgetItem(["Описание кнопок и команд"])
-        for title, description in ACTION_HELP.items():
+        actions = QTreeWidgetItem(["Button and command reference" if language == "en" else "Описание кнопок и команд"])
+        for title, description in action_help.items():
             child = QTreeWidgetItem([title]); child.setData(0, Qt.ItemDataRole.UserRole, description); actions.addChild(child)
         self.tree.addTopLevelItem(actions); actions.setExpanded(True)
         self.tree.itemSelectionChanged.connect(self._show_topic)
@@ -621,12 +679,13 @@ class MainWindow(MainWindowV03):
         row = QHBoxLayout()
         self.groups_status = QLabel("Фильтр: нет · Выбрано: 0")
         row.addWidget(self.groups_status, 1)
+        self._group_buttons = []
         for title, callback in [
             ("Показать всё", self.show_all_images),
             ("Очистить фильтр", self.clear_library_filter),
             ("Назад к библиотеке", self.return_to_library),
         ]:
-            button = QPushButton(title); button.clicked.connect(callback); row.addWidget(button)
+            button = QPushButton(title); button.clicked.connect(callback); row.addWidget(button); self._group_buttons.append(button)
         layout.addLayout(row); layout.addWidget(self.groups_tree, 1)
         self.groups_dock.setWidget(container)
 
@@ -648,6 +707,17 @@ class MainWindow(MainWindowV03):
         self.thumb_size_slider.setToolTip(ACTION_HELP["Размер миниатюр"])
         self.thumb_spacing_slider.setToolTip(ACTION_HELP["Интервал миниатюр"])
         self.thumb_position_btn.setToolTip(ACTION_HELP["Положение миниатюр"])
+
+    def _set_language(self, language: str):
+        super()._set_language(language)
+        if hasattr(self, "settings_menu"):
+            self.settings_menu.setTitle("Settings" if language == "en" else "Настройки")
+            self.settings_action.setText("Open settings…" if language == "en" else "Открыть настройки…")
+        if hasattr(self, "_group_buttons") and len(self._group_buttons) == 3:
+            labels = ["Show all", "Clear filter", "Back to library"] if language == "en" else ["Показать всё", "Очистить фильтр", "Назад к библиотеке"]
+            for button, label in zip(self._group_buttons, labels): button.setText(label)
+        if hasattr(self, "slide_btn"):
+            self.slide_btn.setToolTip("Start / pause slideshow" if language == "en" else "Автопросмотр: запуск / пауза")
 
     def _apply_toolbar_mode(self):
         mode = self.settings.value("toolbar_mode", "icons_text")
