@@ -19,7 +19,7 @@ permissions:
 jobs:
   build-native:
     name: C++20 / Qt 6 / MSVC 2022 / x64
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 60
     steps:
       - name: Checkout migration branch
@@ -67,9 +67,13 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
+          $env:QT_PLUGIN_PATH = Join-Path $env:QT_ROOT_DIR 'plugins'
           $testExe = (Resolve-Path 'build/native/iep_native_tests.exe').Path
           & $testExe -v2
-          if ($LASTEXITCODE -ne 0) { throw 'Native C++20 QtTest executable failed; see per-test diagnostics above.' }
+          $testExitCode = $LASTEXITCODE
+          Write-Host "Native QtTest process exit code: $testExitCode"
+          if ($testExitCode -ne 0) { throw 'Native C++20 QtTest executable failed; see per-test diagnostics above.' }
           ctest --test-dir build/native --output-on-failure --verbose
           if ($LASTEXITCODE -ne 0) { throw 'Native C++20 CTest gate failed.' }
 
