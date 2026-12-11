@@ -1042,7 +1042,7 @@ methods = r'''
         actions=[
             ("Открыть во внешней программе",self._context_open_external,bool(assets)),
             ("Показать в просмотрщике",self._context_show_viewer,bool(assets)),
-            ("Редактировать",self.edit_selected,bool(assets)),
+            ("Редактировать",self.edit_selected,len(assets)==1),
             ("Сравнить выделенные",self.compare_selected,len(assets)==2),
             ("Распознать текст OCR",lambda:self.start_ocr_assets(assets,{"ocr":True}),bool(assets)),
             ("Копировать путь",self._context_copy_paths,bool(assets)),
@@ -1392,13 +1392,23 @@ ch += """
 - При миграции OCR-схемы создаётся резервная копия SQLite; список корневых папок объединяется с существующими данными БД.
 - Добавлено безопасное восстановление переименованного/перемещённого файла только при единственном совпадении SHA-256.
 """
+ch += """
+## 0.4.0 Ultimate — Phase 3 P0
+- Добавлено контекстное меню миниатюр из 33 реальных команд: открытие, просмотр, редактор, OCR, сравнение, копирование, переименование, Проводник, экспорт метаданных, поворот/отражение копий, конвертация, перенос, карантин, корзина Windows, безвозвратное удаление с подтверждением и пять режимов обоев.
+- Добавлены системные операции Windows через штатные API; при не-Windows среде они явно сообщают о недоступности.
+- Перемещённые/переименованные файлы могут перепривязываться к записи БД только при единственном совпадении SHA-256.
+- Настройки режима панели инструментов, подсказок и формата/качества редактора подключены к поведению.
+- F1 открывает контекстную справку для основных элементов интерфейса.
+"""
 write("CHANGELOG_RU.md",ch)
 state=read("PROJECT_STATE_0.4.0.md")
 state += """
 ## Phase 2 P0 candidate
 Implemented: shared Tesseract OCR engine with word-level boxes/confidence; SQLite OCR persistence and OCR-aware library search; OCR export TXT/CSV/JSON/XLSX; editor OCR trigger; settings dialog with searchable categories and persistent values; slideshow state machine; 30 bilingual help topics; F1 help; additive SQLite migration backup; merge persisted roots with DB roots; unique-SHA moved/renamed-file relinking.
 
-Not yet completed: full interactive editor tool acceptance; full interactive editor tool acceptance; fullscreen interactive acceptance and exact restore tests; OCR accuracy benchmark against labelled RU/EN corpus; full settings effect acceptance; comprehensive format read/write verification. Do not start P1 until all P0 are closed.
+Phase 3 P0 candidate: 33 real thumbnail context-menu operations are implemented, including Windows recycle-bin handling, five wallpaper modes, copy/move/rename, metadata export, conversion and non-destructive transforms. Toolbar icon/text modes, tooltip visibility, editor default format/quality and contextual F1 help are wired.
+
+Remaining P0 verification: interactive editor tool acceptance; fullscreen restore across monitors; OCR accuracy benchmark against labelled RU/EN corpus and Tesseract language packs; full settings persistence/effect acceptance; Windows shell action acceptance; comprehensive format read/write verification. Do not start P1 until these are closed.
 """
 write("PROJECT_STATE_0.4.0.md",state)
 qa=read("QA_REPORT_RU.md")
