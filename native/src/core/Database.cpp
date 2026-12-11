@@ -73,6 +73,10 @@ bool Database::open() {
     }
 
     const std::string filename = pathUtf8(databasePath_);
+    if (filename.empty()) {
+        setError("Database path is empty or cannot be converted to UTF-8.");
+        return false;
+    }
     const int result = sqlite3_open_v2(filename.c_str(), &db_,
         SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nullptr);
     if (result != SQLITE_OK) {
@@ -119,7 +123,16 @@ bool Database::backupBeforeMigration(int currentVersion) {
     if (error || size == 0) return true;
 
     std::filesystem::path backupPath = databasePath_;
-    backupPath += ".pre_cpp20_" + timestamp() + ".bak";
+    const std::string backupStamp = timestamp();
+    backupPath += ".pre_cpp20_" + backupStamp + ".bak";
+    for (unsigned suffix = 1; std::filesystem::exists(backupPath, error) && !error; ++suffix) {
+        backupPath = databasePath_;
+        backupPath += ".pre_cpp20_" + backupStamp + "_" + std::to_string(suffix) + ".bak";
+    }
+    if (error) {
+        setError("Cannot check whether the pre-migration backup path already exists.");
+        return false;
+    }
     sqlite3* destination = nullptr;
     const std::string backupName = pathUtf8(backupPath);
     if (sqlite3_open_v2(backupName.c_str(), &destination,
