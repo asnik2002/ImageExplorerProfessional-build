@@ -15,7 +15,7 @@ static DWORD WINAPI thumb_worker(LPVOID arg) {
     Work *w = (Work *)arg;
     if (!iep_thumb_worker_start()) { InterlockedIncrement64(&w->failed); return 0; }
     for (;;) {
-        LONG64 raw = InterlockedIncrement64(&w->next) - 1;
+        LONG64 raw = InterlockedIncrement64(&w->next);
         size_t index;
         char output[MAX_PATH * 4];
         if (raw < 0 || (unsigned long long)raw >= (unsigned long long)w->count) break;
