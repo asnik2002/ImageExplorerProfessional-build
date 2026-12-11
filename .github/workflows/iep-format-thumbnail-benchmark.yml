@@ -104,7 +104,7 @@ jobs:
           $consoleHost = 'native-benchmark/phase2/thumb_main.c'
           $wic = 'native-benchmark/phase2/wic_thumbnail.c'
           $gui = 'native-benchmark/phase2/thumbnail_gui_host.c'
-          $libs = @('windowscodecs.lib','ole32.lib','psapi.lib')
+          $libs = @('windowscodecs.lib','ole32.lib','psapi.lib','ntdll.lib')
           $guiLibs = @($libs) + @('shell32.lib','user32.lib','gdi32.lib')
 
           & cl.exe @common "/Febuild\IEPThumb-C.exe" $consoleHost $wic 'native-benchmark/phase2/c/thumbnails.c' /link @libs
@@ -121,7 +121,7 @@ jobs:
           $env:RUSTFLAGS = '-C target-feature=+crt-static'
           & rustc --edition=2021 --crate-type staticlib -C opt-level=3 -C codegen-units=1 -C panic=abort -C target-feature=+crt-static 'native-benchmark/phase2/rust/thumbnails.rs' -o 'build/rust_thumb.lib'
           if ($LASTEXITCODE -ne 0) { throw 'Rust static library build failed' }
-          $rustLibs = @($libs) + @('synchronization.lib','bcrypt.lib','advapi32.lib','userenv.lib','ws2_32.lib','ntdll.lib')
+          $rustLibs = @($libs) + @('synchronization.lib','bcrypt.lib','advapi32.lib','userenv.lib','ws2_32.lib')
           & cl.exe @common "/Febuild\IEPThumb-Rust.exe" $consoleHost $wic 'build/rust_thumb.lib' /link @rustLibs
           if ($LASTEXITCODE -ne 0) { throw 'Rust console link failed' }
           & cl.exe @common "/Febuild\IEPThumb-Rust-GUI.exe" $gui $wic 'build/rust_thumb.lib' /link '/SUBSYSTEM:WINDOWS' @rustLibs 'shell32.lib' 'user32.lib' 'gdi32.lib'
