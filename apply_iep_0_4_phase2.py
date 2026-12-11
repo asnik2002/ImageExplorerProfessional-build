@@ -1713,5 +1713,6 @@ Manual/target checks still required: Tesseract installation and language packs; 
 write("QA_REPORT_RU.md",qa)
 
 for p in [root/"iep"/"native_ui_v03.py",root/"iep"/"db.py",root/"iep"/"scanner.py",root/"iep"/"ocr_engine.py",root/"iep"/"recognition_ui.py",root/"iep"/"settings_dialog.py",root/"iep"/"help_system.py",root/"tests"/"test_phase2_p0.py",root/"tests"/"test_phase3_p0.py",root/"tests"/"test_phase4_p0.py",root/"tests"/"test_phase5_p0.py"]:
+    print("AST CHECK:",p)
     ast.parse(p.read_text(encoding="utf-8"))
 print("IEP 0.4.0 Phase 2 P0 patch applied")
