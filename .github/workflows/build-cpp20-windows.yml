@@ -9,6 +9,10 @@ on:
       - 'native/**'
       - '.github/workflows/build-cpp20-windows.yml'
 
+concurrency:
+  group: iep-cpp20-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
