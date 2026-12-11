@@ -1,5 +1,6 @@
 #pragma once
 #include "iep/core/Database.h"
+#include "iep/app/AssetListModel.h"
 #include "iep/core/FileScanner.h"
 #include "iep/core/SessionJournal.h"
 #include <QFutureWatcher>
@@ -9,7 +10,7 @@
 #include <memory>
 
 class QLabel;
-class QListWidget;
+class QListView;
 class QPushButton;
 class QResizeEvent;
 
@@ -33,7 +34,8 @@ private:
     std::unique_ptr<iep::core::Database> database_;
     std::shared_ptr<iep::core::SessionJournal> journal_;
     QFutureWatcher<iep::core::ScanSummary> scanWatcher_;
-    QListWidget* assetList_{nullptr};
+    QListView* assetList_{nullptr};
+    iep::app::AssetListModel* assetModel_{nullptr};
     QLabel* previewLabel_{nullptr};
     QLabel* detailLabel_{nullptr};
     QPushButton* scanButton_{nullptr};
