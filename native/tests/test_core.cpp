@@ -118,6 +118,24 @@ void NativeCoreTests::corruptImageIsRejected() {
     QVERIFY(!info.ok);
     const auto preview = ImageDecoder::decodePreview(std::filesystem::path(imagePath.toStdWString()));
     QVERIFY(!preview.ok());
+
+    // A file with a valid PNG header but a truncated data/end chunk must not
+    // be mistaken for a readable image merely because its dimensions are known.
+    const QString truncatedPath = temporary.filePath(QStringLiteral("truncated.png"));
+    QImage validImage(128, 96, QImage::Format_RGB32);
+    validImage.fill(Qt::darkGreen);
+    QVERIFY(validImage.save(truncatedPath, "PNG"));
+    QFile truncated(truncatedPath);
+    QVERIFY(truncated.open(QIODevice::ReadWrite));
+    const qint64 originalSize = truncated.size();
+    QVERIFY(originalSize > 32);
+    QVERIFY(truncated.resize(originalSize - 16));
+    truncated.close();
+
+    const auto truncatedPreview = ImageDecoder::decodePreview(
+        std::filesystem::path(truncatedPath.toStdWString()));
+    QVERIFY(!truncatedPreview.ok());
+    QVERIFY(truncatedPreview.image.isNull());
 }
 
 void NativeCoreTests::scannerFindsNestedImages() {
