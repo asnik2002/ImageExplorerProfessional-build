@@ -187,6 +187,15 @@ private slots:
         annotation.tagsJson = "[\"existing-tag\"]";
         annotation.albumsJson = "[\"Existing album\"]";
         QVERIFY2(seed.upsertAnnotation(annotation), seed.lastError().c_str());
+
+        iep::core::AssetAnnotationRecord secondAnnotation;
+        secondAnnotation.assetId = 2;
+        secondAnnotation.favorite = false;
+        secondAnnotation.rating = 2;
+        secondAnnotation.colorLabel = "red";
+        secondAnnotation.tagsJson = "[\\"second-existing-tag\\"]";
+        secondAnnotation.albumsJson = "[\\"Second album\\"]";
+        QVERIFY2(seed.upsertAnnotation(secondAnnotation), seed.lastError().c_str());
         seed.close();
 
         QSettings settings;
@@ -287,6 +296,24 @@ private slots:
             QVERIFY(secondSaved->favorite);
             QCOMPARE(secondSaved->rating, 4);
             QVERIFY(secondSaved->tagsJson.find("category:Фотографии") != std::string::npos);
+            QVERIFY(secondSaved->tagsJson.find("second-existing-tag") != std::string::npos);
+            QVERIFY(secondSaved->colorLabel == "red");
+            QVERIFY(secondSaved->albumsJson.find("Second album") != std::string::npos);
+
+            // With no explicit selection, apply only to the current asset.
+            list->selectionModel()->clearSelection();
+            favoriteCheck->setChecked(false);
+            ratingEdit->setCurrentIndex(ratingEdit->findData(2));
+            applyAnnotationsButton->click();
+            QVERIFY(window.statusBar()->currentMessage().contains(QStringLiteral("успешно 1 из 1")));
+            const auto firstAfterFallback = verification.annotationForAsset(1);
+            const auto secondAfterFallback = verification.annotationForAsset(2);
+            QVERIFY(firstAfterFallback.has_value());
+            QVERIFY(secondAfterFallback.has_value());
+            QVERIFY(!firstAfterFallback->favorite);
+            QCOMPARE(firstAfterFallback->rating, 2);
+            QVERIFY(secondAfterFallback->favorite);
+            QCOMPARE(secondAfterFallback->rating, 4);
         }
         settings.remove(QStringLiteral("album_root"));
         settings.sync();

@@ -179,3 +179,16 @@ Run #193 passed all tests and build steps, but the screenshot SHA-256 was identi
 ## Code review — batch favorite/rating application
 
 Добавлена отдельная команда массового применения favorite/rating к выбранным изображениям. Она собирает уникальные положительные asset ID из selectedIndexes, при пустом выделении использует текущий asset, перед изменением читает существующую аннотацию и меняет только favorite/rating. Теги, категории, цветовая метка и альбомы сохраняются. Ошибки чтения/записи учитываются по каждому изображению отдельно и журналируются; UI показывает количество успешных операций и ошибок. UI test проверяет применение к двум выбранным изображениям после пакетного копирования и назначения категории. Ожидает полного MSVC/Qt CI.
+
+
+## Run #195 — compiler failure review and corrective patch (12.12.2026)
+
+**Finding CR-195-01 — build blocker.** MSVC/Qt 6.12 rejected two mixed-type multi-argument calls to `QString::arg()` in the new batch-annotation handler. The calls supplied an `int64_t` and a `QString` to the variadic string-view overload. Replaced them with explicit `qlonglong` conversion and chained `.arg(...).arg(...)` calls. The accompanying `SessionJournal::log()` diagnostics were compiler fallout from the invalid argument expression, not a changed journal API.
+
+**Finding CR-195-02 — selection handling.** The batch operation previously required `currentAssetId_ > 0` before it inspected selected rows. It now accepts a valid multi-selection independently; the current asset is used only as the documented single-item fallback when no rows are selected. If neither exists, the operation exits with a clear status message.
+
+**Finding CR-195-03 — diagnostic accuracy.** A failed read previously logged the first failure text for later failed assets. Each failed read now captures and logs its own error while retaining the first error only for the user-facing summary.
+
+**Regression expansion.** The UI integration test now seeds distinct metadata on both selected assets and verifies that batch favorite/rating updates preserve the second asset's color label, custom tag and album membership. It also verifies the no-selection/current-asset fallback changes exactly one record.
+
+**Verification status:** source and tests updated; Windows MSVC Release build and all subsequent tests are pending the new CI run. Run #195 remains FAILED and is not retroactively treated as passing.

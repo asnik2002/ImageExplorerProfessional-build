@@ -832,8 +832,8 @@ void MainWindow::saveCurrentAnnotation() {
 }
 
 void MainWindow::applyAnnotationsToSelection() {
-    if (!albumFavoriteCheck_ || !albumRatingEditCombo_ || currentAssetId_ <= 0) {
-        statusBar()->showMessage(tr("Выберите изображения в библиотеке."), 7000);
+    if (!albumFavoriteCheck_ || !albumRatingEditCombo_) {
+        statusBar()->showMessage(tr("Панель меток недоступна."), 7000);
         return;
     }
 
@@ -849,7 +849,14 @@ void MainWindow::applyAnnotationsToSelection() {
             }
         }
     }
-    if (assetIds.empty()) assetIds.push_back(currentAssetId_);
+    if (assetIds.empty()) {
+        if (currentAssetId_ > 0) {
+            assetIds.push_back(currentAssetId_);
+        } else {
+            statusBar()->showMessage(tr("Выберите изображения в библиотеке."), 7000);
+            return;
+        }
+    }
 
     int savedCount = 0;
     int failedCount = 0;
@@ -858,10 +865,11 @@ void MainWindow::applyAnnotationsToSelection() {
         const auto stored = database_->annotationForAsset(id);
         if (!stored && !database_->lastError().empty()) {
             ++failedCount;
-            if (firstFailure.isEmpty())
-                firstFailure = QString::fromStdString(database_->lastError());
+            const QString error = QString::fromStdString(database_->lastError());
+            if (firstFailure.isEmpty()) firstFailure = error;
             journal_->log(QStringLiteral("album.annotation.batch_read_failed"),
-                QStringLiteral("asset=%1 error=%2").arg(id, firstFailure),
+                QStringLiteral("asset=%1 error=%2")
+                    .arg(static_cast<qlonglong>(id)).arg(error),
                 iep::core::SessionLogLevel::Error);
             continue;
         }
@@ -875,14 +883,15 @@ void MainWindow::applyAnnotationsToSelection() {
             const QString error = QString::fromStdString(database_->lastError());
             if (firstFailure.isEmpty()) firstFailure = error;
             journal_->log(QStringLiteral("album.annotation.batch_save_failed"),
-                QStringLiteral("asset=%1 error=%2").arg(id, error),
+                QStringLiteral("asset=%1 error=%2")
+                    .arg(static_cast<qlonglong>(id)).arg(error),
                 iep::core::SessionLogLevel::Error);
             continue;
         }
         ++savedCount;
         journal_->log(QStringLiteral("album.annotation.batch_saved"),
             QStringLiteral("asset=%1 favorite=%2 rating=%3")
-                .arg(id)
+                .arg(static_cast<qlonglong>(id))
                 .arg(annotation.favorite ? QStringLiteral("true") : QStringLiteral("false"))
                 .arg(annotation.rating));
     }
