@@ -7,6 +7,7 @@
 #include <QDockWidget>
 #include <QStatusBar>
 #include <QImage>
+#include <QColor>
 #include <QFileInfo>
 #include <QLineEdit>
 #include <QLabel>
@@ -19,6 +20,7 @@
 #include <QTemporaryDir>
 #include <QToolBar>
 #include <QToolButton>
+#include <QPushButton>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QtTest>
