@@ -169,7 +169,7 @@ void MainWindow::buildUi() {
     searchEdit_ = new QLineEdit(mainToolbar_);
     searchEdit_->setObjectName(QStringLiteral("IEPLibrarySearch"));
     searchEdit_->setPlaceholderText(tr("Поиск по библиотеке… Например: найди чеки за март"));
-    searchEdit_->setToolTip(tr("Можно искать по имени, тегам или ранее распознанному тексту. Например: покажи чеки в марте 2026 года, ext:png, rating:4+, ocr:смета."));
+    searchEdit_->setToolTip(tr("Поиск по имени, пути, тегам и распознанному тексту. Фильтры: ext:png, rating:4+, fav:1, size>1mb. Запросы выполняются локально."));
     searchEdit_->setClearButtonEnabled(true);
     searchEdit_->setMaximumWidth(330);
     mainToolbar_->addWidget(searchEdit_);
@@ -188,7 +188,7 @@ void MainWindow::buildUi() {
             searchEdit_->setText(query.mid(4).trimmed());
             searchOcr();
         } else if (!query.isEmpty()) {
-            statusBar()->showMessage(tr("Полнотекстовый поиск библиотеки будет подключён после переноса поискового индекса."), 7000);
+            searchLibrary(query, false);
         }
     });
 
@@ -619,8 +619,8 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
     searchLayout->setContentsMargins(4, 4, 4, 4);
     albumSearchInput_ = new QLineEdit(searchTab);
     albumSearchInput_->setObjectName(QStringLiteral("IEPAlbumSearchText"));
-    albumSearchInput_->setPlaceholderText(tr("Имя, текст OCR, дата, размер…"));
-    albumSearchInput_->setToolTip(tr("Примеры: чеки за март 2026, camera:Canon, lens:50mm, iso>=800, aperture:2.8, gps:1, size>1mb, ocr:текст."));
+    albumSearchInput_->setPlaceholderText(tr("Имя, путь, теги или текст OCR…"));
+    albumSearchInput_->setToolTip(tr("Поиск по имени, пути, тегам и OCR. Поддерживаются фильтры ext:png, rating:4+, fav:1 и size>1mb."));
     searchLayout->addWidget(albumSearchInput_);
 
     auto* searchForm = new QFormLayout;
@@ -661,7 +661,7 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
     searchActions->addWidget(albumAssignCategoryButton_, 1, 0, 1, 2);
     searchActions->addWidget(albumResetSearchButton_, 2, 0, 1, 2);
     searchLayout->addLayout(searchActions);
-    auto* searchHint = new QLabel(tr("Поддерживаются категории на естественном языке, OCR и EXIF-фильтры: camera:Canon, lens:50mm, iso>=800, aperture:2.8, gps:1, size>1mb."), searchTab);
+    auto* searchHint = new QLabel(tr("Поиск выполняется по локальному индексу: имя и путь файла, теги и актуальный OCR-текст. Можно ограничить формат, рейтинг, избранное, размер и текущую папку."), searchTab);
     searchHint->setWordWrap(true);
     searchHint->setStyleSheet(QStringLiteral("font-size: 8pt; color: palette(mid);"));
     searchLayout->addWidget(searchHint);
@@ -669,7 +669,7 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
     albumTabs_->addTab(searchTab, tr("Поиск"));
 
     connect(albumSearchButton_, &QPushButton::clicked, this, [this]() {
-        showPlaceholderDialog(tr("Расширенный поиск"), tr("Форма поиска по категориям, EXIF, OCR, рейтингу и формату восстановлена. Выполнение запросов будет подключено отдельным пакетом."));
+        searchLibrary(albumSearchInput_ ? albumSearchInput_->text() : QString(), true);
     });
     connect(albumSearchInput_, &QLineEdit::returnPressed, this, [this]() {
         if (albumSearchButton_) albumSearchButton_->click();
