@@ -32,6 +32,8 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <chrono>
 #include <stdexcept>
 #include <system_error>
@@ -539,13 +541,12 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
             }
             const QString operation = sizeMatch.captured(1);
             if (operation == ">" || operation == ">=") {
-                const std::int64_t minimum = operation == ">" ? bytes + 1 : bytes;
-                if (minimum <= 0 || minimum <= bytes)
-                    query.minSizeBytes = std::max(query.minSizeBytes, minimum);
-                else {
+                if (operation == ">" && bytes == std::numeric_limits<std::int64_t>::max()) {
                     statusBar()->showMessage(tr("Размер в фильтре слишком велик."), 8000);
                     return;
                 }
+                const std::int64_t minimum = operation == ">" ? bytes + 1 : bytes;
+                query.minSizeBytes = std::max(query.minSizeBytes, minimum);
             } else {
                 const std::int64_t maximum = operation == "<"
                     ? (bytes > 0 ? bytes - 1 : -1)
