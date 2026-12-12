@@ -520,7 +520,7 @@ void MainWindow::searchOcr() {
     dialog.exec();
 }
 
-void MainWindow::findSimilarImages() {
+void MainWindow::findSimilarImages(SimilaritySearchMode mode) {
     if (!database_ || currentAssetPath_.empty() || !albumSimilaritySpin_) {
         QMessageBox::information(this, tr("Поиск дубликатов"),
                                  tr("Сначала выберите изображение для сравнения."));
@@ -553,6 +553,7 @@ void MainWindow::findSimilarImages() {
     const std::filesystem::path referencePath = currentAssetPath_;
     const std::string referencePathUtf8 = pathUtf8(referencePath);
     const int threshold = albumSimilaritySpin_->value();
+    const bool includePerceptual = mode != SimilaritySearchMode::ExactOnly;
     const std::int64_t assetCount = database_->assetCount();
     const int progressMaximum = std::max(1, static_cast<int>(
         std::min<std::int64_t>(assetCount + 1, std::numeric_limits<int>::max())));
@@ -561,8 +562,11 @@ void MainWindow::findSimilarImages() {
     similarityProgress_ = std::make_shared<std::atomic_int>(0);
     const auto cancel = similarityCancel_;
     const auto progress = similarityProgress_;
+    const QString progressText = mode == SimilaritySearchMode::ExactOnly
+        ? tr("Вычисление SHA-256 для поиска точных копий...")
+        : tr("Вычисление SHA-256 и визуальных хэшей для библиотеки...");
     similarityProgressDialog_ = new QProgressDialog(
-        tr("Вычисление SHA-256 и визуальных хэшей для библиотеки..."),
+        progressText,
         tr("Отмена"), 0, progressMaximum, this);
     similarityProgressDialog_->setWindowTitle(tr("Поиск дубликатов и похожих изображений"));
     similarityProgressDialog_->setWindowModality(Qt::WindowModal);
@@ -581,8 +585,9 @@ void MainWindow::findSimilarImages() {
     auto* database = database_.get();
     similarityWatcher_.setFuture(QtConcurrent::run(
         [database, referencePath, referencePathUtf8, referenceAssetId, referenceMtimeNs,
-         threshold, progressMaximum, cancel, progress]() {
+         threshold, mode, includePerceptual, progressMaximum, cancel, progress]() {
             SimilarityTaskResult task;
+            task.mode = mode;
             task.total = progressMaximum;
             std::vector<iep::core::AssetHashUpdate> pending;
             pending.reserve(100);
@@ -598,7 +603,7 @@ void MainWindow::findSimilarImages() {
                 task.error = "The reference image changed before hashing started.";
                 return task;
             }
-            const auto referenceHash = iep::core::ImageSimilarity::compute(referencePath);
+            const auto referenceHash = iep::core::ImageSimilarity::compute(referencePath, includePerceptual);
             std::int64_t referenceMtimeAfter = 0;
             if (!referenceHash.sha256Ok) {
                 task.error = referenceHash.error.empty()
@@ -638,8 +643,9 @@ void MainWindow::findSimilarImages() {
                         continue;
                     }
 
-                    if (asset.sha256.empty() || asset.phash.empty() || asset.dhash.empty()) {
-                        const auto hash = iep::core::ImageSimilarity::compute(assetPath);
+                    if (asset.sha256.empty() ||
+                        (includePerceptual && (asset.phash.empty() || asset.dhash.empty()))) {
+                        const auto hash = iep::core::ImageSimilarity::compute(assetPath, includePerceptual);
                         if (!hash.sha256Ok) {
                             ++task.errors;
                             continue;
@@ -651,17 +657,25 @@ void MainWindow::findSimilarImages() {
                             continue;
                         }
                         asset.sha256 = hash.sha256;
-                        asset.phash = hash.perceptualOk ? hash.phash : std::string{};
-                        asset.dhash = hash.perceptualOk ? hash.dhash : std::string{};
+                        if (includePerceptual) {
+                            asset.phash = hash.perceptualOk ? hash.phash : std::string{};
+                            asset.dhash = hash.perceptualOk ? hash.dhash : std::string{};
+                        }
                         pending.push_back({asset.id, asset.mtimeNs, asset.sha256,
-                                           asset.phash, asset.dhash});
+                                           includePerceptual ? asset.phash : std::string{},
+                                           includePerceptual ? asset.dhash : std::string{}});
                     }
 
-                    if (!asset.sha256.empty() && asset.sha256 == referenceHash.sha256) {
-                        ++task.exactCount;
-                        if (task.exactMatches.size() < 500)
-                            task.exactMatches.push_back({asset, 100, true});
-                    } else if (referenceHash.perceptualOk &&
+                    const bool exactMatch = !asset.sha256.empty() &&
+                                            asset.sha256 == referenceHash.sha256;
+                    if (exactMatch) {
+                        if (mode != SimilaritySearchMode::VisualOnly) {
+                            ++task.exactCount;
+                            if (task.exactMatches.size() < 500)
+                                task.exactMatches.push_back({asset, 100, true});
+                        }
+                    } else if (mode != SimilaritySearchMode::ExactOnly &&
+                               referenceHash.perceptualOk &&
                                !asset.phash.empty() && !asset.dhash.empty()) {
                         const int score = iep::core::ImageSimilarity::similarityPercent(
                             referenceHash.phash, referenceHash.dhash, asset.phash, asset.dhash);
@@ -719,8 +733,17 @@ void MainWindow::applySimilaritySearchResult(const SimilarityTaskResult& result)
 
     QDialog dialog(this);
     dialog.setObjectName(QStringLiteral("IEPSimilarityResultsDialog"));
-    dialog.setWindowTitle(english ? QStringLiteral("Duplicate and visual similarity results")
-                                  : QStringLiteral("Результаты поиска дубликатов и похожих изображений"));
+    QString dialogTitle;
+    if (result.mode == SimilaritySearchMode::ExactOnly)
+        dialogTitle = english ? QStringLiteral("Exact duplicate results")
+                              : QStringLiteral("Точные дубликаты");
+    else if (result.mode == SimilaritySearchMode::VisualOnly)
+        dialogTitle = english ? QStringLiteral("Visual similarity results")
+                              : QStringLiteral("Визуально похожие изображения");
+    else
+        dialogTitle = english ? QStringLiteral("Duplicate and visual similarity results")
+                              : QStringLiteral("Результаты поиска дубликатов и похожих изображений");
+    dialog.setWindowTitle(dialogTitle);
     dialog.resize(900, 580);
     auto* layout = new QVBoxLayout(&dialog);
     auto* summaryLabel = new QLabel(summary, &dialog);
@@ -745,8 +768,10 @@ void MainWindow::applySimilaritySearchResult(const SimilarityTaskResult& result)
         item->setData(Qt::UserRole + 1, QVariant::fromValue<qlonglong>(match.asset.id));
         item->setData(Qt::UserRole + 2, QVariant::fromValue<qlonglong>(match.asset.mtimeNs));
     };
-    for (const auto& match : result.exactMatches) addMatch(match);
-    for (const auto& match : result.similarMatches) addMatch(match);
+    if (result.mode != SimilaritySearchMode::VisualOnly)
+        for (const auto& match : result.exactMatches) addMatch(match);
+    if (result.mode != SimilaritySearchMode::ExactOnly)
+        for (const auto& match : result.similarMatches) addMatch(match);
     if (resultsList->count() == 0) {
         new QListWidgetItem(english ? QStringLiteral("No duplicates or similar images found.")
                                     : QStringLiteral("Дубликаты и похожие изображения не найдены."),

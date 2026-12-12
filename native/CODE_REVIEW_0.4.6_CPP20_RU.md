@@ -247,3 +247,8 @@ The operation reports progress and supports cancellation. Completed hash batches
 ## CI #203 — compile review and correction
 
 The first UI integration build caught two compile-time omissions in the new workflow: MainWindow.cpp used QSpinBox methods while only the forward declaration was visible, and the UTF-8 filesystem path conversion helper had not been added to this translation unit. Both are corrected by including QSpinBox and routing UTF-8 paths through the existing pathFromQString conversion. No runtime/test result is claimed for #203 because the Release target did not compile. Re-run is #204.
+
+
+## P0-05 refinement — separate exact-only and visual-only modes
+
+Toolbar actions now invoke separate modes: exact-only uses SHA-256 and skips perceptual preview decoding; visual-only uses pHash/dHash and excludes byte-identical files from the visual-only list; the album action continues to show both categories. The SHA-only update path preserves already cached pHash/dHash values through SQL COALESCE. Core tests verify SHA-only operation and cache preservation; UI test exercises all three modes. CI #205 pending.

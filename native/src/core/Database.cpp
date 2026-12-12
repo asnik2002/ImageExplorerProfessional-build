@@ -1101,7 +1101,7 @@ bool Database::updateAssetHashes(const std::vector<AssetHashUpdate>& updates) {
 
     sqlite3_stmt* statement = nullptr;
     const char* sql =
-        "UPDATE assets SET sha256=?,phash=?,dhash=? WHERE id=? AND mtime_ns=? AND status='ok';";
+        "UPDATE assets SET sha256=?,phash=COALESCE(?,phash),dhash=COALESCE(?,dhash) WHERE id=? AND mtime_ns=? AND status='ok';";
     if (sqlite3_prepare_v2(db_, sql, -1, &statement, nullptr) != SQLITE_OK) {
         setError(sqlite3_errmsg(db_));
         (void)execute("ROLLBACK;");

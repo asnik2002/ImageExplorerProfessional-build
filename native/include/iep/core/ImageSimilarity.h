@@ -16,7 +16,7 @@ struct ImageHashResult {
 
 class ImageSimilarity final {
 public:
-    [[nodiscard]] static ImageHashResult compute(const std::filesystem::path& path);
+    [[nodiscard]] static ImageHashResult compute(const std::filesystem::path& path, bool includePerceptual = true);
     [[nodiscard]] static int similarityPercent(const std::string& pHashA,
                                                 const std::string& dHashA,
                                                 const std::string& pHashB,

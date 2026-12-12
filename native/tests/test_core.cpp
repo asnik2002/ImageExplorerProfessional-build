@@ -641,6 +641,10 @@ void NativeCoreTests::imageSimilarityHashesExactAndVisualCopies() {
     QCOMPARE(ImageSimilarity::similarityPercent(pngHash.phash, pngHash.dhash,
                                                 bmpHash.phash, bmpHash.dhash), 100);
     QCOMPARE(pngHash.sha256, exactHash.sha256);
+    const auto shaOnly = ImageSimilarity::compute(std::filesystem::path(pngPath.toStdWString()), false);
+    QVERIFY(shaOnly.sha256Ok);
+    QVERIFY(!shaOnly.perceptualOk);
+    QCOMPARE(shaOnly.sha256, pngHash.sha256);
 }
 
 void NativeCoreTests::databaseHashCacheInvalidatesOnMtimeChange() {
@@ -672,6 +676,15 @@ void NativeCoreTests::databaseHashCacheInvalidatesOnMtimeChange() {
     QCOMPARE(QString::fromStdString(hashed->sha256), QString(64, QChar(u'a')));
     QCOMPARE(QString::fromStdString(hashed->phash), QStringLiteral("0123456789abcdef"));
     QCOMPARE(QString::fromStdString(hashed->dhash), QStringLiteral("fedcba9876543210"));
+
+    AssetHashUpdate shaOnlyUpdate = update;
+    shaOnlyUpdate.phash.clear();
+    shaOnlyUpdate.dhash.clear();
+    QVERIFY2(database.updateAssetHashes({shaOnlyUpdate}), database.lastError().c_str());
+    const auto preserved = database.assetById(stored->id);
+    QVERIFY(preserved.has_value());
+    QCOMPARE(QString::fromStdString(preserved->phash), QStringLiteral("0123456789abcdef"));
+    QCOMPARE(QString::fromStdString(preserved->dhash), QStringLiteral("fedcba9876543210"));
 
     asset.mtimeNs = 2000;
     asset.size = 124;

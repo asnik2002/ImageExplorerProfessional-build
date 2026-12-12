@@ -144,3 +144,8 @@ Windows may deny deletion while another process still holds the source file with
 - The score is a perceptual similarity heuristic, not a semantic AI image-understanding score.
 
 - CI #203 did not produce a candidate: the Release target failed to compile due to missing QSpinBox include and missing UTF-8 path conversion helper. Both fixes are committed; validate with CI #204 before claiming the similarity UI is released.
+
+
+## Search modes
+
+The toolbar exposes separate exact-only (SHA-256) and visual-only (pHash/dHash) searches; the album action combines both. Exact byte copies are excluded from the visual-only list. Exact-only mode skips perceptual preview decoding and preserves cached pHash/dHash values. This refinement is committed; CI #205 is pending.

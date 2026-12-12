@@ -72,12 +72,14 @@ private:
         QString persistenceError;
         bool persisted{false};
     };
+    enum class SimilaritySearchMode { Both, ExactOnly, VisualOnly };
     struct SimilarityMatch {
         iep::core::AssetRecord asset;
         int score{0};
         bool exact{false};
     };
     struct SimilarityTaskResult {
+        SimilaritySearchMode mode{SimilaritySearchMode::Both};
         std::vector<SimilarityMatch> exactMatches;
         std::vector<SimilarityMatch> similarMatches;
         int processed{0};
@@ -99,7 +101,7 @@ private:
     void applyOcrResult(const OcrTaskResult& result);
     void searchOcr();
     void searchLibrary(const QString& rawQuery = QString(), bool useAlbumFilters = false);
-    void findSimilarImages();
+    void findSimilarImages(SimilaritySearchMode mode = SimilaritySearchMode::Both);
     void applySimilaritySearchResult(const SimilarityTaskResult& result);
     void loadLibrary();
     void showSelectedPreview();

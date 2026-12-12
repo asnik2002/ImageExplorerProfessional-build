@@ -451,39 +451,63 @@ private slots:
         window.show();
         auto* list = window.findChild<QListView*>(QStringLiteral("IEPThumbnailList"));
         auto* searchButton = window.findChild<QPushButton*>(QStringLiteral("IEPAlbumSimilarButton"));
-        QVERIFY(list && searchButton);
+        auto* exactAction = window.findChild<QAction*>(QStringLiteral("IEPExactDuplicatesAction"));
+        auto* visualAction = window.findChild<QAction*>(QStringLiteral("IEPVisualSimilarAction"));
+        QVERIFY(list && searchButton && exactAction && visualAction);
         QTRY_COMPARE_WITH_TIMEOUT(list->model()->rowCount(), 3, 5000);
         list->setCurrentIndex(list->model()->index(0, 0));
         QTRY_VERIFY_WITH_TIMEOUT(searchButton->isEnabled(), 5000);
 
-        bool dialogSeen = false;
-        int exactRows = 0;
-        int similarRows = 0;
-        QTimer resultDialogPoll;
-        resultDialogPoll.setInterval(30);
-        connect(&resultDialogPoll, &QTimer::timeout, &window, [&]() {
-            for (QWidget* widget : QApplication::topLevelWidgets()) {
-                auto* dialog = qobject_cast<QDialog*>(widget);
-                if (!dialog || dialog->objectName() != QStringLiteral("IEPSimilarityResultsDialog"))
-                    continue;
-                auto* results = dialog->findChild<QListWidget*>(QStringLiteral("IEPSimilarityResults"));
-                if (!results) continue;
-                for (int index = 0; index < results->count(); ++index) {
-                    const QString label = results->item(index)->text();
-                    if (label.contains(QStringLiteral("Точный дубликат"))) ++exactRows;
-                    else if (label.contains(QStringLiteral("Сходство"))) ++similarRows;
+        struct SearchCounts { bool dialogSeen{false}; int exact{0}; int visual{0}; };
+        const auto runSearch = [&](const std::function<void()>& trigger) {
+            SearchCounts counts;
+            QEventLoop loop;
+            QTimer poll;
+            QTimer watchdog;
+            poll.setInterval(30);
+            watchdog.setSingleShot(true);
+            connect(&poll, &QTimer::timeout, &window, [&]() {
+                for (QWidget* widget : QApplication::topLevelWidgets()) {
+                    auto* dialog = qobject_cast<QDialog*>(widget);
+                    if (!dialog || dialog->objectName() != QStringLiteral("IEPSimilarityResultsDialog"))
+                        continue;
+                    auto* results = dialog->findChild<QListWidget*>(QStringLiteral("IEPSimilarityResults"));
+                    if (!results) continue;
+                    for (int index = 0; index < results->count(); ++index) {
+                        const QString label = results->item(index)->text();
+                        if (label.contains(QStringLiteral("Точный дубликат"))) ++counts.exact;
+                        else if (label.contains(QStringLiteral("Сходство"))) ++counts.visual;
+                    }
+                    counts.dialogSeen = true;
+                    dialog->accept();
+                    poll.stop();
+                    watchdog.stop();
+                    loop.quit();
+                    return;
                 }
-                dialogSeen = true;
-                dialog->accept();
-                resultDialogPoll.stop();
-                return;
-            }
-        });
-        resultDialogPoll.start();
-        searchButton->click();
-        QTRY_VERIFY_WITH_TIMEOUT(dialogSeen, 15000);
-        QCOMPARE(exactRows, 1);
-        QCOMPARE(similarRows, 1);
+            });
+            connect(&watchdog, &QTimer::timeout, &loop, &QEventLoop::quit);
+            poll.start();
+            watchdog.start(15000);
+            trigger();
+            loop.exec();
+            return counts;
+        };
+
+        const auto both = runSearch([&]() { searchButton->click(); });
+        QVERIFY(both.dialogSeen);
+        QCOMPARE(both.exact, 1);
+        QCOMPARE(both.visual, 1);
+
+        const auto exactOnly = runSearch([&]() { exactAction->trigger(); });
+        QVERIFY(exactOnly.dialogSeen);
+        QCOMPARE(exactOnly.exact, 1);
+        QCOMPARE(exactOnly.visual, 0);
+
+        const auto visualOnly = runSearch([&]() { visualAction->trigger(); });
+        QVERIFY(visualOnly.dialogSeen);
+        QCOMPARE(visualOnly.exact, 0);
+        QCOMPARE(visualOnly.visual, 1);
     }
 
     void fullscreenShowsOnlyImageAndEscapeClosesIt() {
