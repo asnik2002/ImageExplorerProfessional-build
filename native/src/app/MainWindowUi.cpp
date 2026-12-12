@@ -198,7 +198,7 @@ void MainWindow::buildUi() {
 
     auto* leftPanel = new QWidget(mainSplitter_);
     leftPanel->setObjectName(QStringLiteral("IEPLeftWorkspace"));
-    leftPanel->setMinimumWidth(232);
+    leftPanel->setMinimumWidth(220);
     buildAlbumWorkspace(leftPanel);
     mainSplitter_->addWidget(leftPanel);
 
@@ -313,7 +313,7 @@ void MainWindow::buildUi() {
     // The reference 0.4.5 screenshot is 12 px wider than the first native candidate.
     mainSplitter_->setStretchFactor(0, 0);
     mainSplitter_->setStretchFactor(1, 1);
-    mainSplitter_->setSizes({232, 1250});
+    mainSplitter_->setSizes({220, 1260});
     outer->addWidget(mainSplitter_, 1);
     setCentralWidget(central);
 
@@ -797,6 +797,9 @@ void MainWindow::buildDockPanels() {
 
     infoDock_ = new QDockWidget(tr("Свойства и метаданные"), this);
     infoDock_->setObjectName(QStringLiteral("IEPInfoDock"));
+    // Match the 0.4.5 reference properties dock at the 1280x800 viewport.
+    infoDock_->setMinimumWidth(122);
+    infoDock_->setMaximumWidth(122);
     infoTabs_ = new QTabWidget(infoDock_);
     infoTabs_->setObjectName(QStringLiteral("IEPInfoTabs"));
     propertiesTree_ = new QTreeWidget(infoTabs_);
