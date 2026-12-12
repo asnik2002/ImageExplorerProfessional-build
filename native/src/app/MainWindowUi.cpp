@@ -88,9 +88,6 @@ QToolButton* makeToolButton(QWidget* parent, const QString& text,
 void setTreeColumns(QTreeWidget* tree, const QStringList& headers) {
     tree->setColumnCount(headers.size());
     tree->setHeaderLabels(headers);
-    tree->setAlternatingRowColors(true);
-    tree->setRootIsDecorated(false);
-    tree->setUniformRowHeights(true);
     if (headers.size() > 1) {
         tree->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
         for (int i = 1; i < headers.size() - 1; ++i)
@@ -113,7 +110,6 @@ void MainWindow::buildUi() {
     mainToolbar_->setMovable(false);
     mainToolbar_->setFloatable(false);
     mainToolbar_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    mainToolbar_->setIconSize(QSize(18, 18));
 
     const auto addToolbarAction = [this](const QString& text, QStyle::StandardPixmap icon,
                                          const QString& tooltip,
@@ -175,6 +171,15 @@ void MainWindow::buildUi() {
         const QString query = searchEdit_->text().trimmed();
         if (!query.isEmpty())
             statusBar()->showMessage(tr("Поиск по библиотеке: %1").arg(query), 5000);
+    });
+    connect(searchEdit_, &QLineEdit::returnPressed, this, [this]() {
+        const QString query = searchEdit_->text().trimmed();
+        if (query.startsWith(QStringLiteral("ocr:"), Qt::CaseInsensitive)) {
+            searchEdit_->setText(query.mid(4).trimmed());
+            searchOcr();
+        } else if (!query.isEmpty()) {
+            statusBar()->showMessage(tr("Полнотекстовый поиск библиотеки будет подключён после переноса поискового индекса."), 7000);
+        }
     });
 
     auto* central = new QWidget(this);
@@ -429,7 +434,11 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
     const QStringList roots = settings_.value(QStringLiteral("library_roots")).toStringList();
     for (const QString& root : roots) {
         const QFileInfo info(root);
-        auto* item = new QTreeWidgetItem(QStringList{info.fileName().isEmpty() ? root : info.fileName()});
+        const QString rootName = info.fileName().isEmpty() ? root : info.fileName();
+        const QString rootLabel = info.exists()
+            ? QStringLiteral("%1 (0)").arg(rootName)
+            : QStringLiteral("%1 — недоступна").arg(rootName);
+        auto* item = new QTreeWidgetItem(QStringList{rootLabel});
         item->setData(0, Qt::UserRole, root);
         item->setToolTip(0, root);
         if (!info.exists()) item->setDisabled(true);
@@ -443,6 +452,28 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
     addFolderButton->setToolTip(tr("Добавить каталог изображений в библиотеку."));
     connect(addFolderButton, &QPushButton::clicked, this, [this]() { chooseFolderAndScan(); });
     libraryLayout->addWidget(addFolderButton);
+    connect(rootsTree_, &QTreeWidget::itemSelectionChanged, this, [this]() {
+        const auto* item = rootsTree_ ? rootsTree_->currentItem() : nullptr;
+        if (!item) return;
+        const QString root = item->data(0, Qt::UserRole).toString();
+        settings_.setValue(QStringLiteral("last_root"), root);
+    });
+    connect(rootsTree_, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint& position) {
+        auto* item = rootsTree_ ? rootsTree_->itemAt(position) : nullptr;
+        if (!item) return;
+        const QString root = item->data(0, Qt::UserRole).toString();
+        if (root.isEmpty()) return;
+        QMenu menu(this);
+        QAction* remove = menu.addAction(tr("Убрать папку из библиотеки"));
+        if (menu.exec(rootsTree_->viewport()->mapToGlobal(position)) == remove) {
+            QStringList roots = settings_.value(QStringLiteral("library_roots")).toStringList();
+            roots.removeAll(root);
+            settings_.setValue(QStringLiteral("library_roots"), roots);
+            if (currentRoot_ == root) currentRoot_.clear();
+            delete item;
+            loadLibrary();
+        }
+    });
 
     auto* albumPanel = new QWidget(leftPanel);
     auto* albumLayout = new QVBoxLayout(albumPanel);
@@ -478,6 +509,7 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
     albumTree_->setObjectName(QStringLiteral("IEPAlbumFolderTree"));
     albumTree_->setModel(albumFsModel_);
     albumTree_->setRootIndex(albumFsModel_->index(albumRoot));
+    albumTree_->setCurrentIndex(albumFsModel_->index(albumRoot));
     albumTree_->setHeaderHidden(true);
     albumTree_->setColumnHidden(1, true);
     albumTree_->setColumnHidden(2, true);
@@ -783,36 +815,29 @@ void MainWindow::buildDockPanels() {
 
     recognitionDock_ = new QDockWidget(tr("Результаты распознавания"), this);
     recognitionDock_->setObjectName(QStringLiteral("IEPRecognitionDock"));
-    auto* recognitionContainer = new QWidget(recognitionDock_);
-    auto* recognitionLayout = new QVBoxLayout(recognitionContainer);
-    recognitionLayout->setContentsMargins(4, 4, 4, 4);
-    auto* ocrSearchRow = new QHBoxLayout;
-    ocrSearchInput_ = new QLineEdit(recognitionContainer);
-    ocrSearchInput_->setObjectName(QStringLiteral("IEPOcrSearchInput"));
-    ocrSearchInput_->setPlaceholderText(tr("Поиск по распознанному тексту…"));
-    ocrSearchInput_->setClearButtonEnabled(true);
-    ocrSearchButton_ = new QPushButton(tr("Найти"), recognitionContainer);
-    ocrSearchButton_->setObjectName(QStringLiteral("IEPOcrSearchButton"));
-    ocrSearchRow->addWidget(ocrSearchInput_, 1);
-    ocrSearchRow->addWidget(ocrSearchButton_);
-    recognitionLayout->addLayout(ocrSearchRow);
-    recognitionTree_ = new QTreeWidget(recognitionContainer);
+    recognitionTree_ = new QTreeWidget(recognitionDock_);
     recognitionTree_->setObjectName(QStringLiteral("IEPRecognitionTree"));
     setTreeColumns(recognitionTree_, {tr("Файл"), tr("Найдено"), tr("Распознанный текст")});
-    recognitionTree_->setRootIsDecorated(false);
-    recognitionLayout->addWidget(recognitionTree_, 2);
-    ocrText_ = new QPlainTextEdit(recognitionContainer);
-    ocrText_->setObjectName(QStringLiteral("IEPOcrText"));
-    ocrText_->setReadOnly(true);
-    ocrText_->setMinimumHeight(90);
-    ocrText_->setMaximumHeight(180);
-    ocrText_->setPlaceholderText(tr("Результат OCR будет отображаться здесь."));
-    recognitionLayout->addWidget(ocrText_, 1);
-    recognitionDock_->setWidget(recognitionContainer);
+    recognitionDock_->setWidget(recognitionTree_);
     addDockWidget(Qt::RightDockWidgetArea, recognitionDock_);
     recognitionDock_->hide();
-    connect(ocrSearchButton_, &QPushButton::clicked, this, [this]() { searchOcr(); });
-    connect(ocrSearchInput_, &QLineEdit::returnPressed, this, [this]() { searchOcr(); });
+    ocrText_ = new QPlainTextEdit(this);
+    ocrText_->setObjectName(QStringLiteral("IEPOcrText"));
+    ocrText_->setReadOnly(true);
+    ocrText_->hide();
+    ocrSearchInput_ = searchEdit_;
+    ocrSearchButton_ = nullptr;
+    connect(recognitionTree_, &QTreeWidget::itemDoubleClicked, this,
+        [this](QTreeWidgetItem* item, int) {
+            if (!item) return;
+            const QString path = item->data(0, Qt::UserRole).toString();
+            if (path.isEmpty()) return;
+            currentAssetPath_ = pathFromQString(path);
+            currentAssetId_ = item->data(0, Qt::UserRole + 1).toLongLong();
+            currentAssetMtimeNs_ = item->data(0, Qt::UserRole + 2).toLongLong();
+            showImage(currentAssetPath_);
+            if (ocrButton_) ocrButton_->setEnabled(currentAssetId_ > 0 && !ocrWatcher_.isRunning());
+        });
 }
 
 void MainWindow::buildMenus() {
@@ -824,7 +849,6 @@ void MainWindow::buildMenus() {
 
     addMenuAction(fileMenu_, tr("Добавить папку…"), this, [this]() { chooseFolderAndScan(); }, QKeySequence::Open);
     addMenuAction(fileMenu_, tr("Сканировать выбранную папку"), this, [this]() { chooseFolderAndScan(); });
-    addMenuAction(fileMenu_, tr("Открыть изображение…"), this, [this]() { chooseAndOpenImage(); });
     fileMenu_->addSeparator();
     addMenuAction(fileMenu_, tr("Выход"), this, [this]() { close(); }, QKeySequence::Quit);
 
@@ -862,7 +886,6 @@ void MainWindow::buildMenus() {
         [this]() { recognitionDock_->show(); if (currentAssetId_ > 0) recognizeSelected(); });
     addMenuAction(toolsMenu_, tr("Голосовое управление…"), this,
         [this]() { showPlaceholderDialog(tr("Голосовое управление"), tr("Настройка локального голосового управления.")); });
-    toolsMenu_->addSeparator();
     addMenuAction(toolsMenu_, tr("Уменьшить размер файла…"), this,
         [this]() { showPlaceholderDialog(tr("Уменьшить размер файла"), tr("Подбор формата, качества, разрешения и целевого размера файла.")); });
     addMenuAction(toolsMenu_, tr("Слои и ретушь…"), this,

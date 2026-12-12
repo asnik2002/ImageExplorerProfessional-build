@@ -105,6 +105,7 @@ private:
     QSettings settings_;
 
     std::filesystem::path currentAssetPath_;
+    QString currentRoot_;
     std::int64_t currentAssetId_{0};
     std::int64_t currentAssetMtimeNs_{0};
     std::shared_ptr<std::atomic_bool> activePreviewCancel_;
