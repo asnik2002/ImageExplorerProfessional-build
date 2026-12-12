@@ -660,6 +660,25 @@ private slots:
         QVERIFY(differenceOpacityDisabled);
         QVERIFY(combinedVisible);
         QVERIFY(sideBySideHidden);
+        auto* batch = window.findChild<QAction*>(QStringLiteral("IEPBatchExport"));
+        QVERIFY(batch);
+        const bool previousDialogPolicy = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+        const QString outputDir = temporary.filePath(QStringLiteral("PNG"));
+        QVERIFY(QDir().mkpath(outputDir));
+        QTimer::singleShot(0, &window, [&] {
+            if (auto* picker = qobject_cast<QFileDialog*>(QApplication::activeModalWidget())) {
+                picker->setDirectory(outputDir);
+                QMetaObject::invokeMethod(picker, "accept", Qt::QueuedConnection);
+            }
+        });
+        batch->trigger();
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, previousDialogPolicy);
+        const QString outputA = QDir(outputDir).filePath(QStringLiteral("compare-a.png-edited.png"));
+        const QString outputB = QDir(outputDir).filePath(QStringLiteral("compare-b.png-edited.png"));
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(outputA) && QFile::exists(outputB), 5000);
+        QCOMPARE(QImage(outputA), first);
+        QCOMPARE(QImage(outputB), second);
         // Drive the same asynchronous sheet preview used by both menu actions.
         for (const auto name : {QStringLiteral("IEPContactSheetAction"), QStringLiteral("IEPCollageAction")}) {
             auto* action = window.findChild<QAction*>(name);
@@ -761,6 +780,14 @@ private slots:
         });
         editor->trigger();
         QVERIFY(changed);
+        QCOMPARE(centreColor().red(), 0);
+        auto* undo = window.findChild<QAction*>(QStringLiteral("IEPUndoEdit"));
+        auto* redo = window.findChild<QAction*>(QStringLiteral("IEPRedoEdit"));
+        QVERIFY(undo && redo && undo->isEnabled() && !redo->isEnabled());
+        undo->trigger();
+        QCOMPARE(centreColor().red(), 35);
+        QVERIFY(!undo->isEnabled() && redo->isEnabled());
+        redo->trigger();
         QCOMPARE(centreColor().red(), 0);
         bool channelsOk = false;
         QTimer::singleShot(0, &window, [&] {

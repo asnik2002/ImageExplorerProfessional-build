@@ -1378,6 +1378,7 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
 }
 
 void MainWindow::loadLibrary() {
+    resetEditHistory();
     if (activePreviewCancel_) activePreviewCancel_->store(true, std::memory_order_relaxed);
     ++previewRequestId_;
     currentPreview_ = QImage();
@@ -1403,6 +1404,7 @@ void MainWindow::loadLibrary() {
 void MainWindow::showSelectedPreview() {
     const QModelIndex current = assetList_->currentIndex();
     if (!current.isValid()) {
+        resetEditHistory();
         if (activePreviewCancel_) activePreviewCancel_->store(true, std::memory_order_relaxed);
         ++previewRequestId_;
         currentPreview_ = QImage();
@@ -1964,6 +1966,7 @@ void MainWindow::assignCurrentCategory() {
     }
 }
 void MainWindow::showImage(const std::filesystem::path& path, iep::core::PreviewAdjustments settings) {
+    resetEditHistory();
     adjustments_ = settings;
     currentPreview_ = QImage();
     if (ocrText_) ocrText_->clear();
@@ -2014,7 +2017,10 @@ void MainWindow::showImage(const std::filesystem::path& path, iep::core::Preview
             task.preview.error = QStringLiteral("Preview request superseded.");
             return task;
         }
-        if (task.preview.ok() && !key.empty()) cache->put(key, task.preview.image);
+        if (task.preview.ok() && !key.empty()) {
+            if (iep::core::ImageDecoder::cacheKey(path) == key) cache->put(key, task.preview.image);
+            else task.preview = {{}, QStringLiteral("Файл изменился при загрузке. Откройте его повторно.")};
+        }
         return task;
     }));
 }

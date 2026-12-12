@@ -9,6 +9,7 @@
 #include <QListView>
 #include <QPushButton>
 #include <QtConcurrent/QtConcurrentRun>
+#include <QAction>
 #include <QBuffer>
 #include <QCheckBox>
 #include <QComboBox>
@@ -30,6 +31,35 @@
 #include <cmath>
 
 namespace iep::app {
+
+void MainWindow::resetEditHistory() {
+    undoEdits_.clear();
+    redoEdits_.clear();
+    undoEditAction_->setEnabled(false);
+    redoEditAction_->setEnabled(false);
+}
+
+void MainWindow::recordEdit(const iep::core::PreviewAdjustments& previous) {
+    if (previous == adjustments_) return;
+    if (undoEdits_.size() == 100) undoEdits_.erase(undoEdits_.begin());
+    undoEdits_.push_back(previous);
+    redoEdits_.clear();
+    undoEditAction_->setEnabled(true);
+    redoEditAction_->setEnabled(false);
+}
+
+void MainWindow::stepEditHistory(bool redo) {
+    auto& source = redo ? redoEdits_ : undoEdits_;
+    auto& destination = redo ? undoEdits_ : redoEdits_;
+    if (currentPreview_.isNull() || source.empty()) return;
+    destination.push_back(adjustments_);
+    adjustments_ = source.back();
+    source.pop_back();
+    previewCanvas_->setImage(adjustments_.render(currentPreview_), false);
+    undoEditAction_->setEnabled(!undoEdits_.empty());
+    redoEditAction_->setEnabled(!redoEdits_.empty());
+    journal_->log(redo ? QStringLiteral("preview.redo") : QStringLiteral("preview.undo"));
+}
 
 void MainWindow::editLevels() {
     if (currentPreview_.isNull()) {
@@ -77,7 +107,9 @@ void MainWindow::editLevels() {
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     if (dialog.exec() == QDialog::Accepted && request == previewRequestId_) {
+        const auto previous = adjustments_;
         adjustments_ = draft;
+        recordEdit(previous);
         previewCanvas_->setImage(draft.render(currentPreview_), false);
         journal_->log(QStringLiteral("preview.levels.applied"));
     }

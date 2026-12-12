@@ -18,6 +18,7 @@ struct PreviewAdjustments {
     int whitePoint{255};
     int gammaPercent{100};
 
+    bool operator==(const PreviewAdjustments&) const = default;
     [[nodiscard]] QImage render(const QImage& original) const;
 };
 }

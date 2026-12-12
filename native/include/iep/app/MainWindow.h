@@ -131,6 +131,9 @@ private:
     enum class QuickControl { Brightness, Contrast, Rotate, Mirror, Reset };
     void adjustPreview(QuickControl control);
     void editLevels();
+    void recordEdit(const iep::core::PreviewAdjustments& previous);
+    void resetEditHistory();
+    void stepEditHistory(bool redo);
     void showHistogram();
     void createImageSheet(bool captions);
     void exportPreviewCopy();
@@ -170,6 +173,9 @@ private:
     std::vector<QFutureWatcher<PreviewTaskResult>*> previewWatchers_;
     std::shared_ptr<std::atomic_bool> exportCancel_;
     std::string previewSourceKey_;
+    std::vector<iep::core::PreviewAdjustments> undoEdits_, redoEdits_;
+    QAction* undoEditAction_{nullptr};
+    QAction* redoEditAction_{nullptr};
     QImage currentPreview_;
     iep::core::PreviewAdjustments adjustments_;
     int zoomPercent_{100};

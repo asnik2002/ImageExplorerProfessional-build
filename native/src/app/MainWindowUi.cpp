@@ -1002,6 +1002,13 @@ void MainWindow::buildMenus() {
         updateThumbPositionButton();
     });
 
+    undoEditAction_ = addMenuAction(toolsMenu_, tr("Отменить коррекцию"), this,
+        [this] { stepEditHistory(false); }, QKeySequence::Undo);
+    redoEditAction_ = addMenuAction(toolsMenu_, tr("Повторить коррекцию"), this,
+        [this] { stepEditHistory(true); }, QKeySequence::Redo);
+    undoEditAction_->setObjectName(QStringLiteral("IEPUndoEdit"));
+    redoEditAction_->setObjectName(QStringLiteral("IEPRedoEdit"));
+    resetEditHistory();
     addMenuAction(toolsMenu_, tr("Редактировать выбранное…"), this,
         [this]() { editLevels(); })->setObjectName(QStringLiteral("IEPLevelsAction"));
     auto* exactMenuAction = addMenuAction(toolsMenu_, tr("Поиск точных дубликатов"), this,
@@ -1046,7 +1053,7 @@ void MainWindow::buildMenus() {
         [this]() { showPlaceholderDialog(tr("Хронологическая лента"), tr("Просмотр изображений по временной шкале.")); });
     toolsMenu_->addSeparator();
     addMenuAction(toolsMenu_, tr("Пакетная обработка"), this,
-        [this]() { exportOriginals(true); });
+        [this]() { exportOriginals(true); })->setObjectName(QStringLiteral("IEPBatchExport"));
     addMenuAction(toolsMenu_, tr("Создать контактный лист…"), this,
         [this]() { createImageSheet(true); })->setObjectName(QStringLiteral("IEPContactSheetAction"));
     addMenuAction(toolsMenu_, tr("Склеить изображения…"), this,
@@ -1458,6 +1465,7 @@ void MainWindow::adjustPreview(QuickControl control) {
     case QuickControl::Mirror: adjustments_.mirror = !adjustments_.mirror; break;
     case QuickControl::Reset: adjustments_ = {}; break;
     }
+    recordEdit(before);
     redraw(control == QuickControl::Reset);
     journal_->log(QStringLiteral("preview.adjust"),
         QStringLiteral("brightness=%1 contrast=%2 angle=%3 mirror=%4")
