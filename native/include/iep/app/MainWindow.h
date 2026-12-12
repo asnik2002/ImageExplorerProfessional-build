@@ -127,6 +127,9 @@ private:
     void showPlaceholderDialog(const QString& title, const QString& description);
     enum class QuickControl { Brightness, Contrast, Rotate, Mirror, Reset };
     void adjustPreview(QuickControl control);
+    void editLevels();
+    void showHistogram();
+    void exportPreviewCopy();
     void showCodecRegistry(bool runSamples);
     void showSettingsDialog();
     void showHelpDialog();

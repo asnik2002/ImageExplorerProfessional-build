@@ -158,6 +158,21 @@ void NativeCoreTests::previewEditsPreserveSourceAndAlpha() {
     rendered = edit.render(image);
     QCOMPARE(qRed(rendered.pixel(0, 0)), qRed(rendered.pixel(1, 0)));
     QCOMPARE(qAlpha(rendered.pixel(0, 0)), 90);
+    edit = {};
+    edit.blackPoint = 40;
+    edit.whitePoint = 100;
+    edit.gammaPercent = 200;
+    rendered = edit.render(image);
+    QCOMPARE(rendered.pixel(0, 0), qRgba(0, 0, 147, 90));
+    QCOMPARE(rendered.pixel(1, 0), qRgba(208, 255, 255, 150));
+    QImage histogramSource(2, 1, QImage::Format_ARGB32);
+    histogramSource.setPixel(0, 0, qRgba(255, 0, 0, 128));
+    histogramSource.setPixel(1, 0, qRgba(0, 255, 0, 0));
+    const auto histogram = iep::core::previewHistogram(histogramSource);
+    QCOMPARE(histogram[0][54], std::uint64_t{1});
+    QCOMPARE(histogram[1][255], std::uint64_t{1});
+    QCOMPARE(histogram[2][0], std::uint64_t{1});
+    QCOMPARE(histogram[2][255], std::uint64_t{0});
     QCOMPARE(image, original);
     QCOMPARE(iep::core::PreviewAdjustments{}.render(image), original);
 }

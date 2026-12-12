@@ -60,6 +60,7 @@ add_executable(ImageExplorerProfessional WIN32
     src/app/main.cpp
     src/app/MainWindow.cpp
     src/app/MainWindowUi.cpp
+    src/app/ImageTools.cpp
     src/app/PreviewCanvas.cpp
     include/iep/app/MainWindow.h
     include/iep/app/PreviewCanvas.h
@@ -129,6 +130,7 @@ if(IEP_BUILD_TESTS)
         src/app/AssetListModel.cpp
         src/app/MainWindow.cpp
         src/app/MainWindowUi.cpp
+        src/app/ImageTools.cpp
         src/app/PreviewCanvas.cpp
         include/iep/app/MainWindow.h
         include/iep/app/PreviewCanvas.h

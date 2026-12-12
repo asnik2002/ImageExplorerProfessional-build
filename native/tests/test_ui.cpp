@@ -1,6 +1,9 @@
 #include "iep/app/MainWindow.h"
 
 #include <QApplication>
+#include <QDialogButtonBox>
+#include <QFileDialog>
+#include <QSpinBox>
 #include <QDialog>
 #include <QComboBox>
 #include <QCheckBox>
@@ -711,6 +714,59 @@ private slots:
             const QImage capture = canvas->grab().toImage();
             return capture.pixelColor(capture.width() / 2, capture.height() / 2);
         };
+        auto* editor = window.findChild<QAction*>(QStringLiteral("IEPLevelsAction"));
+        auto* histogram = window.findChild<QAction*>(QStringLiteral("IEPHistogramAction"));
+        auto* exportCopy = window.findChild<QAction*>(QStringLiteral("IEPExportPreviewAction"));
+        QVERIFY(editor && histogram && exportCopy);
+        bool changed = false;
+        QTimer::singleShot(0, &window, [&] {
+            auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dlg) return;
+            if (auto* black = dlg->findChild<QSpinBox*>(QStringLiteral("IEPBlackPoint"))) {
+                black->setValue(35);
+                changed = true;
+            }
+            dlg->accept();
+        });
+        editor->trigger();
+        QVERIFY(changed);
+        QCOMPARE(centreColor().red(), 0);
+        bool channelsOk = false;
+        QTimer::singleShot(0, &window, [&] {
+            auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dlg) return;
+            auto* channel = dlg->findChild<QComboBox*>();
+            channelsOk = channel && channel->count() == 4;
+            if (channelsOk) channel->setCurrentIndex(1);
+            dlg->reject();
+        });
+        histogram->trigger();
+        QVERIFY(channelsOk);
+        const QString copyPath = temporary.filePath(QStringLiteral("копия.png"));
+        const bool nativeDisabled = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+        QTimer::singleShot(0, &window, [&] {
+            auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dlg) return;
+            auto* edge = dlg->findChild<QSpinBox*>(QStringLiteral("IEPExportEdge"));
+            auto* box = dlg->findChild<QDialogButtonBox*>();
+            if (!edge || !box) { dlg->reject(); return; }
+            edge->setValue(160);
+            QTimer::singleShot(0, dlg, [&] {
+                auto* picker = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+                if (!picker) return;
+                picker->selectFile(copyPath);
+                QMetaObject::invokeMethod(picker, "accept", Qt::QueuedConnection);
+            });
+            box->button(QDialogButtonBox::Save)->click();
+        });
+        exportCopy->trigger();
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, nativeDisabled);
+        const QImage exported(copyPath);
+        QCOMPARE(exported.size(), QSize(160, 90));
+        QCOMPARE(exported.pixelColor(80, 45).red(), 0);
+        QCOMPARE(QImage(imagePath).pixelColor(0, 0), QColor(35,110,185));
+        reset->click();
         const QColor before = centreColor();
         bool sliderFound = false;
         QColor adjusted;
