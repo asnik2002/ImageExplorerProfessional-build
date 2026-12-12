@@ -182,12 +182,28 @@ jobs:
           import os
           from pathlib import Path
           from PySide6.QtWidgets import QApplication
-          from PySide6.QtGui import QFont
+          from PySide6.QtGui import QFont, QFontDatabase
           from PySide6.QtTest import QTest
           from iep.native_ui_v04 import MainWindow
 
           app = QApplication([])
-          app.setFont(QFont("Segoe UI", 9))
+          font_candidates = [
+              Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts" / "segoeui.ttf",
+              Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts" / "arial.ttf",
+          ]
+          font_family = None
+          for font_path in font_candidates:
+              if not font_path.exists():
+                  continue
+              font_id = QFontDatabase.addApplicationFont(str(font_path))
+              families = QFontDatabase.applicationFontFamilies(font_id)
+              if font_id >= 0 and families:
+                  font_family = families[0]
+                  break
+          if not font_family:
+              raise SystemExit("Unable to register Segoe UI or Arial for the 0.4.5 UI reference.")
+          app.setFont(QFont(font_family, 9))
+          print(f"UI comparison font: {font_family}")
           window = MainWindow()
           window.resize(1700, 1050)
           window.show()

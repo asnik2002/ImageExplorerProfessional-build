@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFont>
+#include <QFontDatabase>
 #include <QMessageBox>
 #include <QStandardPaths>
 #include <QImage>
@@ -43,7 +44,6 @@ bool writeSmokeMarker(const QString& message) {
 
 int main(int argc, char* argv[]) {
     QApplication application(argc, argv);
-    application.setFont(QFont(QStringLiteral("Segoe UI"), 9));
     QCoreApplication::setOrganizationName(QStringLiteral("IEP"));
     QCoreApplication::setApplicationName(QStringLiteral("ImageExplorerProfessional"));
     QCoreApplication::setApplicationVersion(QStringLiteral("0.4.6"));
@@ -51,6 +51,32 @@ int main(int argc, char* argv[]) {
     const bool smokeTest = application.arguments().contains(QStringLiteral("--smoke-test"));
     const bool uiSnapshot = application.arguments().contains(QStringLiteral("--ui-snapshot"));
     if (smokeTest && uiSnapshot) return 2;
+    if (uiSnapshot) {
+        const QStringList candidates{
+            QStringLiteral("C:/Windows/Fonts/segoeui.ttf"),
+            QStringLiteral("C:/Windows/Fonts/arial.ttf")
+        };
+        QString registeredFamily;
+        for (const QString& fontPath : candidates) {
+            if (!QFile::exists(fontPath)) continue;
+            const int fontId = QFontDatabase::addApplicationFont(fontPath);
+            const QStringList families = QFontDatabase::applicationFontFamilies(fontId);
+            if (fontId >= 0 && !families.isEmpty()) {
+                registeredFamily = families.first();
+                break;
+            }
+        }
+        if (registeredFamily.isEmpty()) {
+            const QString errorPath = qEnvironmentVariable("IEP_SMOKE_ERROR");
+            if (!errorPath.isEmpty()) {
+                QFile errorFile(errorPath);
+                if (errorFile.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                    errorFile.write("Unable to register Segoe UI or Arial for the comparison screenshot.");
+            }
+            return 9;
+        }
+        application.setFont(QFont(registeredFamily, 9));
+    }
 
     const QString dataDir = dataDirectory();
     if (!QDir().mkpath(dataDir)) {
