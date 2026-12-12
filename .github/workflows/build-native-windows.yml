@@ -169,6 +169,39 @@ jobs:
         run: |
           'Windows Qt startup smoke test: PASS (offscreen CI)' | Add-Content QA_REPORT_RU.md
 
+      - name: Capture original 0.4.5 UI reference screenshot
+        shell: pwsh
+        working-directory: source/ImageExplorerProfessional
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $env:IEP_DATA_DIR = Join-Path $env:RUNNER_TEMP 'iep-045-ui-reference-data'
+          New-Item -ItemType Directory -Force $env:IEP_DATA_DIR | Out-Null
+          @'
+          import os
+          from pathlib import Path
+          from PySide6.QtWidgets import QApplication
+          from PySide6.QtTest import QTest
+          from iep.native_ui_v04 import MainWindow
+
+          app = QApplication([])
+          window = MainWindow()
+          window.resize(1700, 1050)
+          window.show()
+          app.processEvents()
+          QTest.qWait(350)
+          Path("dist").mkdir(parents=True, exist_ok=True)
+          screenshot = window.grab()
+          target = Path("dist/UI_REFERENCE_0.4.5.png")
+          if screenshot.isNull() or not screenshot.save(str(target)):
+              raise SystemExit("Unable to capture the original 0.4.5 UI reference.")
+          print(f"Captured {target} ({screenshot.width()}x{screenshot.height()})")
+          window.close()
+          app.quit()
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'Original 0.4.5 UI screenshot capture failed.' }
+          if (!(Test-Path 'dist/UI_REFERENCE_0.4.5.png')) { throw 'Original 0.4.5 UI reference screenshot is missing.' }
+
       - name: Package patched source snapshot
         shell: pwsh
         run: |
@@ -212,6 +245,7 @@ jobs:
           path: |
             source/ImageExplorerProfessional/dist/ImageExplorerProfessional.exe
             source/ImageExplorerProfessional/dist/ImageExplorerProfessional.exe.sha256.txt
+            source/ImageExplorerProfessional/dist/UI_REFERENCE_0.4.5.png
             source/ImageExplorerProfessional/dist/EXE_SIZE.txt
             source/ImageExplorerProfessional/BENCHMARK.json
             source/ImageExplorerProfessional/OCR_BENCHMARK.json
