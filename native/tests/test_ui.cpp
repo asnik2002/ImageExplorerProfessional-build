@@ -1,15 +1,21 @@
 #include "iep/app/MainWindow.h"
 
 #include <QApplication>
+#include <QCheckBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDir>
 #include <QDockWidget>
 #include <QStatusBar>
 #include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QColor>
 #include <QFileInfo>
 #include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QLabel>
 #include <QAction>
 #include <QListView>
@@ -53,6 +59,8 @@ private slots:
         QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPRootsTree")));
         QVERIFY(window.findChild<QListView*>(QStringLiteral("IEPThumbnailList")));
         QVERIFY(window.findChild<QTabWidget*>(QStringLiteral("IEPAlbumWorkspaceTabs")));
+        QVERIFY(window.findChild<QComboBox*>(QStringLiteral("IEPAlbumCategoryFilter")));
+        QVERIFY(window.findChild<QCheckBox*>(QStringLiteral("IEPAlbumFavoritesOnly")));
         QVERIFY(window.findChild<QWidget*>(QStringLiteral("IEPPreviewCanvas")));
         QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPPropertiesTree")));
         QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPMetadataTree")));
@@ -126,6 +134,96 @@ private slots:
             output = QDir::current().filePath(QStringLiteral("ui-comparison-cpp20.png"));
         QVERIFY2(screenshot.save(output), qPrintable(QStringLiteral("Cannot save UI screenshot: %1").arg(output)));
     }
+    void annotationEditorPersistsLocalMetadata() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+
+        const QString imagePath = QDir(temporary.path()).filePath(QStringLiteral("annotation-test.png"));
+        QImage source(320, 200, QImage::Format_RGB32);
+        source.fill(QColor(70, 120, 170));
+        QVERIFY(source.save(imagePath, "PNG"));
+
+        const QString databaseFile = QDir(temporary.path()).filePath(QStringLiteral("annotation.sqlite3"));
+        const std::filesystem::path databasePath(databaseFile.toStdWString());
+        const std::filesystem::path nativeImagePath(imagePath.toStdWString());
+        {
+            iep::core::Database database(databasePath);
+            QVERIFY2(database.open(), database.lastError().c_str());
+            iep::core::AssetRecord asset;
+            asset.pathUtf8 = imagePath.toUtf8().toStdString();
+            asset.rootUtf8 = temporary.path().toUtf8().toStdString();
+            asset.nameUtf8 = QFileInfo(imagePath).fileName().toUtf8().toStdString();
+            asset.extension = ".png";
+            asset.format = "png";
+            asset.mode = "RGB";
+            asset.size = QFileInfo(imagePath).size();
+            const auto modified = std::filesystem::last_write_time(nativeImagePath);
+            asset.mtimeNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                modified.time_since_epoch()).count();
+            asset.width = 320;
+            asset.height = 200;
+            asset.frames = 1;
+            asset.bitDepth = 24;
+            QVERIFY2(database.upsertAsset(asset), database.lastError().c_str());
+        }
+
+        iep::app::MainWindow window(databasePath);
+        window.resize(1500, 950);
+        window.show();
+        auto* list = window.findChild<QListView*>(QStringLiteral("IEPThumbnailList"));
+        QVERIFY(list);
+        QTRY_COMPARE_WITH_TIMEOUT(list->model()->rowCount(), 1, 5000);
+        list->setCurrentIndex(list->model()->index(0, 0));
+
+        auto* tabs = window.findChild<QTabWidget*>(QStringLiteral("IEPAlbumWorkspaceTabs"));
+        auto* editButton = window.findChild<QPushButton*>(QStringLiteral("IEPAlbumAssignCategory"));
+        QVERIFY(tabs);
+        QVERIFY(editButton);
+        tabs->setCurrentIndex(1);
+
+        bool editorOpened = false;
+        bool controlsFound = false;
+        QTimer::singleShot(150, &window, [&]() {
+            auto* editor = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!editor || editor->objectName() != QStringLiteral("IEPAnnotationEditor")) return;
+            editorOpened = true;
+            auto* category = editor->findChild<QComboBox*>(QStringLiteral("IEPAnnotationCategory"));
+            auto* rating = editor->findChild<QComboBox*>(QStringLiteral("IEPAnnotationRating"));
+            auto* favorite = editor->findChild<QCheckBox*>(QStringLiteral("IEPAnnotationFavorite"));
+            auto* tags = editor->findChild<QPlainTextEdit*>(QStringLiteral("IEPAnnotationTags"));
+            auto* buttons = editor->findChild<QDialogButtonBox*>();
+            if (!category || !rating || !favorite || !tags || !buttons ||
+                !buttons->button(QDialogButtonBox::Save)) {
+                editor->reject();
+                return;
+            }
+            controlsFound = true;
+            category->setCurrentIndex(category->findData(QStringLiteral("drawing")));
+            rating->setCurrentIndex(rating->findData(5));
+            favorite->setChecked(true);
+            tags->setPlainText(QStringLiteral("P&ID\nКИПиА\nP&ID"));
+            buttons->button(QDialogButtonBox::Save)->click();
+        });
+
+        editButton->click();
+        QVERIFY(editorOpened);
+        QVERIFY(controlsFound);
+
+        iep::core::Database verification(databasePath);
+        QVERIFY2(verification.open(), verification.lastError().c_str());
+        const auto annotation = verification.getAnnotation(1);
+        QVERIFY2(verification.lastError().empty(), verification.lastError().c_str());
+        QCOMPARE(annotation.category, std::string("drawing"));
+        QCOMPARE(annotation.rating, 5);
+        QVERIFY(annotation.favorite);
+        const QJsonDocument tagDocument = QJsonDocument::fromJson(
+            QByteArray(annotation.tagsJson.data(), static_cast<qsizetype>(annotation.tagsJson.size())));
+        QVERIFY(tagDocument.isArray());
+        QCOMPARE(tagDocument.array().size(), 2);
+        QCOMPARE(tagDocument.array().at(0).toString(), QStringLiteral("P&ID"));
+        QCOMPARE(tagDocument.array().at(1).toString(), QStringLiteral("КИПиА"));
+    }
+
     void fullscreenShowsOnlyImageAndEscapeClosesIt() {
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
