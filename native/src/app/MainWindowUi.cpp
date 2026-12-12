@@ -289,7 +289,7 @@ void MainWindow::buildUi() {
     });
     previewLayout->addWidget(previewCanvas_, 1);
 
-    detailLabel_ = new QLabel(tr("Выберите изображение в каталоге"), previewPanel_);
+    detailLabel_ = new QLabel(tr("Изображение не выбрано"), previewPanel_);
     detailLabel_->setObjectName(QStringLiteral("IEPPreviewInfo"));
     detailLabel_->setWordWrap(true);
     detailLabel_->setMaximumHeight(48);
