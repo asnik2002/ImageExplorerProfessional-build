@@ -1270,7 +1270,7 @@ void MainWindow::showHelpDialog() {
         if (historyIndex >= 0 && history.at(historyIndex) == html) return;
         if (historyIndex + 1 < history.size()) history = history.mid(0, historyIndex + 1);
         history.append(html);
-        historyIndex = history.size() - 1;
+        historyIndex = static_cast<int>(history.size()) - 1;
         browser->setHtml(html);
         updateHistoryButtons();
     };
