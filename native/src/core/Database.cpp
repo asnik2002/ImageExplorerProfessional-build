@@ -1,6 +1,7 @@
 #include "iep/core/Database.h"
 #include <sqlite3.h>
 #include <QRegularExpression>
+#include <QStringList>
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -707,9 +708,9 @@ bool Database::upsertAnnotation(const AssetAnnotationRecord& annotation) {
     if (annotation.assetId <= 0 || annotation.rating < 0 || annotation.rating > 5 ||
         annotation.colorLabel.size() > 256 || annotation.tagsJson.size() > 65536 ||
         annotation.albumsJson.size() > 65536 ||
-        annotation.colorLabel.find('\\0') != std::string::npos ||
-        annotation.tagsJson.find('\\0') != std::string::npos ||
-        annotation.albumsJson.find('\\0') != std::string::npos) {
+        annotation.colorLabel.find('\0') != std::string::npos ||
+        annotation.tagsJson.find('\0') != std::string::npos ||
+        annotation.albumsJson.find('\0') != std::string::npos) {
         setError("Annotation contains an invalid asset id, rating or oversized text field.");
         return false;
     }
@@ -768,8 +769,8 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
     if (db_ == nullptr) { setError("Database is not open."); return assets; }
     lastError_.clear();
 
-    if (query.text.size() > 4096 || query.text.find('\\0') != std::string::npos ||
-        query.rootUtf8.size() > 32768 || query.rootUtf8.find('\\0') != std::string::npos ||
+    if (query.text.size() > 4096 || query.text.find('\0') != std::string::npos ||
+        query.rootUtf8.size() > 32768 || query.rootUtf8.find('\0') != std::string::npos ||
         query.minRating < 0 || query.minRating > 5 ||
         query.minSizeBytes < 0 || query.maxSizeBytes < 0 ||
         (query.maxSizeBytes > 0 && query.minSizeBytes > query.maxSizeBytes) ||
