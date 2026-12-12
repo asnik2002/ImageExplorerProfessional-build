@@ -17,6 +17,7 @@
 #include <QLabel>
 #include <QAction>
 #include <QListView>
+#include <QItemSelectionModel>
 #include <QMenuBar>
 #include <QSlider>
 #include <QSplitter>
@@ -162,6 +163,22 @@ private slots:
         asset.bitDepth = 24;
         QVERIFY2(seed.upsertAsset(asset), seed.lastError().c_str());
 
+        const QString secondSourcePath = QDir(temporary.path()).filePath(QStringLiteral("second-source.png"));
+        QImage secondSource(240, 140, QImage::Format_RGB32);
+        secondSource.fill(QColor(150, 70, 30));
+        QVERIFY(secondSource.save(secondSourcePath, "PNG"));
+        iep::core::AssetRecord secondAsset = asset;
+        secondAsset.id = 0;
+        secondAsset.pathUtf8 = secondSourcePath.toUtf8().toStdString();
+        secondAsset.nameUtf8 = QFileInfo(secondSourcePath).fileName().toUtf8().toStdString();
+        secondAsset.size = QFileInfo(secondSourcePath).size();
+        secondAsset.mtimeNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::filesystem::last_write_time(std::filesystem::path(secondSourcePath.toStdWString()))
+                .time_since_epoch()).count();
+        secondAsset.width = 240;
+        secondAsset.height = 140;
+        QVERIFY2(seed.upsertAsset(secondAsset), seed.lastError().c_str());
+
         iep::core::AssetAnnotationRecord annotation;
         annotation.assetId = 1;
         annotation.favorite = true;
@@ -189,8 +206,15 @@ private slots:
             auto* saveAnnotationButton = window.findChild<QPushButton*>(QStringLiteral("IEPAlbumSaveAnnotation"));
             QVERIFY(list && copyButton && moveButton && categoryCombo && categoryButton &&
                     favoriteCheck && ratingEdit && saveAnnotationButton);
-            QTRY_COMPARE_WITH_TIMEOUT(list->model()->rowCount(), 1, 5000);
-            list->setCurrentIndex(list->model()->index(0, 0));
+            QTRY_COMPARE_WITH_TIMEOUT(list->model()->rowCount(), 2, 5000);
+            const QModelIndex firstIndex = list->model()->index(0, 0);
+            const QModelIndex secondIndex = list->model()->index(1, 0);
+            list->setCurrentIndex(firstIndex);
+            list->selectionModel()->select(firstIndex,
+                QItemSelectionModel::Select | QItemSelectionModel::Rows);
+            list->selectionModel()->select(secondIndex,
+                QItemSelectionModel::Select | QItemSelectionModel::Rows);
+            QCOMPARE(list->selectionModel()->selectedIndexes().size(), 2);
             QTRY_VERIFY_WITH_TIMEOUT(copyButton->isEnabled(), 5000);
             QTRY_VERIFY_WITH_TIMEOUT(categoryButton->isEnabled(), 5000);
             QTRY_VERIFY_WITH_TIMEOUT(saveAnnotationButton->isEnabled(), 5000);
@@ -200,12 +224,22 @@ private slots:
 
             copyButton->click();
             const QString copiedPath = QDir(albumRoot).filePath(QStringLiteral("source.png"));
+            const QString secondCopiedPath = QDir(albumRoot).filePath(QStringLiteral("second-source.png"));
             QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(copiedPath), 5000);
+            QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(secondCopiedPath), 5000);
             QFile original(sourcePath);
             QFile copied(copiedPath);
+            QFile originalSecond(secondSourcePath);
+            QFile copiedSecond(secondCopiedPath);
             QVERIFY(original.open(QIODevice::ReadOnly));
             QVERIFY(copied.open(QIODevice::ReadOnly));
+            QVERIFY(originalSecond.open(QIODevice::ReadOnly));
+            QVERIFY(copiedSecond.open(QIODevice::ReadOnly));
             QCOMPARE(copied.readAll(), original.readAll());
+            QCOMPARE(copiedSecond.readAll(), originalSecond.readAll());
+            QVERIFY(QFileInfo::exists(sourcePath));
+            QVERIFY(QFileInfo::exists(secondSourcePath));
+            QVERIFY(window.statusBar()->currentMessage().contains(QStringLiteral("успешно 2 из 2")));
 
             favoriteCheck->setChecked(false);
             ratingEdit->setCurrentIndex(ratingEdit->findData(3));

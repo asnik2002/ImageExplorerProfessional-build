@@ -832,7 +832,7 @@ void MainWindow::saveCurrentAnnotation() {
 
 void MainWindow::copySelectedToAlbum() {
     if (currentAssetPath_.empty()) {
-        statusBar()->showMessage(tr("Сначала выберите или откройте изображение."), 7000);
+        statusBar()->showMessage(tr("Сначала выберите одно или несколько изображений."), 7000);
         return;
     }
     if (!albumFsModel_ || !albumTree_) {
@@ -846,26 +846,90 @@ void MainWindow::copySelectedToAlbum() {
         statusBar()->showMessage(tr("Папка назначения не существует или недоступна."), 9000);
         return;
     }
-    const QString sourcePath = iep::core::ImageDecoder::toQString(currentAssetPath_);
-    const QFileInfo sourceInfo(sourcePath);
-    if (!sourceInfo.exists() || !sourceInfo.isFile()) {
-        statusBar()->showMessage(tr("Исходный файл недоступен. Обновите библиотеку."), 9000);
-        return;
+
+    struct CopySource {
+        std::filesystem::path path;
+        std::int64_t assetId{0};
+        std::int64_t expectedMtimeNs{0};
+    };
+    std::vector<CopySource> sources;
+    if (currentAssetId_ > 0 && assetList_ && assetList_->selectionModel()) {
+        const QModelIndexList selected = assetList_->selectionModel()->selectedIndexes();
+        sources.reserve(static_cast<std::size_t>(selected.size()));
+        for (const QModelIndex& index : selected) {
+            const QString selectedPath = index.data(Qt::UserRole).toString();
+            const auto assetId = index.data(Qt::UserRole + 1).toLongLong();
+            const auto expectedMtime = index.data(Qt::UserRole + 2).toLongLong();
+            if (selectedPath.isEmpty() || assetId <= 0 || expectedMtime <= 0) continue;
+            sources.push_back({pathFromQString(selectedPath), assetId, expectedMtime});
+        }
     }
-    const QString destinationPath = QDir(destinationFolder).filePath(sourceInfo.fileName());
-    const auto result = iep::core::SafeFileOps::copyVerified(
-        currentAssetPath_, pathFromQString(destinationPath));
-    if (!result.ok) {
-        const QString message = QString::fromUtf8(result.message.data(),
-                                                   static_cast<qsizetype>(result.message.size()));
-        journal_->log(QStringLiteral("album.copy.failed"), message,
-                      iep::core::SessionLogLevel::Warning);
-        statusBar()->showMessage(tr("Копирование не выполнено: %1").arg(message), 12000);
-        return;
+    // An image opened directly from disk is not necessarily part of the
+    // library model. Preserve the single-file action in that case.
+    if (sources.empty()) {
+        sources.push_back({currentAssetPath_, currentAssetId_, currentAssetMtimeNs_});
     }
-    const QString detail = sourcePath + QStringLiteral(" -> ") + destinationPath;
-    journal_->log(QStringLiteral("album.copy.completed"), detail);
-    statusBar()->showMessage(tr("Копия создана и проверена: %1").arg(destinationPath), 10000);
+
+    int copiedCount = 0;
+    int skippedCount = 0;
+    QStringList failureDetails;
+    for (const auto& source : sources) {
+        std::int64_t actualMtime = 0;
+        if (source.assetId > 0 &&
+            (!readModifiedNs(source.path, actualMtime) || actualMtime != source.expectedMtimeNs)) {
+            ++skippedCount;
+            const QString message = tr("Файл изменён или недоступен; сначала обновите каталог: %1")
+                .arg(iep::core::ImageDecoder::toQString(source.path));
+            failureDetails.append(message);
+            journal_->log(QStringLiteral("album.copy.stale_source"), message,
+                          iep::core::SessionLogLevel::Warning);
+            continue;
+        }
+
+        const QString sourcePath = iep::core::ImageDecoder::toQString(source.path);
+        const QFileInfo sourceInfo(sourcePath);
+        if (!sourceInfo.exists() || !sourceInfo.isFile()) {
+            ++skippedCount;
+            const QString message = tr("Исходный файл недоступен: %1").arg(sourcePath);
+            failureDetails.append(message);
+            journal_->log(QStringLiteral("album.copy.source_missing"), message,
+                          iep::core::SessionLogLevel::Warning);
+            continue;
+        }
+
+        const QString destinationPath = QDir(destinationFolder).filePath(sourceInfo.fileName());
+        const auto result = iep::core::SafeFileOps::copyVerified(
+            source.path, pathFromQString(destinationPath));
+        if (!result.ok) {
+            ++skippedCount;
+            const QString reason = QString::fromUtf8(
+                result.message.data(), static_cast<qsizetype>(result.message.size()));
+            const QString message = tr("%1: %2").arg(sourceInfo.fileName(), reason);
+            if (failureDetails.size() < 3) failureDetails.append(message);
+            journal_->log(QStringLiteral("album.copy.failed"),
+                QStringLiteral("asset=%1 source=%2 reason=%3")
+                    .arg(source.assetId).arg(sourcePath, reason),
+                iep::core::SessionLogLevel::Warning);
+            continue;
+        }
+
+        ++copiedCount;
+        journal_->log(QStringLiteral("album.copy.completed"),
+            QStringLiteral("asset=%1 source=%2 destination=%3")
+                .arg(source.assetId).arg(sourcePath, destinationPath));
+    }
+
+    const int total = static_cast<int>(sources.size());
+    const QString summary = tr("Копирование завершено: успешно %1 из %2; пропущено/ошибок: %3.")
+        .arg(copiedCount).arg(total).arg(skippedCount);
+    if (copiedCount > 0) {
+        statusBar()->showMessage(summary, 12000);
+    } else {
+        const QString detail = failureDetails.isEmpty()
+            ? tr("Нет доступных файлов для копирования.")
+            : failureDetails.front();
+        statusBar()->showMessage(tr("%1 %2").arg(summary, detail), 15000);
+    }
 }
 
 void MainWindow::assignCurrentCategory() {

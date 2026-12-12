@@ -142,3 +142,10 @@ Legacy Python/PySide6 workflow запускается на ветке cpp20-migr
 ## CI orchestration review — reusable 0.4.5 baseline
 
 The Python 0.4.5 UI baseline is immutable with respect to native C++ source changes. Rebuilding it on every C++ commit caused redundant work and, together with cancel-in-progress, repeatedly canceled both the reference and C++ jobs. The legacy workflow now watches only its own Python source archive/patch inputs; the C++20 workflow finds the latest successful, unexpired reference artifact and records run ID, reference commit, artifact ID/digest and screenshot SHA-256 in the acceptance manifest. The active C++20 run is allowed to finish while only the newest pending run is retained. Verify this behaviour in the next full CI before marking the pipeline correction PASS.
+
+
+## Code review — batch album copy
+
+Команда копирования использует selectedIndexes только для текущего indexed asset и работает по всем выбранным строкам. Перед файловой операцией сверяется фактический mtime с mtime из модели/SQLite; устаревшие и недоступные записи пропускаются. Каждая операция независимо вызывает SafeFileOps::copyVerified: исходник не открывается для записи, назначение не перезаписывается, целостность копии проверяется. Ошибка одного файла не прерывает остальные копии; итоговая сводка содержит количество успешных и пропущенных элементов. Если открыто изображение вне каталога, сохраняется прежний single-file сценарий.
+
+UI regression расширен двумя разными исходниками, Ctrl/Shift-подобным множественным выделением через QItemSelectionModel, побайтовой проверкой обеих копий и проверкой сохранности оригиналов. Ожидает Windows CI на актуальном HEAD.

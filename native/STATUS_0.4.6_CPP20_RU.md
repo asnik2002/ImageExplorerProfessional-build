@@ -207,3 +207,10 @@ Pipeline correction:
 - C++20 concurrency no longer cancels the active build on every new commit. One active verification can finish while newer commits replace the pending run.
 
 The currently running Python baseline run #290 is expected to create the first reusable artifact with the explicit reference name. The next full C++20 run must validate artifact lookup, compilation, QtTest, CTest, EXE smoke, benchmarks, UI comparison and SHA-256. No Release Gate PASS is inferred from the workflow changes alone.
+
+
+## Этап: пакетное копирование выбранных изображений
+
+В существующей модели миниатюр уже включён ExtendedSelection; команда «Копировать фото сюда» теперь обрабатывает все выбранные элементы, а не только текущий файл. Для каждого indexed asset перед копированием сверяется mtime с записью SQLite. Файлы с устаревшей записью пропускаются. Каждый допустимый файл проходит SafeFileOps::copyVerified с проверкой целостности и запретом перезаписи. Прямо открытый файл вне каталога по-прежнему можно скопировать как одиночный.
+
+UI-тест расширен до двух разных изображений: оба выбираются одновременно, копируются в папку альбома, побайтно сравниваются с оригиналами; исходники должны остаться на месте. Проверяется итог «успешно 2 из 2». Новый этап ожидает C++20 CI.
