@@ -16,6 +16,7 @@
 #include <QItemSelectionModel>
 #include <QMessageBox>
 #include <QRegularExpression>
+#include <QStringList>
 #include <QPixmap>
 #include <QPushButton>
 #include <QAction>
