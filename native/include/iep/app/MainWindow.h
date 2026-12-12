@@ -81,6 +81,7 @@ private:
     void applyOcrResult(const OcrTaskResult& result);
     void searchOcr();
     void searchLibrary(const QString& rawQuery = QString(), bool useAlbumFilters = false);
+    void editCurrentAnnotation();
     void loadLibrary();
     void showSelectedPreview();
     void showImage(const std::filesystem::path& path);
@@ -169,6 +170,7 @@ private:
     QLabel* albumDestinationLabel_{nullptr};
     QLineEdit* albumSearchInput_{nullptr};
     QComboBox* albumCategoryCombo_{nullptr};
+    QCheckBox* albumFavoritesOnlyCheck_{nullptr};
     QComboBox* albumFormatCombo_{nullptr};
     QComboBox* albumRatingCombo_{nullptr};
     QComboBox* albumScopeCombo_{nullptr};
