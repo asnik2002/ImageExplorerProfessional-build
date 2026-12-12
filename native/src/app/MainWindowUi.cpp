@@ -666,7 +666,8 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
     auto* searchActions = new QGridLayout;
     albumSearchButton_ = new QPushButton(tr("Найти"), searchTab);
     albumSimilarButton_ = new QPushButton(tr("Похожие на текущее фото"), searchTab);
-    albumAssignCategoryButton_ = new QPushButton(tr("Назначить категорию текущему фото"), searchTab);
+    albumAssignCategoryButton_ = new QPushButton(tr("Свойства / категория текущего фото"), searchTab);
+    albumAssignCategoryButton_->setObjectName(QStringLiteral("IEPAlbumAssignCategory"));
     albumResetSearchButton_ = new QPushButton(tr("Сбросить поиск"), searchTab);
     searchActions->addWidget(albumSearchButton_, 0, 0);
     searchActions->addWidget(albumSimilarButton_, 0, 1);
