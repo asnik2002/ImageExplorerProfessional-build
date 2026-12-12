@@ -734,7 +734,7 @@ void NativeCoreTests::databaseV4MigrationAddsCategoryColumn() {
     QTemporaryDir temporary;
     QVERIFY(temporary.isValid());
     const QString dbFile = QDir(temporary.path()).filePath(QStringLiteral("legacy-v4-category.sqlite3"));
-    const std::filesystem::path dbPath(dbFile.toStdWString()));
+    const std::filesystem::path dbPath(dbFile.toStdWString());
     std::int64_t assetId = 0;
 
     {
