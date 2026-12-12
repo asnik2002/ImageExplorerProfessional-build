@@ -115,6 +115,7 @@ private slots:
     void recognitionResultsPersistAndSearch();
     void catalogSearchFiltersNameTagsAndOcr();
     void databaseV3MigrationBuildsCatalogSearchIndexes();
+    void databaseV4MigrationAddsCategoryColumn();
     void databaseV2MigrationRebuildsRecognitionFts();
     void databaseMigratesLegacyRowsWithoutDroppingData();
     void assetModelLoadsCatalogByKeysetPages();
@@ -391,7 +392,7 @@ void NativeCoreTests::databaseOpenFailureClosesConnectionAndCanRetry() {
     QVERIFY(QFile::remove(databaseFile));
     QVERIFY2(database.open(), database.lastError().c_str());
     QVERIFY(database.isOpen());
-    QCOMPARE(database.userVersion(), 4);
+    QCOMPARE(database.userVersion(), 5);
 }
 
 void NativeCoreTests::databaseCreatesAndPersistsAssets() {
@@ -401,7 +402,7 @@ void NativeCoreTests::databaseCreatesAndPersistsAssets() {
         QDir(temporary.path()).filePath(QStringLiteral("catalog.sqlite3")).toStdWString());
     Database database(dbPath);
     QVERIFY2(database.open(), database.lastError().c_str());
-    QCOMPARE(database.userVersion(), 4);
+    QCOMPARE(database.userVersion(), 5);
 
     AssetRecord asset;
     asset.pathUtf8 = "C:/Images/пример.png";
@@ -530,7 +531,7 @@ void NativeCoreTests::catalogSearchFiltersNameTagsAndOcr() {
     const QString dbFile = QDir(temporary.path()).filePath(QStringLiteral("catalog-search.sqlite3"));
     Database database(std::filesystem::path(dbFile.toStdWString()));
     QVERIFY2(database.open(), database.lastError().c_str());
-    QCOMPARE(database.userVersion(), 4);
+    QCOMPARE(database.userVersion(), 5);
 
     AssetRecord first;
     first.pathUtf8 = "C:/Проекты/Смета_Северный_объект.png";
@@ -564,6 +565,7 @@ void NativeCoreTests::catalogSearchFiltersNameTagsAndOcr() {
     annotation.favorite = true;
     annotation.rating = 4;
     annotation.colorLabel = "blue";
+    annotation.category = "document";
     annotation.tagsJson = "[\"Северный объект\",\"Проектная документация\"]";
     annotation.albumsJson = "[\"Рабочие проекты\"]";
     QVERIFY2(database.upsertAnnotation(annotation), database.lastError().c_str());
@@ -571,6 +573,7 @@ void NativeCoreTests::catalogSearchFiltersNameTagsAndOcr() {
     annotation.assetId = stored[1].id;
     annotation.favorite = false;
     annotation.rating = 2;
+    annotation.category = "photo";
     annotation.tagsJson = "[\"Архив\"]";
     annotation.albumsJson = "[]";
     QVERIFY2(database.upsertAnnotation(annotation), database.lastError().c_str());
@@ -617,6 +620,7 @@ void NativeCoreTests::catalogSearchFiltersNameTagsAndOcr() {
     query = AssetSearchQuery{};
     query.extension = ".PNG";
     query.rootUtf8 = "C:/Проекты";
+    query.category = "document";
     query.minRating = 4;
     query.favoritesOnly = true;
     query.minSizeBytes = 512;
@@ -626,6 +630,30 @@ void NativeCoreTests::catalogSearchFiltersNameTagsAndOcr() {
     results = database.searchAssets(query);
     QCOMPARE(results.size(), std::size_t(1));
     QCOMPARE(results.front().id, stored[0].id);
+
+    const auto storedAnnotation = database.getAnnotation(stored[0].id);
+    QCOMPARE(storedAnnotation.category, std::string("document"));
+    QCOMPARE(storedAnnotation.rating, 4);
+    QVERIFY(storedAnnotation.favorite);
+    const auto photoAnnotation = database.getAnnotation(stored[1].id);
+    QCOMPARE(photoAnnotation.category, std::string("photo"));
+
+    AssetSearchQuery categoryOnly;
+    categoryOnly.category = "photo";
+    const auto categoryResults = database.searchAssets(categoryOnly);
+    QCOMPARE(categoryResults.size(), std::size_t(1));
+    QCOMPARE(categoryResults.front().id, stored[1].id);
+
+    AssetSearchQuery pageQuery;
+    pageQuery.limit = 1;
+    auto firstPage = database.searchAssets(pageQuery);
+    QCOMPARE(firstPage.size(), std::size_t(1));
+    pageQuery.afterName = firstPage.front().nameUtf8;
+    pageQuery.afterPath = firstPage.front().pathUtf8;
+    pageQuery.afterId = firstPage.front().id;
+    auto secondPage = database.searchAssets(pageQuery);
+    QCOMPARE(secondPage.size(), std::size_t(1));
+    QVERIFY(secondPage.front().id != firstPage.front().id);
 
     query.extension = "../png";
     QVERIFY(database.searchAssets(query).empty());
@@ -674,6 +702,7 @@ void NativeCoreTests::databaseV3MigrationBuildsCatalogSearchIndexes() {
         "DROP TRIGGER IF EXISTS annotations_fts_au;"
         "DROP TABLE IF EXISTS asset_catalog_fts;"
         "DROP TABLE IF EXISTS annotation_fts;"
+        "ALTER TABLE asset_annotations DROP COLUMN category;"
         "PRAGMA user_version=3;";
     const int downgradeResult = sqlite3_exec(raw, downgradeSql, nullptr, nullptr, &error);
     if (error != nullptr) sqlite3_free(error);
@@ -682,7 +711,7 @@ void NativeCoreTests::databaseV3MigrationBuildsCatalogSearchIndexes() {
 
     Database migrated(dbPath);
     QVERIFY2(migrated.open(), migrated.lastError().c_str());
-    QCOMPARE(migrated.userVersion(), 4);
+    QCOMPARE(migrated.userVersion(), 5);
 
     AssetSearchQuery query;
     query.text = "legacy-catalog-marker";
@@ -699,6 +728,61 @@ void NativeCoreTests::databaseV3MigrationBuildsCatalogSearchIndexes() {
     const auto backups = QDir(temporary.path()).entryList(
         {QStringLiteral("legacy-v3-search.sqlite3.pre_cpp20_*.bak")}, QDir::Files);
     QVERIFY2(!backups.isEmpty(), "Schema v3 migration must create a backup before catalog FTS rebuild.");
+}
+
+void NativeCoreTests::databaseV4MigrationAddsCategoryColumn() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString dbFile = QDir(temporary.path()).filePath(QStringLiteral("legacy-v4-category.sqlite3"));
+    const std::filesystem::path dbPath(dbFile.toStdWString()));
+    std::int64_t assetId = 0;
+
+    {
+        Database database(dbPath);
+        QVERIFY2(database.open(), database.lastError().c_str());
+        AssetRecord asset;
+        asset.pathUtf8 = "C:/Migration/category-v4.png";
+        asset.rootUtf8 = "C:/Migration";
+        asset.nameUtf8 = "category-v4.png";
+        asset.extension = ".png";
+        asset.format = "png";
+        QVERIFY2(database.upsertAsset(asset), database.lastError().c_str());
+        const auto stored = database.listAssetsAfterId(0, 10);
+        QCOMPARE(stored.size(), std::size_t(1));
+        assetId = stored.front().id;
+
+        AssetAnnotationRecord annotation;
+        annotation.assetId = assetId;
+        annotation.favorite = true;
+        annotation.rating = 5;
+        annotation.tagsJson = "[\"legacy-tag\"]";
+        QVERIFY2(database.upsertAnnotation(annotation), database.lastError().c_str());
+        database.close();
+    }
+
+    const QByteArray dbUtf8 = dbFile.toUtf8();
+    sqlite3* raw = nullptr;
+    QCOMPARE(sqlite3_open(dbUtf8.constData(), &raw), SQLITE_OK);
+    char* error = nullptr;
+    const int downgradeResult = sqlite3_exec(raw,
+        "ALTER TABLE asset_annotations DROP COLUMN category; PRAGMA user_version=4;",
+        nullptr, nullptr, &error);
+    if (error != nullptr) sqlite3_free(error);
+    QCOMPARE(downgradeResult, SQLITE_OK);
+    sqlite3_close(raw);
+
+    Database migrated(dbPath);
+    QVERIFY2(migrated.open(), migrated.lastError().c_str());
+    QCOMPARE(migrated.userVersion(), 5);
+    const auto annotation = migrated.getAnnotation(assetId);
+    QVERIFY(annotation.favorite);
+    QCOMPARE(annotation.rating, 5);
+    QCOMPARE(annotation.category, std::string());
+    QCOMPARE(annotation.tagsJson, std::string("[\"legacy-tag\"]"));
+
+    const auto backups = QDir(temporary.path()).entryList(
+        {QStringLiteral("legacy-v4-category.sqlite3.pre_cpp20_*.bak")}, QDir::Files);
+    QVERIFY2(!backups.isEmpty(), "Schema v4 migration must create a backup before adding category.");
 }
 
 void NativeCoreTests::databaseV2MigrationRebuildsRecognitionFts() {
@@ -742,7 +826,7 @@ void NativeCoreTests::databaseV2MigrationRebuildsRecognitionFts() {
 
     Database migrated(dbPath);
     QVERIFY2(migrated.open(), migrated.lastError().c_str());
-    QCOMPARE(migrated.userVersion(), 4);
+    QCOMPARE(migrated.userVersion(), 5);
     const auto results = migrated.searchRecognition("sentinel");
     QCOMPARE(results.size(), std::size_t(1));
     QCOMPARE(results.front().nameUtf8, std::string("legacy.png"));
@@ -772,7 +856,7 @@ void NativeCoreTests::databaseMigratesLegacyRowsWithoutDroppingData() {
 
     Database database(std::filesystem::path(dbPath.toStdWString()));
     QVERIFY2(database.open(), database.lastError().c_str());
-    QCOMPARE(database.userVersion(), 4);
+    QCOMPARE(database.userVersion(), 5);
     QCOMPARE(database.assetCount(), std::int64_t(1));
     const auto rows = database.listAssets();
     QCOMPARE(rows.size(), std::size_t(1));
