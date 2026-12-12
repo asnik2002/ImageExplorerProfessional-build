@@ -68,6 +68,11 @@ bool validParent(const std::filesystem::path& destination) {
            std::filesystem::is_directory(parent, error) && !error &&
            !containsReparsePoint(parent);
 }
+bool validDestinationLeaf(const std::filesystem::path& destination) {
+    const auto leaf = destination.filename();
+    return !leaf.empty() && leaf != std::filesystem::path(".") &&
+           leaf != std::filesystem::path("..");
+}
 bool destinationOccupied(const std::filesystem::path& destination, std::error_code& error) {
     const auto status = std::filesystem::symlink_status(destination, error);
     if (error == std::errc::no_such_file_or_directory) {
@@ -117,18 +122,22 @@ FileOperationResult SafeFileOps::copyVerified(
         !std::filesystem::is_regular_file(sourceStatus)) {
         return {false, "Source must be a regular, non-symbolic-link file."};
     }
+    if (!validDestinationLeaf(destination)) {
+        return {false, "Destination must include a valid file name."};
+    }
     if (destinationOccupied(destination, error) || error) {
         return {false, "Destination already exists or cannot be checked; no overwrite was performed."};
     }
     if (!validParent(destination)) {
-        return {false, "Destination parent directory does not exist."};
+        return {false, "Destination parent directory does not exist or contains a reparse point."};
     }
 
     const auto sourceCanonical = std::filesystem::weakly_canonical(source, error);
     if (error) return {false, "Cannot canonicalize source path."};
-    const auto destinationCanonical = std::filesystem::weakly_canonical(destination.parent_path(), error) /
-                                      destination.filename();
-    if (error || sourceCanonical == destinationCanonical) {
+    const auto destinationParentCanonical = std::filesystem::weakly_canonical(destination.parent_path(), error);
+    if (error) return {false, "Cannot canonicalize destination parent directory."};
+    const auto destinationCanonical = destinationParentCanonical / destination.filename();
+    if (sourceCanonical == destinationCanonical) {
         return {false, "Source and destination must be different files."};
     }
 
@@ -197,6 +206,27 @@ FileOperationResult SafeFileOps::copyVerified(
         cleanupTemporary();
         return {false, "Source path or destination directory changed before final commit."};
     }
+    const auto destinationParentBeforeCommit = std::filesystem::weakly_canonical(destination.parent_path(), error);
+    if (error || destinationParentBeforeCommit != destinationParentCanonical) {
+        cleanupTemporary();
+        return {false, "Destination parent directory identity changed before final commit."};
+    }
+
+    // Re-hash the source immediately before committing. Size/mtime checks alone
+    // cannot detect a same-size replacement whose timestamp was preserved.
+    bool sourceHashBeforeCommitOk = false;
+    const QByteArray sourceHashBeforeCommit = fileHash(toQString(source), &sourceHashBeforeCommitOk);
+    if (!sourceHashBeforeCommitOk || sourceHashBeforeCommit != sourceHash) {
+        cleanupTemporary();
+        return {false, "Source content changed after verification; destination was not committed."};
+    }
+
+    const auto temporaryStatus = std::filesystem::symlink_status(temporary, error);
+    if (error || std::filesystem::is_symlink(temporaryStatus) ||
+        isReparsePoint(temporary) || !std::filesystem::is_regular_file(temporaryStatus)) {
+        cleanupTemporary();
+        return {false, "Temporary copy is no longer a regular file; destination was not committed."};
+    }
 
     if (!renameNoReplace(temporary, destination, error)) {
         const auto commitError = error;
@@ -212,10 +242,17 @@ FileOperationResult SafeFileOps::writeNewAtomically(
     const QByteArray& contents
 ) {
     std::error_code error;
+    if (!validDestinationLeaf(destination)) {
+        return {false, "Destination must include a valid file name."};
+    }
     if (destinationOccupied(destination, error) || error) {
         return {false, "Destination already exists or cannot be checked; no overwrite was performed."};
     }
-    if (!validParent(destination)) return {false, "Destination parent directory does not exist."};
+    if (!validParent(destination)) {
+        return {false, "Destination parent directory does not exist or contains a reparse point."};
+    }
+    const auto destinationParentCanonical = std::filesystem::weakly_canonical(destination.parent_path(), error);
+    if (error) return {false, "Cannot canonicalize destination parent directory."};
 
     const auto temporary = temporaryPath(destination, L".iep-write-");
     QSaveFile file(toQString(temporary));
@@ -227,6 +264,30 @@ FileOperationResult SafeFileOps::writeNewAtomically(
         return {false, message};
     }
     if (!file.commit()) return {false, utf8(file.errorString())};
+
+    const auto cleanupTemporary = [&temporary]() {
+        std::error_code cleanupError;
+        std::filesystem::remove(temporary, cleanupError);
+    };
+    const QByteArray expectedHash = QCryptographicHash::hash(contents, QCryptographicHash::Sha256);
+    bool temporaryHashOk = false;
+    const QByteArray actualHash = fileHash(toQString(temporary), &temporaryHashOk);
+    if (!temporaryHashOk || actualHash != expectedHash) {
+        cleanupTemporary();
+        return {false, "Temporary file SHA-256 verification failed; destination was not committed."};
+    }
+
+    const auto destinationParentBeforeCommit = std::filesystem::weakly_canonical(destination.parent_path(), error);
+    if (error || destinationParentBeforeCommit != destinationParentCanonical || !validParent(destination)) {
+        cleanupTemporary();
+        return {false, "Destination parent directory changed before final commit."};
+    }
+    const auto temporaryStatus = std::filesystem::symlink_status(temporary, error);
+    if (error || std::filesystem::is_symlink(temporaryStatus) ||
+        isReparsePoint(temporary) || !std::filesystem::is_regular_file(temporaryStatus)) {
+        cleanupTemporary();
+        return {false, "Temporary write is no longer a regular file; destination was not committed."};
+    }
 
     if (!renameNoReplace(temporary, destination, error)) {
         const auto commitError = error;
