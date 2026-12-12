@@ -2,6 +2,7 @@
 #include "iep/app/AssetListModel.h"
 #include "iep/core/FileScanner.h"
 #include "iep/core/ImageDecoder.h"
+#include "iep/core/ImageMetadataReader.h"
 #include "iep/core/PreviewAdjustments.h"
 #include "iep/core/PreviewCache.h"
 #include "iep/core/OcrEngine.h"
@@ -13,6 +14,8 @@
 #include <QFile>
 #include <QImage>
 #include <QImageReader>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QColor>
 #include <QRegularExpression>
 #include <QIcon>
@@ -112,6 +115,7 @@ private slots:
     void scannerHonorsCancellation();
     void sqliteFts5FeatureIsAvailable();
     void databaseCreatesAndPersistsAssets();
+    void imageMetadataReaderExtractsExifIptcXmp();
     void databaseAssetLocationUpdatePreservesMetadataAndSearchIndexes();
     void databaseOpenFailureClosesConnectionAndCanRetry();
     void databaseBatchUpsertIsAtomic();
@@ -519,6 +523,16 @@ void NativeCoreTests::databaseAssetLocationUpdatePreservesMetadataAndSearchIndex
     QCOMPARE(QString::fromStdString(moved->sha256), QStringLiteral("verified-sha"));
     QCOMPARE(QString::fromStdString(moved->metadataJson), QStringLiteral("{\"camera\":\"fixture\"}"));
 
+    const std::string extractedMetadata =
+        R"({"source":"WIC","groups":{"EXIF":{"make":"OpenAI Test Camera"}},"itemCount":1,"truncated":false})";
+    QVERIFY2(database.updateAssetMetadata(assetId, moved->mtimeNs, extractedMetadata),
+             database.lastError().c_str());
+    const auto metadataUpdated = database.assetById(assetId);
+    QVERIFY(metadataUpdated.has_value());
+    QCOMPARE(QString::fromStdString(metadataUpdated->metadataJson),
+             QString::fromStdString(extractedMetadata));
+    QVERIFY(!database.updateAssetMetadata(assetId, moved->mtimeNs + 1, "{}"));
+
     const auto preservedAnnotation = database.annotationForAsset(assetId);
     QVERIFY(preservedAnnotation.has_value());
     QVERIFY(preservedAnnotation->favorite);
@@ -550,6 +564,45 @@ void NativeCoreTests::databaseAssetLocationUpdatePreservesMetadataAndSearchIndex
     QVERIFY(afterConflict.has_value());
     QCOMPARE(QString::fromStdString(afterConflict->pathUtf8),
              QStringLiteral("C:/albums/renamed-image.png"));
+}
+
+void NativeCoreTests::imageMetadataReaderExtractsExifIptcXmp() {
+#ifdef _WIN32
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString imagePath = temporary.filePath(QStringLiteral("wic-metadata-fixture.jpg"));
+    const QByteArray jpeg = QByteArray::fromBase64(QByteArrayLiteral("/9j/4QINaHR0cDovL25zLmFkb2JlLmNvbS94YXAvMS4wLwA8P3hwYWNrZXQgYmVnaW49Iu+7vyIgaWQ9Ilc1TTBNcENlaGlIenJlU3pOVGN6a2M5ZCI/Pjx4OnhtcG1ldGEgeG1sbnM6eD0iYWRvYmU6bnM6bWV0YS8iPjxyZGY6UkRGIHhtbG5zOnJkZj0iaHR0cDovL3d3dy53My5vcmcvMTk5OS8wMi8yMi1yZGYtc3ludGF4LW5zIyI+PHJkZjpEZXNjcmlwdGlvbiByZGY6YWJvdXQ9IiIgeG1sbnM6ZGM9Imh0dHA6Ly9wdXJsLm9yZy9kYy9lbGVtZW50cy8xLjEvIj48ZGM6dGl0bGU+PHJkZjpBbHQ+PHJkZjpsaSB4bWw6bGFuZz0ieC1kZWZhdWx0Ij5NZXRhZGF0YSBUZXN0IFRpdGxlPC9yZGY6bGk+PC9yZGY6QWx0PjwvZGM6dGl0bGU+PGRjOmRlc2NyaXB0aW9uPjxyZGY6QWx0PjxyZGY6bGkgeG1sOmxhbmc9IngtZGVmYXVsdCI+WE1QIGRlc2NyaXB0aW9uIHRlc3Q8L3JkZjpsaT48L3JkZjpBbHQ+PC9kYzpkZXNjcmlwdGlvbj48L3JkZjpEZXNjcmlwdGlvbj48L3JkZjpSREY+PC94OnhtcG1ldGE+PD94cGFja2V0IGVuZD0idyI/Pv/tAEZQaG90b3Nob3AgMy4wADhCSU0EBAAAAAAAKhwCeAARSVBUQyBDYXB0aW9uIFRlc3QcAhkAD2ZpeHR1cmUta2V5d29yZP/gABBKRklGAAEBAAABAAEAAP/hAI5FeGlmAABNTQAqAAAACAAGAQ8AAgAAABMAAABWARAAAgAAAAgAAABqgpoAAwAAAAIAAQB9gp0AAwAAAAIAHAAKiCcAAwAAAAEAyAAAkAMAAgAAABQAAAByAAAAAE9wZW5BSSBUZXN0IENhbWVyYQAATW9kZWwgWAAyMDI2OjEyOjEyIDEyOjM0OjU2AP/bAEMAAwICAwICAwMDAwQDAwQFCAUFBAQFCgcHBggMCgwMCwoLCw0OEhANDhEOCwsQFhARExQVFRUMDxcYFhQYEhQVFP/bAEMBAwQEBQQFCQUFCRQNCw0UFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFP/AABEIAAgACAMBIgACEQEDEQH/xAAfAAABBQEBAQEBAQAAAAAAAAAAAQIDBAUGBwgJCgv/xAC1EAACAQMDAgQDBQUEBAAAAX0BAgMABBEFEiExQQYTUWEHInEUMoGRoQgjQrHBFVLR8CQzYnKCCQoWFxgZGiUmJygpKjQ1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4eLj5OXm5+jp6vHy8/T19vf4+fr/xAAfAQADAQEBAQEBAQEBAAAAAAAAAQIDBAUGBwgJCgv/xAC1EQACAQIEBAMEBwUEBAABAncAAQIDEQQFITEGEkFRB2FxEyIygQgUQpGhscEJIzNS8BVictEKFiQ04SXxFxgZGiYnKCkqNTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqCg4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2dri4+Tl5ufo6ery8/T19vf4+fr/2gAMAwEAAhEDEQA/APFKKKK/Nz++z//Z"));
+    QVERIFY(!jpeg.isEmpty());
+    QFile image(imagePath);
+    QVERIFY(image.open(QIODevice::WriteOnly));
+    QCOMPARE(image.write(jpeg), qint64(jpeg.size()));
+    image.close();
+
+    const std::string json = ImageMetadataReader::readJson(
+        std::filesystem::path(imagePath.toStdWString()));
+    const QJsonDocument document = QJsonDocument::fromJson(QByteArray::fromStdString(json));
+    QVERIFY2(document.isObject(), qPrintable(QString::fromStdString(json)));
+    const QJsonObject root = document.object();
+    QCOMPARE(root.value(QStringLiteral("source")).toString(),
+             QStringLiteral("Windows Imaging Component"));
+    const QJsonObject groups = root.value(QStringLiteral("groups")).toObject();
+    const auto containsValue = [](const QJsonObject& group, const QString& needle) {
+        for (auto it = group.constBegin(); it != group.constEnd(); ++it) {
+            if (it.value().toString().contains(needle, Qt::CaseInsensitive)) return true;
+        }
+        return false;
+    };
+    QVERIFY2(containsValue(groups.value(QStringLiteral("EXIF")).toObject(),
+                           QStringLiteral("OpenAI Test Camera")), qPrintable(QString::fromStdString(json)));
+    QVERIFY2(containsValue(groups.value(QStringLiteral("IPTC")).toObject(),
+                           QStringLiteral("IPTC Caption Test")), qPrintable(QString::fromStdString(json)));
+    QVERIFY2(containsValue(groups.value(QStringLiteral("XMP")).toObject(),
+                           QStringLiteral("Metadata Test Title")), qPrintable(QString::fromStdString(json)));
+    QVERIFY(root.value(QStringLiteral("itemCount")).toInt() >= 3);
+    QVERIFY(!root.value(QStringLiteral("truncated")).toBool());
+#else
+    QSKIP("WIC metadata reader is available on Windows only.");
+#endif
 }
 
 void NativeCoreTests::databaseBatchUpsertIsAtomic() {

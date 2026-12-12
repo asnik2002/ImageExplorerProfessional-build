@@ -116,3 +116,13 @@
 ## Windows file-handle behaviour during move
 
 Windows may deny deletion while another process still holds the source file without delete sharing. This is treated as a safe partial move: SQLite remains pointed at the verified destination, the source is not forcibly removed, and the UI reloads to reflect the committed database path. The user can close the process holding the source and retry cleanup later.
+
+
+## Metadata reader coverage and limits (P0-04)
+
+- Uses Windows Imaging Component; actual tag availability depends on the image container and installed WIC codec.
+- WIC provides EXIF/IPTC/XMP metadata query support for common JPEG/TIFF containers; other formats may expose only their format-specific metadata or none.
+- RAW vendor-specific MakerNotes may be absent, opaque or codec-dependent. No claim of complete proprietary RAW metadata support is made.
+- Metadata is read-only in this stage. Editing, writing tags back into image files and conflict-safe metadata export remain future work.
+- Metadata extraction is bounded by explicit item/depth/size limits to prevent oversized or deeply nested metadata from consuming unbounded memory.
+- Scan-time performance impact and real-world coverage across the user's image corpus must be measured before enabling a final release gate.

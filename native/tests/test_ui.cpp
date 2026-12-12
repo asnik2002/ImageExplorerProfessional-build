@@ -162,6 +162,7 @@ private slots:
             modified.time_since_epoch()).count();
         asset.width = 320;
         asset.height = 180;
+        asset.metadataJson = R"({"source":"WIC","groups":{"EXIF":{"/app1/ifd/{ushort=271}":"OpenAI Test Camera"}},"itemCount":1,"truncated":false})";
         asset.frames = 1;
         asset.bitDepth = 24;
         QVERIFY2(seed.upsertAsset(asset), seed.lastError().c_str());
@@ -209,6 +210,7 @@ private slots:
             window.resize(1500, 950);
             window.show();
             auto* list = window.findChild<QListView*>(QStringLiteral("IEPThumbnailList"));
+            auto* metadataTree = window.findChild<QTreeWidget*>(QStringLiteral("IEPMetadataTree"));
             auto* copyButton = window.findChild<QPushButton*>(QStringLiteral("IEPAlbumCopyButton"));
             auto* moveButton = window.findChild<QPushButton*>(QStringLiteral("IEPAlbumMoveButton"));
             auto* categoryCombo = window.findChild<QComboBox*>(QStringLiteral("IEPAlbumCategoryFilter"));
@@ -217,13 +219,17 @@ private slots:
             auto* ratingEdit = window.findChild<QComboBox*>(QStringLiteral("IEPAlbumRatingEdit"));
             auto* saveAnnotationButton = window.findChild<QPushButton*>(QStringLiteral("IEPAlbumSaveAnnotation"));
             auto* applyAnnotationsButton = window.findChild<QPushButton*>(QStringLiteral("IEPAlbumApplyAnnotations"));
-            QVERIFY(list && copyButton && moveButton && categoryCombo && categoryButton &&
+            QVERIFY(list && metadataTree && copyButton && moveButton && categoryCombo && categoryButton &&
                     favoriteCheck && ratingEdit && saveAnnotationButton && applyAnnotationsButton);
             QCOMPARE(categoryButton->text(), QStringLiteral("Назначить категорию выделенным фото"));
             QTRY_COMPARE_WITH_TIMEOUT(list->model()->rowCount(), 2, 5000);
             const QModelIndex firstIndex = list->model()->index(0, 0);
             const QModelIndex secondIndex = list->model()->index(1, 0);
             list->setCurrentIndex(firstIndex);
+            QTRY_VERIFY_WITH_TIMEOUT(metadataTree->topLevelItemCount() >= 1, 5000);
+            QCOMPARE(metadataTree->topLevelItem(0)->text(0), QStringLiteral("EXIF"));
+            QCOMPARE(metadataTree->topLevelItem(0)->childCount(), 1);
+            QCOMPARE(metadataTree->topLevelItem(0)->child(0)->text(1), QStringLiteral("OpenAI Test Camera"));
             list->selectionModel()->select(firstIndex,
                 QItemSelectionModel::Select | QItemSelectionModel::Rows);
             list->selectionModel()->select(secondIndex,

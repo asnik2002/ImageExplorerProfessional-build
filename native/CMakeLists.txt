@@ -31,6 +31,7 @@ find_package(Leptonica REQUIRED)
 add_library(iep_core
     src/core/FileScanner.cpp
     src/core/ImageDecoder.cpp
+    src/core/ImageMetadataReader.cpp
     src/core/Database.cpp
     src/core/SafeFileOps.cpp
     src/core/SessionJournal.cpp
@@ -40,6 +41,10 @@ add_library(iep_core
 )
 target_include_directories(iep_core PUBLIC include ${Tesseract_INCLUDE_DIRS} ${Leptonica_INCLUDE_DIRS})
 target_link_libraries(iep_core PUBLIC Qt6::Core Qt6::Gui unofficial::sqlite3::sqlite3 Tesseract::libtesseract ${Leptonica_LIBRARIES})
+if(WIN32)
+    # Native EXIF/IPTC/XMP access through the Windows Imaging Component.
+    target_link_libraries(iep_core PUBLIC windowscodecs ole32 propsys)
+endif()
 target_compile_definitions(iep_core PUBLIC IEP_VERSION="0.4.6" QT_NO_CAST_FROM_ASCII QT_NO_CAST_TO_ASCII)
 
 if(MSVC)

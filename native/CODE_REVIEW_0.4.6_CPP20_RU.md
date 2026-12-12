@@ -213,3 +213,14 @@ Destination collisions are never overwritten. Added core tests for hash-gated de
 ### CI #198 — review of the first move integration test
 
 The Release build and link succeeded. The UI integration test initially failed at source deletion because the test itself kept two source files open through QFile handles; Windows correctly denied deletion while those handles remained open. The fixture now closes its read handles before exercising move. The UI also now reloads whenever SQLite has changed, including the safe partial case where the destination is committed but the source cannot be deleted. This avoids displaying a stale source path. A follow-up Release Gate is required.
+
+
+## P0-04 — native EXIF/IPTC/XMP metadata reading
+
+Added a Windows Imaging Component (WIC) metadata reader. It uses the native WIC query-reader interface and recursively traverses nested metadata blocks; no external metadata DLL or GPL library was added. Metadata is stored as bounded JSON in the existing SQLite metadata_json column and displayed in the existing metadata tree. New scans extract metadata in the scan worker; older rows are read lazily and persisted only if the file modification timestamp still matches the indexed timestamp.
+
+Safety limits: maximum nesting depth 8, 4,096 metadata items, 1 MiB aggregate text, 8 KiB per value and 64 KiB per binary value. Binary XMP is decoded as text when it is a recognizable XMP packet; IPTC binary values are retained as bounded Latin-1 text. Common camera, exposure, ISO, focal length, IPTC caption/keywords and XMP title/description/creator tags receive readable labels; the original WIC query path remains available in the tooltip.
+
+Added a synthetic JPEG fixture containing EXIF camera data, an IPTC caption and an XMP title, plus an SQLite mtime-guarded metadata persistence test and a UI tree assertion. Metadata editing is not implemented by this stage; this is a read-only extraction/display stage.
+
+**Verification:** Windows Release Gate is pending. Scan-time overhead and coverage across installed RAW codecs still require measurement.

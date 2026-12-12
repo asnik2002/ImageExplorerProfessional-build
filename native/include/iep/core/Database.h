@@ -72,6 +72,9 @@ public:
     [[nodiscard]] bool upsertAsset(const AssetRecord& asset);
     [[nodiscard]] bool upsertAssets(const std::vector<AssetRecord>& assets);
     [[nodiscard]] std::optional<AssetRecord> assetById(std::int64_t assetId);
+    [[nodiscard]] bool updateAssetMetadata(std::int64_t assetId,
+                                           std::int64_t expectedMtimeNs,
+                                           const std::string& metadataJson);
     [[nodiscard]] bool updateAssetLocation(std::int64_t assetId,
                                            const std::string& expectedOldPathUtf8,
                                            const std::string& newPathUtf8,

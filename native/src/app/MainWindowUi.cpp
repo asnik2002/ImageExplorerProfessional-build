@@ -1,4 +1,5 @@
 #include "iep/app/MainWindow.h"
+#include "iep/core/ImageMetadataReader.h"
 
 #include <QAbstractItemView>
 #include <QAction>
@@ -16,6 +17,8 @@
 #include <QGroupBox>
 #include <QGuiApplication>
 #include <QHeaderView>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QHash>
 #include <QDir>
 #include <QList>
@@ -58,6 +61,8 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
+#include <chrono>
+#include <system_error>
 #include <functional>
 #include <utility>
 
@@ -1590,10 +1595,105 @@ void MainWindow::updatePropertiesPanel() {
         addProperty(tr("Размер предпросмотра"), QStringLiteral("%1 × %2 px").arg(currentPreview_.width()).arg(currentPreview_.height()));
         addProperty(tr("Пикселей в предпросмотре"), QString::number(static_cast<qint64>(currentPreview_.width()) * currentPreview_.height()));
     }
-    auto* metadata = new QTreeWidgetItem(metadataTree_, QStringList{tr("EXIF"), tr("Временная заглушка — чтение метаданных будет перенесено.")});
-    metadata->setExpanded(true);
-    new QTreeWidgetItem(metadata, QStringList{tr("IPTC"), tr("Ожидает переноса")});
-    new QTreeWidgetItem(metadata, QStringList{tr("XMP"), tr("Ожидает переноса")});
+    metadataTree_->setToolTip(tr("EXIF/IPTC/XMP читаются через Windows Imaging Component. Набор тегов зависит от формата файла и установленного WIC-кодека."));
+    std::string metadataJson;
+    std::int64_t indexedMtimeNs = 0;
+    if (currentAssetId_ > 0 && database_) {
+        const auto indexed = database_->assetById(currentAssetId_);
+        if (indexed) {
+            metadataJson = indexed->metadataJson;
+            indexedMtimeNs = indexed->mtimeNs;
+        }
+    }
+    if (metadataJson.empty() || metadataJson == "{}") {
+        metadataJson = iep::core::ImageMetadataReader::readJson(currentAssetPath_);
+        if (currentAssetId_ > 0 && database_ && !metadataJson.empty()) {
+            std::error_code mtimeError;
+            const auto currentMtime = std::filesystem::last_write_time(currentAssetPath_, mtimeError);
+            if (!mtimeError) {
+                const auto currentMtimeNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    currentMtime.time_since_epoch()).count();
+                if (currentMtimeNs == indexedMtimeNs)
+                    (void)database_->updateAssetMetadata(currentAssetId_, indexedMtimeNs, metadataJson);
+            }
+        }
+    }
+
+    const QJsonDocument metadataDocument = QJsonDocument::fromJson(QByteArray::fromStdString(metadataJson));
+    const QJsonObject root = metadataDocument.isObject() ? metadataDocument.object() : QJsonObject{};
+    const QJsonObject groups = root.value(QStringLiteral("groups")).toObject();
+    const bool english = settings_.value(QStringLiteral("language"), QStringLiteral("ru")).toString()
+                             .compare(QStringLiteral("en"), Qt::CaseInsensitive) == 0;
+    const auto groupTitle = [english](const QString& group) {
+        if (group == QStringLiteral("EXIF")) return QStringLiteral("EXIF");
+        if (group == QStringLiteral("IPTC")) return QStringLiteral("IPTC");
+        if (group == QStringLiteral("XMP")) return QStringLiteral("XMP");
+        return english ? QStringLiteral("Other") : QStringLiteral("Другие");
+    };
+    const auto displayTag = [english](const QString& key) {
+        const auto has = [&key](const QString& token) { return key.contains(token, Qt::CaseInsensitive); };
+        if (has(QStringLiteral("{ushort=271}"))) return english ? QStringLiteral("Camera manufacturer") : QStringLiteral("Производитель камеры");
+        if (has(QStringLiteral("{ushort=272}"))) return english ? QStringLiteral("Camera model") : QStringLiteral("Модель камеры");
+        if (has(QStringLiteral("{ushort=274}"))) return english ? QStringLiteral("Orientation") : QStringLiteral("Ориентация");
+        if (has(QStringLiteral("{ushort=306}"))) return english ? QStringLiteral("Date/time") : QStringLiteral("Дата и время");
+        if (has(QStringLiteral("{ushort=36867}"))) return english ? QStringLiteral("Original capture time") : QStringLiteral("Дата съёмки");
+        if (has(QStringLiteral("{ushort=33434}"))) return english ? QStringLiteral("Exposure time") : QStringLiteral("Выдержка");
+        if (has(QStringLiteral("{ushort=33437}"))) return english ? QStringLiteral("F-number") : QStringLiteral("Диафрагма");
+        if (has(QStringLiteral("{ushort=34855}"))) return QStringLiteral("ISO");
+        if (has(QStringLiteral("{ushort=37386}"))) return english ? QStringLiteral("Focal length") : QStringLiteral("Фокусное расстояние");
+        if (has(QStringLiteral("Caption-Abstract"))) return english ? QStringLiteral("IPTC caption") : QStringLiteral("Описание IPTC");
+        if (has(QStringLiteral("Keywords"))) return english ? QStringLiteral("IPTC keywords") : QStringLiteral("Ключевые слова IPTC");
+        if (has(QStringLiteral("By-line"))) return english ? QStringLiteral("IPTC author") : QStringLiteral("Автор IPTC");
+        if (has(QStringLiteral("dc:title"))) return english ? QStringLiteral("XMP title") : QStringLiteral("Название XMP");
+        if (has(QStringLiteral("dc:description"))) return english ? QStringLiteral("XMP description") : QStringLiteral("Описание XMP");
+        if (has(QStringLiteral("dc:creator"))) return english ? QStringLiteral("XMP creator") : QStringLiteral("Автор XMP");
+        if (has(QStringLiteral("xmp:Rating"))) return english ? QStringLiteral("XMP rating") : QStringLiteral("Рейтинг XMP");
+        return key;
+    };
+
+    int displayedItems = 0;
+    const QStringList orderedGroups{QStringLiteral("EXIF"), QStringLiteral("IPTC"),
+                                    QStringLiteral("XMP"), QStringLiteral("Other")};
+    for (const QString& groupName : orderedGroups) {
+        const QJsonObject group = groups.value(groupName).toObject();
+        if (group.isEmpty()) continue;
+        auto* groupItem = new QTreeWidgetItem(metadataTree_,
+            QStringList{groupTitle(groupName), QString::number(group.size())});
+        groupItem->setExpanded(true);
+        for (auto it = group.constBegin(); it != group.constEnd(); ++it) {
+            const QString value = it.value().toString();
+            auto* tagItem = new QTreeWidgetItem(groupItem, QStringList{displayTag(it.key()), value});
+            tagItem->setToolTip(0, it.key());
+            tagItem->setToolTip(1, value);
+            ++displayedItems;
+        }
+    }
+    for (auto it = groups.constBegin(); it != groups.constEnd(); ++it) {
+        if (orderedGroups.contains(it.key())) continue;
+        const QJsonObject group = it.value().toObject();
+        if (group.isEmpty()) continue;
+        auto* groupItem = new QTreeWidgetItem(metadataTree_,
+            QStringList{groupTitle(it.key()), QString::number(group.size())});
+        groupItem->setExpanded(true);
+        for (auto tag = group.constBegin(); tag != group.constEnd(); ++tag) {
+            const QString value = tag.value().toString();
+            auto* tagItem = new QTreeWidgetItem(groupItem, QStringList{displayTag(tag.key()), value});
+            tagItem->setToolTip(0, tag.key());
+            tagItem->setToolTip(1, value);
+            ++displayedItems;
+        }
+    }
+    if (displayedItems == 0) {
+        const QString message = english ? QStringLiteral("No supported metadata found")
+                                        : QStringLiteral("Поддерживаемые метаданные не найдены");
+        new QTreeWidgetItem(metadataTree_, QStringList{message, QString()});
+    }
+    if (root.value(QStringLiteral("truncated")).toBool()) {
+        const QString message = english ? QStringLiteral("Metadata was truncated by the safety limit")
+                                        : QStringLiteral("Метаданные сокращены по защитному ограничению");
+        new QTreeWidgetItem(metadataTree_, QStringList{message, QString()});
+    }
+    metadataTree_->expandAll();
 }
 
 void MainWindow::addLibraryRoot(const QString& path) {

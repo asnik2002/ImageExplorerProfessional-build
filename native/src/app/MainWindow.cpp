@@ -1,5 +1,6 @@
 #include "iep/app/MainWindow.h"
 #include "iep/core/SafeFileOps.h"
+#include "iep/core/ImageMetadataReader.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -201,6 +202,7 @@ void MainWindow::chooseFolderAndScan() {
             if (error) return false;
             asset.size = static_cast<std::int64_t>(size);
             asset.mtimeNs = modifiedNs(path);
+            asset.metadataJson = iep::core::ImageMetadataReader::readJson(path);
             asset.width = info.width;
             asset.height = info.height;
             pendingAssets.push_back(std::move(asset));

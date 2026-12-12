@@ -956,6 +956,40 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
     return assets;
 }
 
+bool Database::updateAssetMetadata(std::int64_t assetId,
+                                   std::int64_t expectedMtimeNs,
+                                   const std::string& metadataJson) {
+    std::scoped_lock lock(mutex_);
+    if (db_ == nullptr) { setError("Database is not open."); return false; }
+    lastError_.clear();
+    if (assetId <= 0 || metadataJson.empty() || metadataJson.size() > 1024 * 1024 ||
+        metadataJson.find('\0') != std::string::npos) {
+        setError("Metadata update contains an invalid asset id or payload size.");
+        return false;
+    }
+    sqlite3_stmt* statement = nullptr;
+    const char* sql = "UPDATE assets SET metadata_json=? WHERE id=? AND mtime_ns=? AND status='ok';";
+    if (sqlite3_prepare_v2(db_, sql, -1, &statement, nullptr) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_));
+        return false;
+    }
+    const bool bound =
+        sqlite3_bind_text(statement, 1, metadataJson.c_str(),
+                          static_cast<int>(metadataJson.size()), SQLITE_TRANSIENT) == SQLITE_OK &&
+        sqlite3_bind_int64(statement, 2, assetId) == SQLITE_OK &&
+        sqlite3_bind_int64(statement, 3, expectedMtimeNs) == SQLITE_OK;
+    const bool stepped = bound && sqlite3_step(statement) == SQLITE_DONE;
+    if (!stepped) setError(sqlite3_errmsg(db_));
+    const int changedRows = stepped ? sqlite3_changes(db_) : 0;
+    sqlite3_finalize(statement);
+    if (!stepped || changedRows != 1) {
+        if (stepped) setError("Asset changed or disappeared before metadata could be stored.");
+        return false;
+    }
+    lastError_.clear();
+    return true;
+}
+
 std::optional<AssetRecord> Database::assetById(std::int64_t assetId) {
     std::scoped_lock lock(mutex_);
     if (db_ == nullptr) { setError("Database is not open."); return std::nullopt; }
