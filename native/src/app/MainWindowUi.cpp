@@ -420,7 +420,7 @@ void MainWindow::buildUi() {
     updateThumbPositionButton();
     // Keep the original properties-dock target; the dock's own minimum size
     // and platform style determine its final visible width.
-    if (infoDock_) resizeDocks({infoDock_}, {136}, Qt::Horizontal);
+    if (infoDock_) resizeDocks({infoDock_}, {desiredPropertiesWidth}, Qt::Horizontal);
     applyThumbnailSettings();
     applyTheme(savedTheme);
 
@@ -871,7 +871,7 @@ void MainWindow::buildDockPanels() {
     recognitionDock_->setWidget(recognitionTree_);
     addDockWidget(Qt::RightDockWidgetArea, recognitionDock_);
     recognitionDock_->hide();
-    resizeDocks({infoDock_}, {desiredPropertiesWidth}, Qt::Horizontal);
+
     ocrText_ = new QPlainTextEdit(this);
     ocrText_->setObjectName(QStringLiteral("IEPOcrText"));
     ocrText_->setReadOnly(true);
