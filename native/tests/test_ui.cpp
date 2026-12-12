@@ -13,6 +13,7 @@
 #include <QListView>
 #include <QMenuBar>
 #include <QSlider>
+#include <QSplitter>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QToolBar>
@@ -52,9 +53,13 @@ private slots:
         QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPMetadataTree")));
         auto* ocrAction = window.findChild<QAction*>(QStringLiteral("IEPToolbarOcr"));
         auto* infoDock = window.findChild<QDockWidget*>(QStringLiteral("IEPInfoDock"));
+        auto* mainSplitter = window.findChild<QSplitter*>(QStringLiteral("IEPMainSplitter"));
+        auto* leftWorkspace = window.findChild<QWidget*>(QStringLiteral("IEPLeftWorkspace"));
         auto* destinationLabel = window.findChild<QLabel*>(QStringLiteral("IEPAlbumDestinationLabel"));
         QVERIFY(ocrAction && ocrAction->isEnabled());
-        QVERIFY(infoDock && infoDock->width() <= 145);
+        QVERIFY(mainSplitter && leftWorkspace);
+        QVERIFY(leftWorkspace->width() >= 228 && leftWorkspace->width() <= 240);
+        QVERIFY(infoDock && infoDock->width() >= 120 && infoDock->width() <= 135);
         QVERIFY(destinationLabel && destinationLabel->text().contains(QChar(u'\\')));
         QVERIFY(window.statusBar()->currentMessage().isEmpty());
         QCOMPARE(window.findChild<QLabel*>(QStringLiteral("IEPStatusLabel"))->text(), QStringLiteral("Готово"));
