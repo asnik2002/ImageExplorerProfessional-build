@@ -103,6 +103,10 @@ void setTreeColumns(QTreeWidget* tree, const QStringList& headers) {
 } // namespace
 
 void MainWindow::buildUi() {
+    const int screenWidth = QGuiApplication::primaryScreen()
+        ? QGuiApplication::primaryScreen()->geometry().width() : 1280;
+    const int desiredLibraryWidth = screenWidth >= 1500 ? 232 : 220;
+    const int desiredPropertiesWidth = screenWidth >= 1500 ? 127 : 122;
     setWindowTitle(tr("Image Explorer Professional — 0.4.5 Ultimate"));
     setMinimumSize(1280, 800);
     resize(1700, 1050);
@@ -313,7 +317,7 @@ void MainWindow::buildUi() {
     // The reference 0.4.5 screenshot is 12 px wider than the first native candidate.
     mainSplitter_->setStretchFactor(0, 0);
     mainSplitter_->setStretchFactor(1, 1);
-    mainSplitter_->setSizes({220, 1260});
+    mainSplitter_->setSizes({desiredLibraryWidth, std::max(1, width() - desiredLibraryWidth)});
     outer->addWidget(mainSplitter_, 1);
     setCentralWidget(central);
 
@@ -799,7 +803,7 @@ void MainWindow::buildDockPanels() {
     infoDock_->setObjectName(QStringLiteral("IEPInfoDock"));
     // Match the 0.4.5 reference properties dock at the 1280x800 viewport.
     infoDock_->setMinimumWidth(122);
-    infoDock_->setMaximumWidth(122);
+    infoDock_->setMaximumWidth(127);
     infoTabs_ = new QTabWidget(infoDock_);
     infoTabs_->setObjectName(QStringLiteral("IEPInfoTabs"));
     propertiesTree_ = new QTreeWidget(infoTabs_);
@@ -812,6 +816,7 @@ void MainWindow::buildDockPanels() {
     infoTabs_->addTab(metadataTree_, tr("Метаданные"));
     infoDock_->setWidget(infoTabs_);
     addDockWidget(Qt::RightDockWidgetArea, infoDock_);
+    resizeDocks({infoDock_}, {desiredPropertiesWidth}, Qt::Horizontal);
 
     groupsDock_ = new QDockWidget(tr("Группы совпадений"), this);
     groupsDock_->setObjectName(QStringLiteral("IEPGroupsDock"));
