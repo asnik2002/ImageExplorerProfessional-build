@@ -142,3 +142,5 @@ Windows may deny deletion while another process still holds the source file with
 - Exact matches require equal SHA-256. Visual matches use a weighted pHash/dHash score and the user-selected threshold.
 - Results are capped at 500 exact and 500 visual matches per query. Files with stale on-disk mtime are skipped until the library is re-indexed.
 - The score is a perceptual similarity heuristic, not a semantic AI image-understanding score.
+
+- CI #203 did not produce a candidate: the Release target failed to compile due to missing QSpinBox include and missing UTF-8 path conversion helper. Both fixes are committed; validate with CI #204 before claiming the similarity UI is released.

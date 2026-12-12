@@ -242,3 +242,8 @@ Connected the former similarity placeholder to a background search workflow. The
 The operation reports progress and supports cancellation. Completed hash batches are retained on cancellation. Results are capped at 500 exact and 500 visual matches per search; double-click opens the selected file. A UI integration test seeds a byte-identical copy and a visually identical BMP/PNG pair and verifies one exact plus one visual match.
 
 **Verification:** Windows Release Gate pending.
+
+
+## CI #203 — compile review and correction
+
+The first UI integration build caught two compile-time omissions in the new workflow: MainWindow.cpp used QSpinBox methods while only the forward declaration was visible, and the UTF-8 filesystem path conversion helper had not been added to this translation unit. Both are corrected by including QSpinBox and routing UTF-8 paths through the existing pathFromQString conversion. No runtime/test result is claimed for #203 because the Release target did not compile. Re-run is #204.

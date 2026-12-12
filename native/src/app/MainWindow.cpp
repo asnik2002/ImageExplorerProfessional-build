@@ -38,6 +38,7 @@
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QProgressBar>
+#include <QSpinBox>
 #include <QResizeEvent>
 #include <QSplitter>
 #include <QStatusBar>
@@ -91,6 +92,9 @@ std::filesystem::path pathFromQString(const QString& value) {
     const auto* first = reinterpret_cast<const char8_t*>(utf8.constData());
     return std::filesystem::path(std::u8string(first, first + utf8.size()));
 #endif
+}
+std::filesystem::path pathFromUtf8(const std::string& value) {
+    return pathFromQString(QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size())));
 }
 } // namespace
 
