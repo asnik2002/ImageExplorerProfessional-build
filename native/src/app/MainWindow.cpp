@@ -759,7 +759,7 @@ void MainWindow::showSelectedPreview() {
     showImage(currentAssetPath_);
     if (ocrButton_) ocrButton_->setEnabled(currentAssetId_ > 0 && !ocrWatcher_.isRunning());
     if (albumCopyButton_) albumCopyButton_->setEnabled(true);
-    if (albumMoveButton_) albumMoveButton_->setEnabled(false);
+    if (albumMoveButton_) albumMoveButton_->setEnabled(currentAssetId_ > 0);
     if (albumAssignCategoryButton_) albumAssignCategoryButton_->setEnabled(currentAssetId_ > 0);
     refreshCurrentAnnotationControls();
     if (statsLabel_) statsLabel_->setText(tr("%1 изображений · 1 выбрано").arg(database_->assetCount()));
@@ -1006,6 +1006,195 @@ void MainWindow::copySelectedToAlbum() {
     } else {
         const QString detail = failureDetails.isEmpty()
             ? tr("Нет доступных файлов для копирования.")
+            : failureDetails.front();
+        statusBar()->showMessage(tr("%1 %2").arg(summary, detail), 15000);
+    }
+}
+
+void MainWindow::moveSelectedToAlbum() {
+    if (!albumFsModel_ || !albumTree_) {
+        statusBar()->showMessage(tr("Рабочая область альбомов недоступна."), 9000);
+        return;
+    }
+    QString destinationFolder = albumFsModel_->filePath(albumTree_->currentIndex());
+    if (destinationFolder.isEmpty()) destinationFolder = albumFsModel_->rootPath();
+    const QFileInfo destinationInfo(destinationFolder);
+    if (!destinationInfo.exists() || !destinationInfo.isDir()) {
+        statusBar()->showMessage(tr("Папка назначения не существует или недоступна."), 9000);
+        return;
+    }
+
+    struct MoveSource {
+        std::filesystem::path path;
+        std::int64_t assetId{0};
+        std::int64_t expectedMtimeNs{0};
+    };
+    std::vector<MoveSource> sources;
+    if (assetList_ && assetList_->selectionModel()) {
+        const QModelIndexList selected = assetList_->selectionModel()->selectedIndexes();
+        sources.reserve(static_cast<std::size_t>(selected.size()));
+        for (const QModelIndex& index : selected) {
+            const QString selectedPath = index.data(Qt::UserRole).toString();
+            const auto assetId = index.data(Qt::UserRole + 1).toLongLong();
+            const auto expectedMtime = index.data(Qt::UserRole + 2).toLongLong();
+            if (selectedPath.isEmpty() || assetId <= 0) continue;
+            const auto duplicate = std::find_if(sources.begin(), sources.end(),
+                [assetId](const MoveSource& item) { return item.assetId == assetId; });
+            if (duplicate == sources.end())
+                sources.push_back({pathFromQString(selectedPath), assetId, expectedMtime});
+        }
+    }
+    if (sources.empty() && currentAssetId_ > 0 && !currentAssetPath_.empty())
+        sources.push_back({currentAssetPath_, currentAssetId_, currentAssetMtimeNs_});
+    if (sources.empty()) {
+        statusBar()->showMessage(tr("Перемещать можно только изображения, зарегистрированные в каталоге."), 9000);
+        return;
+    }
+
+    const auto confirmation = QMessageBox::question(
+        this, tr("Подтверждение перемещения"),
+        tr("Переместить %1 изображений в папку:\n%2\n\nСначала будет создана и проверена копия, затем обновится каталог SQLite. Исходник удаляется только после успешного обновления.")
+            .arg(static_cast<qulonglong>(sources.size()))
+            .arg(QDir::toNativeSeparators(destinationFolder)),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+    if (confirmation != QMessageBox::Yes) return;
+
+    journal_->log(QStringLiteral("album.move.started"),
+                  QStringLiteral("count=%1 destination=%2")
+                      .arg(static_cast<qulonglong>(sources.size())).arg(destinationFolder));
+
+    int movedCount = 0;
+    int skippedCount = 0;
+    QStringList failureDetails;
+    const auto rememberFailure = [&](const QString& event, const QString& message) {
+        ++skippedCount;
+        if (failureDetails.size() < 3) failureDetails.append(message);
+        journal_->log(event, message, iep::core::SessionLogLevel::Warning);
+    };
+
+    for (const auto& source : sources) {
+        const auto stored = database_->assetById(source.assetId);
+        if (!stored || stored->pathUtf8 != pathUtf8(source.path)) {
+            const QString reason = !database_->lastError().empty()
+                ? QString::fromStdString(database_->lastError())
+                : tr("Запись каталога не найдена или путь уже изменился.");
+            rememberFailure(QStringLiteral("album.move.catalog_mismatch"),
+                tr("Изображение ID %1 пропущено: %2").arg(source.assetId).arg(reason));
+            continue;
+        }
+
+        std::int64_t actualMtime = 0;
+        if (!readModifiedNs(source.path, actualMtime) ||
+            (source.expectedMtimeNs != 0 && actualMtime != source.expectedMtimeNs) ||
+            (stored->mtimeNs != 0 && actualMtime != stored->mtimeNs)) {
+            rememberFailure(QStringLiteral("album.move.stale_source"),
+                tr("Файл изменён после индексирования; сначала обновите каталог: %1")
+                    .arg(iep::core::ImageDecoder::toQString(source.path)));
+            continue;
+        }
+
+        const QString sourcePathText = iep::core::ImageDecoder::toQString(source.path);
+        const QFileInfo sourceInfo(sourcePathText);
+        if (!sourceInfo.exists() || !sourceInfo.isFile()) {
+            rememberFailure(QStringLiteral("album.move.source_missing"),
+                tr("Исходный файл недоступен: %1").arg(sourcePathText));
+            continue;
+        }
+
+        const QString destinationPathText = QDir(destinationFolder).filePath(sourceInfo.fileName());
+        const std::filesystem::path destinationPath = pathFromQString(destinationPathText);
+        const auto copied = iep::core::SafeFileOps::copyVerified(source.path, destinationPath);
+        if (!copied.ok) {
+            const QString reason = QString::fromUtf8(
+                copied.message.data(), static_cast<qsizetype>(copied.message.size()));
+            rememberFailure(QStringLiteral("album.move.copy_failed"),
+                tr("%1: %2").arg(sourceInfo.fileName(), reason));
+            continue;
+        }
+
+        std::error_code fileError;
+        auto destinationTime = std::filesystem::last_write_time(destinationPath, fileError);
+        if (fileError) {
+            rememberFailure(QStringLiteral("album.move.destination_stat_failed"),
+                tr("Не удалось проверить время копии; копия оставлена: %1").arg(destinationPathText));
+            continue;
+        }
+        if (destinationTime != copied.lastWriteTime) {
+            std::error_code preserveTimeError;
+            std::filesystem::last_write_time(destinationPath, copied.lastWriteTime, preserveTimeError);
+            if (!preserveTimeError) {
+                std::error_code rereadTimeError;
+                const auto preservedTime = std::filesystem::last_write_time(destinationPath, rereadTimeError);
+                if (!rereadTimeError) destinationTime = preservedTime;
+            }
+        }
+
+        const auto destinationSize = std::filesystem::file_size(destinationPath, fileError);
+        if (fileError || destinationSize != copied.sizeBytes ||
+            copied.sizeBytes > static_cast<std::uintmax_t>(std::numeric_limits<std::int64_t>::max())) {
+            rememberFailure(QStringLiteral("album.move.destination_verify_failed"),
+                tr("Размер копии не совпадает; копия оставлена: %1").arg(destinationPathText));
+            continue;
+        }
+        std::int64_t destinationMtimeNs = 0;
+        if (!readModifiedNs(destinationPath, destinationMtimeNs)) {
+            rememberFailure(QStringLiteral("album.move.destination_time_failed"),
+                tr("Не удалось прочитать время копии; копия оставлена: %1").arg(destinationPathText));
+            continue;
+        }
+
+        const std::string newPathUtf8 = pathUtf8(destinationPath);
+        const std::string newNameUtf8 = sourceInfo.fileName().toUtf8().toStdString();
+        const auto newSize = static_cast<std::int64_t>(destinationSize);
+        const auto cleanupDestination = [&]() {
+            return iep::core::SafeFileOps::removeVerified(
+                destinationPath, copied.sha256, copied.sizeBytes, destinationTime);
+        };
+
+        if (!database_->updateAssetLocation(source.assetId, stored->pathUtf8,
+                                             newPathUtf8, newNameUtf8, stored->extension,
+                                             newSize, destinationMtimeNs)) {
+            const QString reason = QString::fromStdString(database_->lastError());
+            const auto cleanup = cleanupDestination();
+            QString message = tr("Не удалось обновить SQLite для %1: %2")
+                .arg(sourceInfo.fileName(), reason);
+            if (!cleanup.ok)
+                message += tr(" Проверенная копия оставлена для восстановления: %1").arg(destinationPathText);
+            rememberFailure(QStringLiteral("album.move.database_update_failed"), message);
+            continue;
+        }
+
+        const auto removed = iep::core::SafeFileOps::removeVerified(
+            source.path, copied.sha256, copied.sizeBytes, copied.lastWriteTime);
+        if (!removed.ok) {
+            const QString reason = QString::fromUtf8(
+                removed.message.data(), static_cast<qsizetype>(removed.message.size()));
+            std::error_code sourceCheckError;
+            const bool sourceStillExists = std::filesystem::exists(source.path, sourceCheckError);
+            const QString message = (!sourceCheckError && !sourceStillExists)
+                ? tr("Исходник уже отсутствует; каталог оставлен на проверенной копии: %1").arg(destinationPathText)
+                : tr("Не удалось удалить исходник: %1. Каталог оставлен на проверенной копии %2; исходник сохранён, если доступен.")
+                    .arg(reason, destinationPathText);
+            rememberFailure(QStringLiteral("album.move.source_delete_failed"), message);
+            continue;
+        }
+
+        ++movedCount;
+        journal_->log(QStringLiteral("album.move.completed"),
+            QStringLiteral("asset=%1 source=%2 destination=%3")
+                .arg(source.assetId).arg(sourcePathText, destinationPathText));
+    }
+
+    if (movedCount > 0) loadLibrary();
+    const QString summary = tr("Перемещение завершено: успешно %1 из %2; пропущено/ошибок: %3.")
+        .arg(movedCount).arg(static_cast<qulonglong>(sources.size())).arg(skippedCount);
+    if (movedCount > 0 && skippedCount > 0 && !failureDetails.isEmpty()) {
+        statusBar()->showMessage(tr("%1 Первая ошибка: %2").arg(summary, failureDetails.front()), 15000);
+    } else if (movedCount > 0) {
+        statusBar()->showMessage(summary, 12000);
+    } else {
+        const QString detail = failureDetails.isEmpty()
+            ? tr("Нет файлов, которые можно безопасно переместить.")
             : failureDetails.front();
         statusBar()->showMessage(tr("%1 %2").arg(summary, detail), 15000);
     }

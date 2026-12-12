@@ -192,3 +192,19 @@ Run #193 passed all tests and build steps, but the screenshot SHA-256 was identi
 **Regression expansion.** The UI integration test now seeds distinct metadata on both selected assets and verifies that batch favorite/rating updates preserve the second asset's color label, custom tag and album membership. It also verifies the no-selection/current-asset fallback changes exactly one record.
 
 **Verification status:** source and tests updated; Windows MSVC Release build and all subsequent tests are pending the new CI run. Run #195 remains FAILED and is not retroactively treated as passing.
+
+
+## P0-03 — verified move with SQLite identity preservation (12.12.2026)
+
+Implemented a guarded move workflow for indexed library assets:
+
+1. Require explicit user confirmation and reject unindexed direct-open files.
+2. Create a no-overwrite temporary copy and verify source stability, size and SHA-256.
+3. Preserve the source modification timestamp on the destination when the target filesystem permits it; store the actual destination timestamp in SQLite.
+4. Update the existing asset row by `asset_id` and expected old path in one SQLite transaction. The asset ID is retained, so annotation, album membership and OCR rows remain attached; FTS triggers update the path/name index.
+5. Remove the original only after the database update and a second size/time/SHA-256 verification.
+6. If original removal fails, the catalogue remains attached to the verified destination and neither copy is deleted. This avoids rolling the catalogue back to a source that may have changed or disappeared.
+
+Destination collisions are never overwritten. Added core tests for hash-gated deletion (including same-size/same-timestamp content replacement), symlink rejection, SQLite path-conflict handling, FTS update and metadata/OCR identity preservation, plus a UI integration test moving two selected images.
+
+**Verification:** implementation committed; Windows Release Gate is pending. No claim of successful move is made until the new CI run passes.

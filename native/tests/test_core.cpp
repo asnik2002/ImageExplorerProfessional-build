@@ -112,6 +112,7 @@ private slots:
     void scannerHonorsCancellation();
     void sqliteFts5FeatureIsAvailable();
     void databaseCreatesAndPersistsAssets();
+    void databaseAssetLocationUpdatePreservesMetadataAndSearchIndexes();
     void databaseOpenFailureClosesConnectionAndCanRetry();
     void databaseBatchUpsertIsAtomic();
     void recognitionResultsPersistAndSearch();
@@ -124,6 +125,7 @@ private slots:
     void ocrEngineRecognizesEnglishAndRussianText();
     void previewCacheEvictsLeastRecentlyUsedEntry();
     void verifiedCopyPreservesOriginalAndRejectsOverwrite();
+    void verifiedRemoveDeletesOnlyMatchingSource();
     void verifiedCopyConcurrentWritersNeverOverwrite();
     void fileOperationsRejectReparsePointPaths();
     void atomicWriteCreatesNewFile();
@@ -463,6 +465,91 @@ void NativeCoreTests::databaseCreatesAndPersistsAssets() {
     const auto rows = database.listAssets();
     QCOMPARE(rows.size(), std::size_t(1));
     QCOMPARE(QString::fromStdString(rows.front().nameUtf8), QStringLiteral("пример.png"));
+}
+
+void NativeCoreTests::databaseAssetLocationUpdatePreservesMetadataAndSearchIndexes() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    Database database(std::filesystem::path(
+        QDir(temporary.path()).filePath(QStringLiteral("asset-location.sqlite3")).toStdWString()));
+    QVERIFY2(database.open(), database.lastError().c_str());
+
+    AssetRecord asset;
+    asset.pathUtf8 = "C:/library/old-image.png";
+    asset.rootUtf8 = "C:/library";
+    asset.nameUtf8 = "old-image.png";
+    asset.extension = ".png";
+    asset.size = 1234;
+    asset.mtimeNs = 123456789;
+    asset.width = 640;
+    asset.height = 480;
+    asset.sha256 = "verified-sha";
+    asset.metadataJson = "{\"camera\":\"fixture\"}";
+    QVERIFY2(database.upsertAsset(asset), database.lastError().c_str());
+    const auto rows = database.listAssets(0, 10);
+    QCOMPARE(rows.size(), std::size_t(1));
+    const std::int64_t assetId = rows.front().id;
+    QVERIFY(assetId > 0);
+
+    AssetAnnotationRecord annotation;
+    annotation.assetId = assetId;
+    annotation.favorite = true;
+    annotation.rating = 5;
+    annotation.colorLabel = "blue";
+    annotation.tagsJson = "[\"keep-tag\"]";
+    annotation.albumsJson = "[\"keep-album\"]";
+    QVERIFY2(database.upsertAnnotation(annotation), database.lastError().c_str());
+    QVERIFY2(database.saveRecognition(assetId, asset.mtimeNs, "Tesseract", "eng",
+        "{}", "metadata search phrase", "{}", {}),
+        database.lastError().c_str());
+
+    const auto before = database.assetById(assetId);
+    QVERIFY(before.has_value());
+    QCOMPARE(QString::fromStdString(before->pathUtf8), QStringLiteral("C:/library/old-image.png"));
+    QVERIFY2(database.updateAssetLocation(assetId, before->pathUtf8,
+        "C:/albums/renamed-image.png", "renamed-image.png", ".png",
+        before->size, before->mtimeNs), database.lastError().c_str());
+
+    const auto moved = database.assetById(assetId);
+    QVERIFY(moved.has_value());
+    QCOMPARE(moved->id, assetId);
+    QCOMPARE(QString::fromStdString(moved->pathUtf8), QStringLiteral("C:/albums/renamed-image.png"));
+    QCOMPARE(QString::fromStdString(moved->rootUtf8), QStringLiteral("C:/library"));
+    QCOMPARE(QString::fromStdString(moved->nameUtf8), QStringLiteral("renamed-image.png"));
+    QCOMPARE(QString::fromStdString(moved->sha256), QStringLiteral("verified-sha"));
+    QCOMPARE(QString::fromStdString(moved->metadataJson), QStringLiteral("{\"camera\":\"fixture\"}"));
+
+    const auto preservedAnnotation = database.annotationForAsset(assetId);
+    QVERIFY(preservedAnnotation.has_value());
+    QVERIFY(preservedAnnotation->favorite);
+    QCOMPARE(preservedAnnotation->rating, 5);
+    QCOMPARE(QString::fromStdString(preservedAnnotation->colorLabel), QStringLiteral("blue"));
+    QVERIFY(preservedAnnotation->tagsJson.find("keep-tag") != std::string::npos);
+    QVERIFY(preservedAnnotation->albumsJson.find("keep-album") != std::string::npos);
+
+    AssetSearchQuery newNameQuery;
+    newNameQuery.text = "renamed-image";
+    QCOMPARE(database.searchAssets(newNameQuery).size(), std::size_t(1));
+    AssetSearchQuery oldNameQuery;
+    oldNameQuery.text = "old-image";
+    QVERIFY(database.searchAssets(oldNameQuery).empty());
+    const auto recognition = database.searchRecognition("metadata", 10);
+    QCOMPARE(recognition.size(), std::size_t(1));
+    QCOMPARE(recognition.front().assetId, assetId);
+
+    AssetRecord occupied;
+    occupied.pathUtf8 = "C:/albums/occupied.png";
+    occupied.rootUtf8 = "C:/albums";
+    occupied.nameUtf8 = "occupied.png";
+    occupied.extension = ".png";
+    occupied.size = 10;
+    QVERIFY2(database.upsertAsset(occupied), database.lastError().c_str());
+    QVERIFY(!database.updateAssetLocation(assetId, moved->pathUtf8,
+        occupied.pathUtf8, "occupied.png", ".png", 10, moved->mtimeNs));
+    const auto afterConflict = database.assetById(assetId);
+    QVERIFY(afterConflict.has_value());
+    QCOMPARE(QString::fromStdString(afterConflict->pathUtf8),
+             QStringLiteral("C:/albums/renamed-image.png"));
 }
 
 void NativeCoreTests::databaseBatchUpsertIsAtomic() {
@@ -1112,6 +1199,57 @@ void NativeCoreTests::verifiedCopyPreservesOriginalAndRejectsOverwrite() {
     QCOMPARE(destination.readAll(), original);
 }
 
+void NativeCoreTests::verifiedRemoveDeletesOnlyMatchingSource() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString sourcePath = temporary.filePath(QStringLiteral("remove-source.bin"));
+    const QString copyPath = temporary.filePath(QStringLiteral("remove-copy.bin"));
+    const QByteArray payload("same-size-original");
+    QFile source(sourcePath);
+    QVERIFY(source.open(QIODevice::WriteOnly));
+    QCOMPARE(source.write(payload), qint64(payload.size()));
+    source.close();
+
+    const auto copied = SafeFileOps::copyVerified(
+        std::filesystem::path(sourcePath.toStdWString()),
+        std::filesystem::path(copyPath.toStdWString()));
+    QVERIFY2(copied.ok, copied.message.c_str());
+    QCOMPARE(copied.sha256.size(), 32);
+    QCOMPARE(copied.sizeBytes, static_cast<std::uintmax_t>(payload.size()));
+
+    QFile changedSource(sourcePath);
+    QVERIFY(changedSource.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    const QByteArray changedPayload("same-size-modified");
+    QCOMPARE(changedPayload.size(), payload.size());
+    QCOMPARE(changedSource.write(changedPayload), qint64(changedPayload.size()));
+    changedSource.close();
+    std::error_code timestampError;
+    std::filesystem::last_write_time(
+        std::filesystem::path(sourcePath.toStdWString()), copied.lastWriteTime, timestampError);
+    QVERIFY(!timestampError);
+
+    const auto rejected = SafeFileOps::removeVerified(
+        std::filesystem::path(sourcePath.toStdWString()),
+        copied.sha256, copied.sizeBytes, copied.lastWriteTime);
+    QVERIFY(!rejected.ok);
+    QVERIFY(QFileInfo::exists(sourcePath));
+
+    QFile restoredSource(sourcePath);
+    QVERIFY(restoredSource.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QCOMPARE(restoredSource.write(payload), qint64(payload.size()));
+    restoredSource.close();
+    std::filesystem::last_write_time(
+        std::filesystem::path(sourcePath.toStdWString()), copied.lastWriteTime, timestampError);
+    QVERIFY(!timestampError);
+
+    const auto removed = SafeFileOps::removeVerified(
+        std::filesystem::path(sourcePath.toStdWString()),
+        copied.sha256, copied.sizeBytes, copied.lastWriteTime);
+    QVERIFY2(removed.ok, removed.message.c_str());
+    QVERIFY(!QFileInfo::exists(sourcePath));
+    QVERIFY(QFileInfo::exists(copyPath));
+}
+
 void NativeCoreTests::verifiedCopyConcurrentWritersNeverOverwrite() {
     QTemporaryDir temporary;
     QVERIFY(temporary.isValid());
@@ -1209,6 +1347,14 @@ void NativeCoreTests::fileOperationsRejectReparsePointPaths() {
         std::filesystem::path(sourceLink.toStdWString()),
         std::filesystem::path(temporary.filePath(QStringLiteral("copy-from-link.bin")).toStdWString()));
     QVERIFY(!symlinkSourceCopy.ok);
+    std::error_code sourceTimeError;
+    const auto sourceTime = std::filesystem::last_write_time(
+        std::filesystem::path(sourcePath.toStdWString()), sourceTimeError);
+    QVERIFY(!sourceTimeError);
+    const auto symlinkRemove = SafeFileOps::removeVerified(
+        std::filesystem::path(sourceLink.toStdWString()), QByteArray(32, '0'), 16, sourceTime);
+    QVERIFY(!symlinkRemove.ok);
+    QVERIFY(QFileInfo::exists(sourcePath));
     QCOMPARE(QDir(realDirectory).entryList(QDir::Files | QDir::NoDotAndDotDot).size(), 0);
 }
 

@@ -12,6 +12,9 @@
 #include <QColor>
 #include <QFileInfo>
 #include <QFile>
+#include <QFileSystemModel>
+#include <QMessageBox>
+#include <QTreeView>
 #include <QSettings>
 #include <QLineEdit>
 #include <QLabel>
@@ -232,7 +235,7 @@ private slots:
             QTRY_VERIFY_WITH_TIMEOUT(applyAnnotationsButton->isEnabled(), 5000);
             QVERIFY(favoriteCheck->isChecked());
             QCOMPARE(ratingEdit->currentData().toInt(), 5);
-            QVERIFY(!moveButton->isEnabled());
+            QVERIFY(moveButton->isEnabled());
 
             copyButton->click();
             const QString copiedPath = QDir(albumRoot).filePath(QStringLiteral("source.png"));
@@ -248,8 +251,10 @@ private slots:
             QVERIFY(copied.open(QIODevice::ReadOnly));
             QVERIFY(originalSecond.open(QIODevice::ReadOnly));
             QVERIFY(copiedSecond.open(QIODevice::ReadOnly));
-            QCOMPARE(copied.readAll(), original.readAll());
-            QCOMPARE(copiedSecond.readAll(), originalSecond.readAll());
+            const QByteArray sourceImageBytes = original.readAll();
+            const QByteArray secondImageBytes = originalSecond.readAll();
+            QCOMPARE(copied.readAll(), sourceImageBytes);
+            QCOMPARE(copiedSecond.readAll(), secondImageBytes);
             QVERIFY(QFileInfo::exists(sourcePath));
             QVERIFY(QFileInfo::exists(secondSourcePath));
             QVERIFY(window.statusBar()->currentMessage().contains(QStringLiteral("успешно 2 из 2")));
@@ -314,6 +319,59 @@ private slots:
             QCOMPARE(firstAfterFallback->rating, 2);
             QVERIFY(secondAfterFallback->favorite);
             QCOMPARE(secondAfterFallback->rating, 4);
+
+            auto* albumTree = window.findChild<QTreeView*>(QStringLiteral("IEPAlbumFolderTree"));
+            auto* fileSystemModel = albumTree
+                ? qobject_cast<QFileSystemModel*>(albumTree->model()) : nullptr;
+            QVERIFY(albumTree && fileSystemModel);
+            const QString moveRoot = QDir(temporary.path()).filePath(QStringLiteral("move-destination"));
+            QVERIFY(QDir().mkpath(moveRoot));
+            const QModelIndex moveRootIndex = fileSystemModel->setRootPath(moveRoot);
+            QVERIFY(moveRootIndex.isValid());
+            albumTree->setRootIndex(moveRootIndex);
+            albumTree->setCurrentIndex(moveRootIndex);
+
+            list->selectionModel()->select(firstIndex,
+                QItemSelectionModel::Select | QItemSelectionModel::Rows);
+            list->selectionModel()->select(secondIndex,
+                QItemSelectionModel::Select | QItemSelectionModel::Rows);
+            QTRY_VERIFY_WITH_TIMEOUT(moveButton->isEnabled(), 5000);
+            QTimer::singleShot(0, []() {
+                if (auto* dialog = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+                    dialog->done(QMessageBox::Yes);
+            });
+            moveButton->click();
+
+            const QString movedFirstPath = QDir(moveRoot).filePath(QStringLiteral("source.png"));
+            const QString movedSecondPath = QDir(moveRoot).filePath(QStringLiteral("second-source.png"));
+            QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(sourcePath), 5000);
+            QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(secondSourcePath), 5000);
+            QVERIFY(QFileInfo::exists(movedFirstPath));
+            QVERIFY(QFileInfo::exists(movedSecondPath));
+            QFile movedFirstFile(movedFirstPath);
+            QFile movedSecondFile(movedSecondPath);
+            QVERIFY(movedFirstFile.open(QIODevice::ReadOnly));
+            QVERIFY(movedSecondFile.open(QIODevice::ReadOnly));
+            QCOMPARE(movedFirstFile.readAll(), sourceImageBytes);
+            QCOMPARE(movedSecondFile.readAll(), secondImageBytes);
+            QVERIFY(window.statusBar()->currentMessage().contains(QStringLiteral("успешно 2 из 2")));
+
+            const auto movedFirst = verification.assetById(1);
+            const auto movedSecond = verification.assetById(2);
+            QVERIFY(movedFirst.has_value());
+            QVERIFY(movedSecond.has_value());
+            QCOMPARE(QDir::cleanPath(QString::fromStdString(movedFirst->pathUtf8)),
+                     QDir::cleanPath(QFileInfo(movedFirstPath).absoluteFilePath()));
+            QCOMPARE(QDir::cleanPath(QString::fromStdString(movedSecond->pathUtf8)),
+                     QDir::cleanPath(QFileInfo(movedSecondPath).absoluteFilePath()));
+            const auto firstMoveAnnotation = verification.annotationForAsset(1);
+            const auto secondMoveAnnotation = verification.annotationForAsset(2);
+            QVERIFY(firstMoveAnnotation.has_value());
+            QVERIFY(secondMoveAnnotation.has_value());
+            QVERIFY(firstMoveAnnotation->colorLabel == "blue");
+            QVERIFY(firstMoveAnnotation->tagsJson.find("existing-tag") != std::string::npos);
+            QVERIFY(secondMoveAnnotation->colorLabel == "red");
+            QVERIFY(secondMoveAnnotation->tagsJson.find("second-existing-tag") != std::string::npos);
         }
         settings.remove(QStringLiteral("album_root"));
         settings.sync();

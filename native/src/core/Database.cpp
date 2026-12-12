@@ -956,6 +956,111 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
     return assets;
 }
 
+std::optional<AssetRecord> Database::assetById(std::int64_t assetId) {
+    std::scoped_lock lock(mutex_);
+    if (db_ == nullptr) { setError("Database is not open."); return std::nullopt; }
+    lastError_.clear();
+    if (assetId <= 0) { setError("Asset lookup requires a positive asset id."); return std::nullopt; }
+
+    sqlite3_stmt* statement = nullptr;
+    const char* sql = R"SQL(
+        SELECT id,path,root,name,extension,size,mtime_ns,width,height,format,mode,frames,bit_depth,
+               COALESCE(sha256,''),metadata_json,status,COALESCE(error,'')
+        FROM assets WHERE id=? AND status='ok';
+    )SQL";
+    if (sqlite3_prepare_v2(db_, sql, -1, &statement, nullptr) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_));
+        return std::nullopt;
+    }
+    if (sqlite3_bind_int64(statement, 1, assetId) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_));
+        sqlite3_finalize(statement);
+        return std::nullopt;
+    }
+    std::optional<AssetRecord> result;
+    const int stepResult = sqlite3_step(statement);
+    if (stepResult == SQLITE_ROW) {
+        AssetRecord record;
+        record.id = sqlite3_column_int64(statement, 0);
+        record.pathUtf8 = columnText(statement, 1);
+        record.rootUtf8 = columnText(statement, 2);
+        record.nameUtf8 = columnText(statement, 3);
+        record.extension = columnText(statement, 4);
+        record.size = sqlite3_column_int64(statement, 5);
+        record.mtimeNs = sqlite3_column_int64(statement, 6);
+        record.width = sqlite3_column_int(statement, 7);
+        record.height = sqlite3_column_int(statement, 8);
+        record.format = columnText(statement, 9);
+        record.mode = columnText(statement, 10);
+        record.frames = sqlite3_column_int(statement, 11);
+        record.bitDepth = sqlite3_column_int(statement, 12);
+        record.sha256 = columnText(statement, 13);
+        record.metadataJson = columnText(statement, 14);
+        record.status = columnText(statement, 15);
+        record.error = columnText(statement, 16);
+        result = std::move(record);
+    } else if (stepResult != SQLITE_DONE) setError(sqlite3_errmsg(db_));
+    sqlite3_finalize(statement);
+    return result;
+}
+
+bool Database::updateAssetLocation(std::int64_t assetId,
+                                   const std::string& expectedOldPathUtf8,
+                                   const std::string& newPathUtf8,
+                                   const std::string& newNameUtf8,
+                                   const std::string& newExtension,
+                                   std::int64_t newSize,
+                                   std::int64_t newMtimeNs) {
+    std::scoped_lock lock(mutex_);
+    if (db_ == nullptr) { setError("Database is not open."); return false; }
+    lastError_.clear();
+    if (assetId <= 0 || expectedOldPathUtf8.empty() || newPathUtf8.empty() ||
+        expectedOldPathUtf8 == newPathUtf8 || newNameUtf8.empty() ||
+        expectedOldPathUtf8.size() > 32768 || newPathUtf8.size() > 32768 ||
+        newNameUtf8.size() > 4096 || newExtension.size() > 128 || newSize < 0 ||
+        expectedOldPathUtf8.find('\0') != std::string::npos ||
+        newPathUtf8.find('\0') != std::string::npos ||
+        newNameUtf8.find('\0') != std::string::npos ||
+        newExtension.find('\0') != std::string::npos) {
+        setError("Asset location update contains an invalid id, path, name, extension or size.");
+        return false;
+    }
+    if (!execute("BEGIN IMMEDIATE;")) return false;
+    sqlite3_stmt* statement = nullptr;
+    const char* sql = R"SQL(
+        UPDATE assets SET path=?, name=?, extension=?, size=?, mtime_ns=?
+        WHERE id=? AND path=? AND status='ok';
+    )SQL";
+    if (sqlite3_prepare_v2(db_, sql, -1, &statement, nullptr) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_));
+        (void)execute("ROLLBACK;");
+        return false;
+    }
+    bool ok =
+        sqlite3_bind_text(statement, 1, newPathUtf8.c_str(), static_cast<int>(newPathUtf8.size()), SQLITE_TRANSIENT) == SQLITE_OK &&
+        sqlite3_bind_text(statement, 2, newNameUtf8.c_str(), static_cast<int>(newNameUtf8.size()), SQLITE_TRANSIENT) == SQLITE_OK &&
+        sqlite3_bind_text(statement, 3, newExtension.c_str(), static_cast<int>(newExtension.size()), SQLITE_TRANSIENT) == SQLITE_OK &&
+        sqlite3_bind_int64(statement, 4, newSize) == SQLITE_OK &&
+        sqlite3_bind_int64(statement, 5, newMtimeNs) == SQLITE_OK &&
+        sqlite3_bind_int64(statement, 6, assetId) == SQLITE_OK &&
+        sqlite3_bind_text(statement, 7, expectedOldPathUtf8.c_str(), static_cast<int>(expectedOldPathUtf8.size()), SQLITE_TRANSIENT) == SQLITE_OK;
+    if (ok && sqlite3_step(statement) != SQLITE_DONE) ok = false;
+    if (!ok) setError(sqlite3_errmsg(db_));
+    const int changedRows = ok ? sqlite3_changes(db_) : 0;
+    sqlite3_finalize(statement);
+    if (!ok || changedRows != 1) {
+        if (ok) setError("Asset location changed concurrently or the destination path is already indexed.");
+        (void)execute("ROLLBACK;");
+        return false;
+    }
+    if (!execute("COMMIT;")) {
+        (void)execute("ROLLBACK;");
+        return false;
+    }
+    lastError_.clear();
+    return true;
+}
+
 std::vector<AssetRecord> Database::listAssets(int offset, int limit) {
     std::scoped_lock lock(mutex_);
     std::vector<AssetRecord> assets;

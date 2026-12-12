@@ -85,6 +85,7 @@ private:
     void loadLibrary();
     void showSelectedPreview();
     void copySelectedToAlbum();
+    void moveSelectedToAlbum();
     void refreshCurrentAnnotationControls();
     void saveCurrentAnnotation();
     void applyAnnotationsToSelection();

@@ -570,7 +570,7 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
     albumCopyButton_->setToolTip(tr("Создать проверенную копию выбранного изображения. Исходник останется без изменений; существующие файлы не перезаписываются."));
     albumMoveButton_ = new QPushButton(tr("Переместить фото сюда"), destinationTab);
     albumMoveButton_->setObjectName(QStringLiteral("IEPAlbumMoveButton"));
-    albumMoveButton_->setToolTip(tr("Перемещение пока отключено: для него готовится отдельная атомарная операция без риска потери оригинала."));
+    albumMoveButton_->setToolTip(tr("Переместить выбранные изображения: проверенная копия, обновление SQLite и удаление исходника только после успешной проверки. Существующие файлы не перезаписываются."));
     albumActions->addWidget(albumCopyButton_, 0, 0);
     albumActions->addWidget(albumMoveButton_, 0, 1);
     destinationLayout->addLayout(albumActions);
@@ -610,6 +610,7 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
         updateAlbumDestination();
     });
     connect(albumCopyButton_, &QPushButton::clicked, this, [this]() { copySelectedToAlbum(); });
+    connect(albumMoveButton_, &QPushButton::clicked, this, [this]() { moveSelectedToAlbum(); });
     albumMoveButton_->setEnabled(false);
     albumCopyButton_->setEnabled(false);
 

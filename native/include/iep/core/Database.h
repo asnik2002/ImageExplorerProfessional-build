@@ -71,6 +71,14 @@ public:
     [[nodiscard]] bool isOpen() const noexcept;
     [[nodiscard]] bool upsertAsset(const AssetRecord& asset);
     [[nodiscard]] bool upsertAssets(const std::vector<AssetRecord>& assets);
+    [[nodiscard]] std::optional<AssetRecord> assetById(std::int64_t assetId);
+    [[nodiscard]] bool updateAssetLocation(std::int64_t assetId,
+                                           const std::string& expectedOldPathUtf8,
+                                           const std::string& newPathUtf8,
+                                           const std::string& newNameUtf8,
+                                           const std::string& newExtension,
+                                           std::int64_t newSize,
+                                           std::int64_t newMtimeNs);
     [[nodiscard]] bool saveRecognition(std::int64_t assetId,
                                        std::int64_t sourceMtimeNs,
                                        const std::string& engine,

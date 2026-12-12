@@ -234,7 +234,55 @@ FileOperationResult SafeFileOps::copyVerified(
         std::filesystem::remove(temporary, cleanupError);
         return {false, "Atomic no-overwrite final commit failed: " + commitError.message()};
     }
-    return {true, "File copied and verified. The source file was left unchanged."};
+    return {true, "File copied and verified. The source file was left unchanged.",
+            sourceHash, sourceSizeBefore, sourceMtimeBefore};
+}
+
+FileOperationResult SafeFileOps::removeVerified(
+    const std::filesystem::path& source,
+    const QByteArray& expectedSha256,
+    std::uintmax_t expectedSize,
+    std::filesystem::file_time_type expectedLastWriteTime
+) {
+    if (expectedSha256.size() != 32) return {false, "A valid SHA-256 fingerprint is required before removing a source file."};
+    if (!validParent(source)) return {false, "Source parent directory is unavailable or contains a reparse point."};
+
+    std::error_code error;
+    const auto sourceStatus = std::filesystem::symlink_status(source, error);
+    if (error || std::filesystem::is_symlink(sourceStatus) ||
+        isReparsePoint(source) || !std::filesystem::is_regular_file(sourceStatus))
+        return {false, "Source must still be a regular, non-symbolic-link file."};
+
+    const auto canonicalBefore = std::filesystem::weakly_canonical(source, error);
+    if (error) return {false, "Cannot canonicalize source before verified removal."};
+    const auto sizeBefore = std::filesystem::file_size(source, error);
+    if (error || sizeBefore != expectedSize)
+        return {false, "Source size changed after the verified copy; original was not removed."};
+    const auto timeBefore = std::filesystem::last_write_time(source, error);
+    if (error || timeBefore != expectedLastWriteTime)
+        return {false, "Source modification time changed after the verified copy; original was not removed."};
+
+    bool hashOk = false;
+    const QByteArray actualHash = fileHash(toQString(source), &hashOk);
+    if (!hashOk || actualHash != expectedSha256)
+        return {false, "Source SHA-256 changed after the verified copy; original was not removed."};
+
+    const auto finalStatus = std::filesystem::symlink_status(source, error);
+    if (error || std::filesystem::is_symlink(finalStatus) ||
+        isReparsePoint(source) || !std::filesystem::is_regular_file(finalStatus) || !validParent(source))
+        return {false, "Source path changed before verified removal; original was not removed."};
+    const auto canonicalAfter = std::filesystem::weakly_canonical(source, error);
+    if (error || canonicalAfter != canonicalBefore)
+        return {false, "Source path identity changed before verified removal; original was not removed."};
+    const auto sizeAfter = std::filesystem::file_size(source, error);
+    if (error || sizeAfter != expectedSize)
+        return {false, "Source size changed immediately before removal; original was not removed."};
+    const auto timeAfter = std::filesystem::last_write_time(source, error);
+    if (error || timeAfter != expectedLastWriteTime)
+        return {false, "Source timestamp changed immediately before removal; original was not removed."};
+    if (!std::filesystem::remove(source, error) || error)
+        return {false, "Verified source removal failed: " + error.message()};
+    return {true, "Verified source file removed.", expectedSha256, expectedSize, expectedLastWriteTime};
 }
 
 FileOperationResult SafeFileOps::writeNewAtomically(
