@@ -43,11 +43,21 @@ jobs:
           modules: 'qtimageformats'
           cache: true
 
+      - name: Cache vcpkg binary packages
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/vcpkg-binary-cache
+          key: vcpkg-win2022-x64-dc0f219e-${{ hashFiles('native/vcpkg.json') }}
+          restore-keys: |
+            vcpkg-win2022-x64-dc0f219e-
+
       - name: Bootstrap pinned vcpkg baseline
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $env:VCPKG_ROOT = Join-Path $env:RUNNER_TEMP 'vcpkg'
+          $env:VCPKG_DEFAULT_BINARY_CACHE = Join-Path $env:RUNNER_TEMP 'vcpkg-binary-cache'
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
           git clone https://github.com/microsoft/vcpkg.git $env:VCPKG_ROOT
           git -C $env:VCPKG_ROOT checkout dc0f219e397cea305777b0f86782fbcdb7ac8850
           & (Join-Path $env:VCPKG_ROOT 'bootstrap-vcpkg.bat') -disableMetrics
