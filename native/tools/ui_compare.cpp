@@ -133,7 +133,7 @@ int main(int argc, char* argv[]) {
     const QString diffPath = QFileInfo(arguments.at(3)).absolutePath() +
                              QStringLiteral("/UI_COMPARISON_DIFF.png");
     if (!difference.save(diffPath, "PNG")) {
-        QTextStream(stderr) << "Unable to write visual difference image.\\n";
+        QTextStream(stderr) << "Unable to write visual difference image.\n";
         return 6;
     }
     const int width = reference.width();
