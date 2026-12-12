@@ -607,8 +607,9 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
         return;
     }
 
-    query.limit = 500;
-    const auto results = database_->searchAssets(query);
+    query.limit = 101;
+    query.offset = 0;
+    auto results = database_->searchAssets(query);
     if (results.empty()) {
         const std::string error = database_->lastError();
         statusBar()->showMessage(error.empty()
@@ -619,34 +620,84 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
         return;
     }
 
+    bool hasMore = results.size() > 100;
+    if (hasMore) results.resize(100);
+    std::vector<iep::core::AssetRecord> displayedResults = results;
+
     QDialog dialog(this);
     dialog.setWindowTitle(tr("Результаты поиска по библиотеке"));
     dialog.resize(860, 560);
     auto* layout = new QVBoxLayout(&dialog);
-    auto* summary = new QLabel(tr("Найдено изображений: %1. Дважды щёлкните результат, чтобы открыть его.")
-                                   .arg(results.size()), &dialog);
+    auto* summary = new QLabel(&dialog);
     auto* list = new QListWidget(&dialog);
     list->setUniformItemSizes(true);
-    for (const auto& result : results) {
-        const QString name = QString::fromUtf8(result.nameUtf8.data(),
-                                                static_cast<qsizetype>(result.nameUtf8.size()));
-        const QString path = QString::fromUtf8(result.pathUtf8.data(),
-                                                static_cast<qsizetype>(result.pathUtf8.size()));
-        const QString details = QStringLiteral("%1 × %2 · %3 · %4 KiB")
-            .arg(result.width).arg(result.height)
-            .arg(QString::fromStdString(result.format))
-            .arg(static_cast<double>(result.size) / 1024.0, 0, 'f', 1);
-        auto* item = new QListWidgetItem(name + QStringLiteral("  —  ") + details +
-                                         QStringLiteral("\n") + path, list);
-        item->setData(Qt::UserRole, path);
-        item->setData(Qt::UserRole + 1, QVariant::fromValue<qlonglong>(result.id));
-        item->setData(Qt::UserRole + 2, QVariant::fromValue<qlonglong>(result.mtimeNs));
-        item->setToolTip(path);
-    }
+
+    const auto appendResults = [list](const std::vector<iep::core::AssetRecord>& page) {
+        for (const auto& result : page) {
+            const QString name = QString::fromUtf8(result.nameUtf8.data(),
+                                                    static_cast<qsizetype>(result.nameUtf8.size()));
+            const QString path = QString::fromUtf8(result.pathUtf8.data(),
+                                                    static_cast<qsizetype>(result.pathUtf8.size()));
+            const QString details = QStringLiteral("%1 × %2 · %3 · %4 KiB")
+                .arg(result.width).arg(result.height)
+                .arg(QString::fromStdString(result.format))
+                .arg(static_cast<double>(result.size) / 1024.0, 0, 'f', 1);
+            auto* item = new QListWidgetItem(name + QStringLiteral("  —  ") + details +
+                                             QStringLiteral("\n") + path, list);
+            item->setData(Qt::UserRole, path);
+            item->setData(Qt::UserRole + 1, QVariant::fromValue<qlonglong>(result.id));
+            item->setData(Qt::UserRole + 2, QVariant::fromValue<qlonglong>(result.mtimeNs));
+            item->setToolTip(path);
+        }
+    };
+    const auto updateSummary = [&]() {
+        summary->setText(tr("Показано результатов: %1. Дважды щёлкните файл, чтобы открыть его.")
+                             .arg(displayedResults.size()));
+    };
+    appendResults(displayedResults);
+    updateSummary();
+
+    auto* loadMoreButton = new QPushButton(tr("Загрузить ещё"), &dialog);
     auto* closeButton = new QPushButton(tr("Закрыть"), &dialog);
+    loadMoreButton->setVisible(hasMore);
     layout->addWidget(summary);
     layout->addWidget(list, 1);
+    layout->addWidget(loadMoreButton);
     layout->addWidget(closeButton);
+    connect(loadMoreButton, &QPushButton::clicked, &dialog,
+            [this, &query, &displayedResults, list, summary, loadMoreButton, appendResults, updateSummary]() {
+                if (displayedResults.empty()) return;
+                const auto& last = displayedResults.back();
+                query.afterName = last.nameUtf8;
+                query.afterPath = last.pathUtf8;
+                query.afterId = last.id;
+                query.offset = 0;
+                loadMoreButton->setEnabled(false);
+                const auto nextPage = database_->searchAssets(query);
+                if (nextPage.empty()) {
+                    const std::string error = database_->lastError();
+                    if (!error.empty()) {
+                        statusBar()->showMessage(
+                            tr("Ошибка загрузки следующей страницы: %1")
+                                .arg(QString::fromUtf8(error.data(), static_cast<qsizetype>(error.size()))),
+                            12000);
+                    }
+                    loadMoreButton->setVisible(false);
+                    loadMoreButton->setEnabled(true);
+                    updateSummary();
+                    return;
+                }
+                const bool more = nextPage.size() > 100;
+                std::vector<iep::core::AssetRecord> page = nextPage;
+                if (page.size() > 100) page.resize(100);
+                appendResults(page);
+                displayedResults.insert(displayedResults.end(), page.begin(), page.end());
+                updateSummary();
+                loadMoreButton->setVisible(more);
+                loadMoreButton->setEnabled(true);
+                journal_->log(QStringLiteral("catalog.search.page"),
+                    QStringLiteral("loaded=%1 total=%2").arg(page.size()).arg(displayedResults.size()));
+            });
     connect(list, &QListWidget::itemDoubleClicked, &dialog,
             [this, &dialog](QListWidgetItem* item) {
                 const QString path = item->data(Qt::UserRole).toString();
