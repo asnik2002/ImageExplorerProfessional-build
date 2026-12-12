@@ -1,5 +1,6 @@
 #include "iep/core/Database.h"
 #include <sqlite3.h>
+#include <QRegularExpression>
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -52,6 +53,20 @@ std::string escapeFtsPhrase(const std::string& query) {
     }
     phrase += "\"";
     return phrase;
+}
+std::string ftsAndExpression(const std::string& query) {
+    const QString text = QString::fromUtf8(query.data(), static_cast<qsizetype>(query.size()));
+    const QRegularExpression tokenPattern(QStringLiteral("[\\p{L}\\p{N}_]+"));
+    auto matches = tokenPattern.globalMatch(text);
+    QStringList terms;
+    while (matches.hasNext()) {
+        const QString token = matches.next().captured();
+        if (token.isEmpty()) continue;
+        QString escaped = token;
+        escaped.replace(QLatin1Char('"'), QStringLiteral("\"\""));
+        terms.push_back(QStringLiteral("\"") + escaped + QStringLiteral("\"*"));
+    }
+    return terms.join(QStringLiteral(" AND ")).toUtf8().toStdString();
 }
 } // namespace
 
@@ -141,7 +156,7 @@ int Database::userVersion() {
 }
 
 bool Database::backupBeforeMigration(int currentVersion) {
-    if (currentVersion >= 3) return true;
+    if (currentVersion >= 4) return true;
     std::error_code error;
     const bool databaseExists = std::filesystem::exists(databasePath_, error);
     if (error) {
@@ -226,16 +241,24 @@ bool Database::ensureColumn(const char* table, const char* column, const char* d
 
 bool Database::initializeSchema() {
     bool recognitionFtsExists = false;
+    bool assetCatalogFtsExists = false;
+    bool annotationFtsExists = false;
     sqlite3_stmt* ftsCheck = nullptr;
-    if (sqlite3_prepare_v2(db_,
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='recognition_fts';",
-        -1, &ftsCheck, nullptr) != SQLITE_OK) {
+    const char* ftsCheckSql =
+        "SELECT name FROM sqlite_master WHERE type='table' "
+        "AND name IN ('recognition_fts','asset_catalog_fts','annotation_fts');";
+    if (sqlite3_prepare_v2(db_, ftsCheckSql, -1, &ftsCheck, nullptr) != SQLITE_OK) {
         setError(sqlite3_errmsg(db_));
         return false;
     }
-    const int ftsStep = sqlite3_step(ftsCheck);
-    if (ftsStep == SQLITE_ROW) recognitionFtsExists = true;
-    else if (ftsStep != SQLITE_DONE) setError(sqlite3_errmsg(db_));
+    int ftsStep = SQLITE_OK;
+    while ((ftsStep = sqlite3_step(ftsCheck)) == SQLITE_ROW) {
+        const std::string name = columnText(ftsCheck, 0);
+        if (name == "recognition_fts") recognitionFtsExists = true;
+        else if (name == "asset_catalog_fts") assetCatalogFtsExists = true;
+        else if (name == "annotation_fts") annotationFtsExists = true;
+    }
+    if (ftsStep != SQLITE_DONE) setError(sqlite3_errmsg(db_));
     sqlite3_finalize(ftsCheck);
     if (!lastError_.empty()) return false;
 
@@ -318,8 +341,54 @@ bool Database::initializeSchema() {
         }
     }
 
+    const char* catalogFtsSchema = R"SQL(
+        CREATE VIRTUAL TABLE IF NOT EXISTS asset_catalog_fts USING fts5(
+            name, path, content='assets', content_rowid='id', tokenize='unicode61'
+        );
+        CREATE VIRTUAL TABLE IF NOT EXISTS annotation_fts USING fts5(
+            tags_json, content='asset_annotations', content_rowid='asset_id', tokenize='unicode61'
+        );
+        CREATE TRIGGER IF NOT EXISTS assets_catalog_ai AFTER INSERT ON assets BEGIN
+            INSERT INTO asset_catalog_fts(rowid,name,path) VALUES (new.id,new.name,new.path);
+        END;
+        CREATE TRIGGER IF NOT EXISTS assets_catalog_ad AFTER DELETE ON assets BEGIN
+            INSERT INTO asset_catalog_fts(asset_catalog_fts,rowid,name,path)
+            VALUES ('delete',old.id,old.name,old.path);
+        END;
+        CREATE TRIGGER IF NOT EXISTS assets_catalog_au AFTER UPDATE OF name,path ON assets BEGIN
+            INSERT INTO asset_catalog_fts(asset_catalog_fts,rowid,name,path)
+            VALUES ('delete',old.id,old.name,old.path);
+            INSERT INTO asset_catalog_fts(rowid,name,path) VALUES (new.id,new.name,new.path);
+        END;
+        CREATE TRIGGER IF NOT EXISTS annotations_fts_ai AFTER INSERT ON asset_annotations BEGIN
+            INSERT INTO annotation_fts(rowid,tags_json) VALUES (new.asset_id,new.tags_json);
+        END;
+        CREATE TRIGGER IF NOT EXISTS annotations_fts_ad AFTER DELETE ON asset_annotations BEGIN
+            INSERT INTO annotation_fts(annotation_fts,rowid,tags_json)
+            VALUES ('delete',old.asset_id,old.tags_json);
+        END;
+        CREATE TRIGGER IF NOT EXISTS annotations_fts_au AFTER UPDATE OF tags_json ON asset_annotations BEGIN
+            INSERT INTO annotation_fts(annotation_fts,rowid,tags_json)
+            VALUES ('delete',old.asset_id,old.tags_json);
+            INSERT INTO annotation_fts(rowid,tags_json) VALUES (new.asset_id,new.tags_json);
+        END;
+    )SQL";
+    if (!execute(catalogFtsSchema)) {
+        (void)execute("ROLLBACK;");
+        return false;
+    }
     if (!recognitionFtsExists &&
         !execute("INSERT INTO recognition_fts(recognition_fts) VALUES('rebuild');")) {
+        (void)execute("ROLLBACK;");
+        return false;
+    }
+    if (!assetCatalogFtsExists &&
+        !execute("INSERT INTO asset_catalog_fts(asset_catalog_fts) VALUES('rebuild');")) {
+        (void)execute("ROLLBACK;");
+        return false;
+    }
+    if (!annotationFtsExists &&
+        !execute("INSERT INTO annotation_fts(annotation_fts) VALUES('rebuild');")) {
         (void)execute("ROLLBACK;");
         return false;
     }
@@ -329,12 +398,15 @@ bool Database::initializeSchema() {
         CREATE INDEX IF NOT EXISTS idx_assets_sha256 ON assets(sha256);
         CREATE INDEX IF NOT EXISTS idx_assets_mtime ON assets(mtime_ns);
         CREATE INDEX IF NOT EXISTS idx_assets_status_id ON assets(status,id);
+        CREATE INDEX IF NOT EXISTS idx_assets_root_id ON assets(root,id);
+        CREATE INDEX IF NOT EXISTS idx_asset_annotations_rating_favorite
+            ON asset_annotations(rating,favorite,asset_id);
         CREATE INDEX IF NOT EXISTS idx_recognition_asset_mtime
             ON recognition_results(asset_id, source_mtime_ns, language);
         CREATE INDEX IF NOT EXISTS idx_recognition_regions_result
             ON recognition_regions(result_id, ordinal);
     )SQL";
-    if (!execute(indexes) || !execute("PRAGMA user_version=3;") || !execute("COMMIT;")) {
+    if (!execute(indexes) || !execute("PRAGMA user_version=4;") || !execute("COMMIT;")) {
         (void)execute("ROLLBACK;");
         return false;
     }
