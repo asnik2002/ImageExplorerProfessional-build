@@ -463,10 +463,7 @@ void MainWindow::showSelectedPreview() {
         if (ocrButton_) ocrButton_->setEnabled(false);
         if (albumCopyButton_) albumCopyButton_->setEnabled(false);
         if (albumMoveButton_) albumMoveButton_->setEnabled(false);
-        if (previewLabel_) {
-            previewLabel_->setPixmap(QPixmap());
-            previewLabel_->setText(tr("Выберите изображение в каталоге"));
-        }
+        if (previewCanvas_) previewCanvas_->setMessage(tr("Выберите изображение в каталоге"));
         if (detailLabel_) detailLabel_->setText(tr("Выберите изображение в каталоге"));
         updatePropertiesPanel();
         return;
@@ -502,8 +499,7 @@ void MainWindow::showImage(const std::filesystem::path& path) {
         }
     }
 
-    previewLabel_->setPixmap(QPixmap());
-    previewLabel_->setText(tr("Загрузка изображения..."));
+    if (previewCanvas_) previewCanvas_->setMessage(tr("Загрузка изображения..."));
     detailLabel_->setText(iep::core::ImageDecoder::toQString(path));
 
     auto* watcher = new QFutureWatcher<PreviewTaskResult>(this);
@@ -541,8 +537,7 @@ void MainWindow::applyPreview(const std::filesystem::path& path,
                               const iep::core::PreviewResult& result) {
     if (!result.ok()) {
         currentPreview_ = QImage();
-        previewLabel_->setPixmap(QPixmap());
-        previewLabel_->setText(tr("Не удалось декодировать изображение: %1").arg(result.error));
+        if (previewCanvas_) previewCanvas_->setMessage(tr("Не удалось декодировать изображение: %1").arg(result.error));
         detailLabel_->clear();
         journal_->log(QStringLiteral("image.preview.failed"), result.error,
                       iep::core::SessionLogLevel::Warning);
@@ -550,6 +545,7 @@ void MainWindow::applyPreview(const std::filesystem::path& path,
     }
 
     currentPreview_ = result.image;
+    if (previewCanvas_) previewCanvas_->setImage(currentPreview_);
     journal_->log(QStringLiteral("image.preview.ready"),
         QStringLiteral("%1x%2").arg(currentPreview_.width()).arg(currentPreview_.height()));
     refreshPreviewPixmap();

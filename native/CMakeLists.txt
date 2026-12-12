@@ -40,7 +40,9 @@ add_executable(ImageExplorerProfessional WIN32
     src/app/main.cpp
     src/app/MainWindow.cpp
     src/app/MainWindowUi.cpp
+    src/app/PreviewCanvas.cpp
     include/iep/app/MainWindow.h
+    include/iep/app/PreviewCanvas.h
     include/iep/app/AssetListModel.h
 )
 target_link_libraries(ImageExplorerProfessional PRIVATE iep_core Qt6::Widgets Qt6::Concurrent)
@@ -99,7 +101,9 @@ if(IEP_BUILD_TESTS)
         src/app/AssetListModel.cpp
         src/app/MainWindow.cpp
         src/app/MainWindowUi.cpp
+        src/app/PreviewCanvas.cpp
         include/iep/app/MainWindow.h
+        include/iep/app/PreviewCanvas.h
         include/iep/app/AssetListModel.h
     )
     target_link_libraries(iep_ui_smoke_tests PRIVATE iep_core Qt6::Test Qt6::Widgets Qt6::Concurrent)

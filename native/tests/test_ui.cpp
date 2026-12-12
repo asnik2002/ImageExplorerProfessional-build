@@ -1,4 +1,5 @@
 #include "iep/app/MainWindow.h"
+#include "iep/app/PreviewCanvas.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -43,6 +44,7 @@ private slots:
         QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPRootsTree")));
         QVERIFY(window.findChild<QListView*>(QStringLiteral("IEPThumbnailList")));
         QVERIFY(window.findChild<QTabWidget*>(QStringLiteral("IEPAlbumWorkspaceTabs")));
+        QVERIFY(window.findChild<iep::app::PreviewCanvas*>(QStringLiteral("IEPPreviewCanvas")));
         QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPPropertiesTree")));
         QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPMetadataTree")));
         QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPGroupsTree")));

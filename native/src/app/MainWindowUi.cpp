@@ -219,7 +219,12 @@ void MainWindow::buildUi() {
         [this]() { showPlaceholderDialog(tr("Отражение"), tr("Временная панель быстрой коррекции отражения.")); });
     resetViewButton_ = makeToolButton(previewPanel_, tr("↺ Сброс"),
         tr("Сброс визуальных поправок."),
-        [this]() { zoomPercent_ = 100; if (zoomSlider_) zoomSlider_->setValue(100); refreshPreviewPixmap(); });
+        [this]() {
+            zoomPercent_ = 100;
+            if (previewCanvas_) previewCanvas_->setZoom(100);
+            if (zoomSlider_) zoomSlider_->setValue(100);
+            refreshPreviewPixmap();
+        });
 
     previewHeader->addWidget(brightnessButton_);
     previewHeader->addWidget(contrastButton_);
@@ -261,6 +266,7 @@ void MainWindow::buildUi() {
     connect(zoomSlider_, &QSlider::valueChanged, this, [this](int value) {
         zoomPercent_ = value;
         if (zoomLabel_) zoomLabel_->setText(QStringLiteral("%1%").arg(value));
+        if (previewCanvas_) previewCanvas_->setZoom(value);
         refreshPreviewPixmap();
     });
     previewHeader->addWidget(zoomSlider_);
@@ -268,14 +274,14 @@ void MainWindow::buildUi() {
     previewHeader->addWidget(zoomLabel_);
     previewLayout->addLayout(previewHeader);
 
-    previewLabel_ = new QLabel(tr("Выберите изображение в каталоге"), previewPanel_);
-    previewLabel_->setObjectName(QStringLiteral("IEPPreviewCanvas"));
-    previewLabel_->setAlignment(Qt::AlignCenter);
-    previewLabel_->setMinimumSize(260, 220);
-    previewLabel_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    previewLabel_->setStyleSheet(QStringLiteral(
-        "QLabel { background: #10141b; color: #9ca8b8; border: none; }"));
-    previewLayout->addWidget(previewLabel_, 1);
+    previewCanvas_ = new PreviewCanvas(previewPanel_);
+    previewCanvas_->setMessage(tr("Выберите изображение в каталоге"));
+    previewCanvas_->setZoomChangedCallback([this](int value) {
+        zoomPercent_ = value;
+        if (zoomSlider_ && zoomSlider_->value() != value) zoomSlider_->setValue(value);
+        if (zoomLabel_) zoomLabel_->setText(QStringLiteral("%1%").arg(value));
+    });
+    previewLayout->addWidget(previewCanvas_, 1);
 
     detailLabel_ = new QLabel(tr("Выберите изображение в каталоге"), previewPanel_);
     detailLabel_->setObjectName(QStringLiteral("IEPPreviewInfo"));
@@ -1288,18 +1294,7 @@ void MainWindow::updateThumbPositionButton() {
 }
 
 void MainWindow::refreshPreviewPixmap() {
-    if (!previewLabel_) return;
-    if (currentPreview_.isNull()) {
-        previewLabel_->setPixmap(QPixmap());
-        return;
-    }
-    const QSize available = previewLabel_->size().expandedTo(QSize(1, 1));
-    const QSize scaledTarget(
-        std::max(1, available.width() * zoomPercent_ / 100),
-        std::max(1, available.height() * zoomPercent_ / 100));
-    previewLabel_->setText(QString());
-    previewLabel_->setPixmap(QPixmap::fromImage(currentPreview_).scaled(
-        scaledTarget, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    if (previewCanvas_) previewCanvas_->update();
 }
 
 void MainWindow::updatePropertiesPanel() {

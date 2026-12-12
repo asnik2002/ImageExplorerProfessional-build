@@ -2,6 +2,7 @@
 
 #include "iep/core/Database.h"
 #include "iep/app/AssetListModel.h"
+#include "iep/app/PreviewCanvas.h"
 #include "iep/core/FileScanner.h"
 #include "iep/core/ImageDecoder.h"
 #include "iep/core/OcrEngine.h"
@@ -131,7 +132,7 @@ private:
     QSplitter* albumSplitter_{nullptr};
     QWidget* previewPanel_{nullptr};
     QLabel* previewTitle_{nullptr};
-    QLabel* previewLabel_{nullptr};
+    PreviewCanvas* previewCanvas_{nullptr};
     QLabel* detailLabel_{nullptr};
     QLabel* zoomLabel_{nullptr};
     QToolButton* previousButton_{nullptr};
