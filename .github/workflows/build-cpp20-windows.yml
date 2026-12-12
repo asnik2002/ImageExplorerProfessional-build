@@ -632,6 +632,7 @@ jobs:
           - Средняя абсолютная ошибка RGB: $([Math]::Round($uiGlobal.meanAbsoluteErrorRgb, 4))
           - Глобальный SSIM: $([Math]::Round($uiGlobal.ssimGlobal, 5))
           - Размер скриншотов: $($uiComparison.width) × $($uiComparison.height)
+          - Каталог 100 000 записей: вставка $($catalogBenchmark.insertMs) мс; keyset-чтение $($catalogBenchmark.queryMs) мс.
           - Метрики по областям интерфейса: UI_COMPARISON_METRICS.json
           - Визуальная карта отличий (усиление ×4): UI_COMPARISON_DIFF.png
 
