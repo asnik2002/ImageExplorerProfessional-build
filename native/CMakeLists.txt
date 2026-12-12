@@ -51,6 +51,14 @@ if(MSVC)
     target_link_options(ImageExplorerProfessional PRIVATE /OPT:REF /OPT:ICF)
 endif()
 
+# Small offline utility used by CI to compare the actual C++ window screenshot
+# with the original Python 0.4.5 reference. It is not deployed with the product.
+add_executable(iep_ui_compare tools/ui_compare.cpp)
+target_link_libraries(iep_ui_compare PRIVATE Qt6::Core Qt6::Gui)
+if(MSVC)
+    target_compile_options(iep_ui_compare PRIVATE /W4 /permissive- /utf-8 /EHsc /Zc:__cplusplus /Zc:preprocessor)
+endif()
+
 if(IEP_BUILD_TESTS)
     enable_testing()
     find_package(Qt6 6.12.1 REQUIRED COMPONENTS Test)
