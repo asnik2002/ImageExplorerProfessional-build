@@ -164,3 +164,8 @@ Run #190 exposed a correctness issue in the new multi-select copy path: selected
 ## UI comparison review — dock geometry
 
 The first C++20 screenshot was visually close but the bottom thumbnail dock began 22px too low. The old comparator's hard-coded regions were also inaccurate: thumbnails included the right properties dock, and right-properties metrics covered only the upper main area. The comparator now uses measured 0.4.5 coordinates (98px top chrome, main bottom 538px, thumbnails top 548px, 136px right dock) and emits the reference geometry in JSON. Screenshot mode clears persisted dock state and applies deterministic target sizes after the 1280x800 resize. Still only empty-state comparison; populated preview/metadata scenario remains future work.
+
+
+## Review correction — QtTest diagnostic macro
+
+Qt 6.12 rejected the added QTRY_VERIFY2_WITH_TIMEOUT invocation because its timeout/message argument order differs from the assumed signature. The test now emits the current copy status with qInfo and uses the established QTRY_VERIFY_WITH_TIMEOUT macro. Product code is unchanged by this correction; rerun required.

@@ -227,8 +227,8 @@ private slots:
             const QString copiedPath = QDir(albumRoot).filePath(QStringLiteral("source.png"));
             const QString secondCopiedPath = QDir(albumRoot).filePath(QStringLiteral("second-source.png"));
             QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(copiedPath), 5000);
-            QTRY_VERIFY2_WITH_TIMEOUT(QFileInfo::exists(secondCopiedPath), 5000,
-                qPrintable(window.statusBar()->currentMessage()));
+            qInfo() << "Batch copy status:" << window.statusBar()->currentMessage();
+            QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(secondCopiedPath), 5000);
             QFile original(sourcePath);
             QFile copied(copiedPath);
             QFile originalSecond(secondSourcePath);

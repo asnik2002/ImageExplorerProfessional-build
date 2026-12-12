@@ -235,3 +235,8 @@ Run #190 failed one UI integration assertion: the second selected image was not 
 ## UI comparison geometry calibration
 
 Run #186's 87.29% exact-pixel result compared the empty-library shell. Visual inspection showed the C++ bottom thumbnails dock started at y=570 while the 0.4.5 reference started at y=548. The comparator also used stale region rectangles and incorrectly included the right dock in the thumbnail region. Corrected the reference geometry to main bottom y=538, thumbnail top y=548, right properties width 136px, and separated the right dock from the thumbnail region. C++ UI snapshot mode now clears saved window state and applies the measured 220px thumbnail dock / 120px properties width after resizing to 1280x800. The next UI comparison must be reviewed visually; this does not yet constitute populated-state parity.
+
+
+## Run #191 — test diagnostic macro correction
+
+Run #191 reached the Release build but failed compiling the UI test because QTRY_VERIFY2_WITH_TIMEOUT was called with the wrong QtTest argument order for Qt 6.12. Replaced it with the already-used QTRY_VERIFY_WITH_TIMEOUT and a preceding qInfo status diagnostic. This was a test-source compile error, not a product-code or runtime failure. The next run must compile and execute the unknown-mtime batch-copy regression.
