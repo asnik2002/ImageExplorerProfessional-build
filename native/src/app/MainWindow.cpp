@@ -822,13 +822,13 @@ void MainWindow::compareSelectedImages() {
     const auto firstPreview = iep::core::ImageDecoder::decodePreview(firstPath, QSize(1600, 1600));
     if (!firstPreview.ok()) {
         QMessageBox::warning(this, tr("Сравнение изображений"),
-            tr("Не удалось открыть первое изображение: %1").arg(QString::fromStdString(firstPreview.error)));
+            tr("Не удалось открыть первое изображение: %1").arg(firstPreview.error));
         return;
     }
     const auto secondPreview = iep::core::ImageDecoder::decodePreview(secondPath, QSize(1600, 1600));
     if (!secondPreview.ok()) {
         QMessageBox::warning(this, tr("Сравнение изображений"),
-            tr("Не удалось открыть второе изображение: %1").arg(QString::fromStdString(secondPreview.error)));
+            tr("Не удалось открыть второе изображение: %1").arg(secondPreview.error));
         return;
     }
 
