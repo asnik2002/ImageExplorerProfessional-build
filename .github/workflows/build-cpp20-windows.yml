@@ -371,7 +371,7 @@ jobs:
             Add-Type -AssemblyName System.Drawing
             $uiImage = [System.Drawing.Image]::FromFile($env:IEP_UI_SNAPSHOT)
             try {
-              if ($uiImage.Width -ne 1700 -or $uiImage.Height -ne 1050) {
+              if ($uiImage.Width -ne 1280 -or $uiImage.Height -ne 800) {
                 throw "C++20 UI screenshot has unexpected dimensions: $($uiImage.Width)x$($uiImage.Height)"
               }
             }
