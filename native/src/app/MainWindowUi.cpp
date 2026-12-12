@@ -4,6 +4,7 @@
 #include <QAbstractItemView>
 #include <QAction>
 #include <QApplication>
+#include <QClipboard>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
@@ -167,8 +168,7 @@ void MainWindow::buildUi() {
         tr("Распознать текст на выбранном изображении локально."),
         [this]() {
             if (recognitionDock_) recognitionDock_->show();
-            if (currentAssetId_ > 0) recognizeSelected();
-            else statusBar()->showMessage(tr("Выберите изображение из библиотеки для распознавания."), 8000);
+            recognizeSelected();
         });
     ocrButton_->setObjectName(QStringLiteral("IEPToolbarOcr"));
     addToolbarAction(tr("Карантин"), QStyle::SP_TrashIcon,
@@ -940,6 +940,17 @@ void MainWindow::buildDockPanels() {
     recognitionTree_->setObjectName(QStringLiteral("IEPRecognitionTree"));
     setTreeColumns(recognitionTree_, {tr("Файл"), tr("Найдено"), tr("Распознанный текст")});
     recognitionTree_->header()->setSectionResizeMode(1, QHeaderView::Interactive);
+    recognitionTree_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(recognitionTree_, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint& at) {
+        auto* item = recognitionTree_->itemAt(at);
+        if (!item) return;
+        const QString text = item->toolTip(2);
+        if (text.isEmpty()) return;
+        QMenu menu(this);
+        auto* copy = menu.addAction(tr("Копировать полный текст"));
+        if (menu.exec(recognitionTree_->viewport()->mapToGlobal(at)) == copy)
+            QApplication::clipboard()->setText(text);
+    });
     recognitionDock_->setWidget(recognitionTree_);
     addDockWidget(Qt::RightDockWidgetArea, recognitionDock_);
     recognitionDock_->hide();
@@ -958,7 +969,7 @@ void MainWindow::buildDockPanels() {
             currentAssetPath_ = std::filesystem::path(path.toStdWString());
             currentAssetId_ = item->data(0, Qt::UserRole + 1).toLongLong();
             currentAssetMtimeNs_ = item->data(0, Qt::UserRole + 2).toLongLong();
-            showImage(currentAssetPath_);
+            showImage(currentAssetPath_, {}, item->data(0, Qt::UserRole + 3).toInt());
             if (ocrButton_) ocrButton_->setEnabled(currentAssetId_ > 0 && !ocrWatcher_.isRunning());
         });
 }
@@ -1028,7 +1039,7 @@ void MainWindow::buildMenus() {
     addMenuAction(toolsMenu_, tr("Реестр графических форматов"), this,
         [this]() { showCodecRegistry(false); });
     addMenuAction(toolsMenu_, tr("Распознавание содержимого…"), this,
-        [this]() { recognitionDock_->show(); if (currentAssetId_ > 0) recognizeSelected(); });
+        [this]() { recognitionDock_->show(); recognizeSelected(); });
     addMenuAction(toolsMenu_, tr("Голосовое управление…"), this,
         [this]() { showPlaceholderDialog(tr("Голосовое управление"), tr("Настройка локального голосового управления.")); });
     addMenuAction(toolsMenu_, tr("Уменьшить размер файла…"), this,

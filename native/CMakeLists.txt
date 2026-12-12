@@ -102,6 +102,9 @@ if(IEP_BUILD_TESTS)
         COMMAND ${CMAKE_COMMAND} -E make_directory
             "$<TARGET_FILE_DIR:iep_native_tests>/tests/fixtures"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/ocr-pages.tif"
+            "$<TARGET_FILE_DIR:iep_native_tests>/tests/fixtures/ocr-pages.tif"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/two-pages.tif"
             "$<TARGET_FILE_DIR:iep_native_tests>/tests/fixtures/two-pages.tif"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different

@@ -69,6 +69,9 @@ private:
     };
     struct OcrTaskResult {
         iep::core::OcrResult result;
+        std::filesystem::path path;
+        int page{0};
+        std::int64_t sourceMtime{0};
         std::int64_t assetId{0};
         QString error;
         QString persistenceError;

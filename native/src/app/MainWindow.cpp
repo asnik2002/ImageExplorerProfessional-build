@@ -422,24 +422,22 @@ void MainWindow::advanceSlideshow() {
 }
 
 void MainWindow::recognizeSelected() {
-    if (currentPage_ > 0) {
-        statusBar()->showMessage(tr("Для OCR этой страницы экспортируйте её в PNG и добавьте копию в каталог."), 8000);
-        return;
-    }
     if (ocrWatcher_.isRunning()) return;
     const std::int64_t assetId = currentAssetId_;
-    const std::int64_t indexedMtime = currentAssetMtimeNs_;
+    std::int64_t indexedMtime = currentAssetMtimeNs_;
     const auto path = currentAssetPath_;
-    if (assetId <= 0 || path.empty()) {
+    if (path.empty() || currentPreview_.isNull()) {
         statusBar()->showMessage(tr("Выберите изображение из каталога или результата OCR-поиска."));
         return;
     }
     std::int64_t currentMtime = 0;
-    if (!readModifiedNs(path, currentMtime) || currentMtime != indexedMtime) {
+    if (!readModifiedNs(path, currentMtime) || (assetId > 0 && currentMtime != indexedMtime) ||
+        previewSourceKey_ != iep::core::ImageDecoder::cacheKey(path)) {
         statusBar()->showMessage(tr("Файл изменился после индексации. Сначала обновите каталог."));
         return;
     }
 
+    indexedMtime = currentMtime;
     const auto engine = ocrEngine_;
     const auto databasePath = databasePath_;
     const auto journal = journal_;
@@ -456,9 +454,12 @@ void MainWindow::recognizeSelected() {
     statusBar()->showMessage(tr("OCR: распознавание русского и английского текста..."));
 
     ocrWatcher_.setFuture(QtConcurrent::run([engine, databasePath, journal, tessdataPath, cancel = ocrCancel_,
-                                              path, assetId, indexedMtime]() {
+                                              path, assetId, indexedMtime, page = currentPage_]() {
         OcrTaskResult task;
         task.assetId = assetId;
+        task.path = path;
+        task.page = page;
+        task.sourceMtime = indexedMtime;
         std::int64_t beforeMtime = 0;
         if (!readModifiedNs(path, beforeMtime) || beforeMtime != indexedMtime) {
             task.error = QStringLiteral("Файл изменился после индексации. Обновите каталог и повторите OCR.");
@@ -479,7 +480,7 @@ void MainWindow::recognizeSelected() {
         options.cancel = cancel.get();
         options.dpi = 300;
         options.pageSegMode = 3;
-        task.result = engine->recognizeFile(path, options);
+        task.result = engine->recognizeFile(path, options, page);
         if (cancel->load(std::memory_order_relaxed)) {
             task.cancelled = true;
             return task;
@@ -497,6 +498,9 @@ void MainWindow::recognizeSelected() {
             return task;
         }
 
+        // The catalogue index currently has one recognition record per asset.
+        // Keep other pages and unindexed files available in the session panel.
+        if (page != 0 || assetId <= 0) return task;
         std::vector<iep::core::RecognitionRegionRecord> regions;
         regions.reserve(task.result.regions.size());
         for (const auto& source : task.result.regions) {
@@ -553,7 +557,7 @@ void MainWindow::applyOcrResult(const OcrTaskResult& result) {
         ocrCancelButton_->setText(tr("Отменить OCR"));
     }
     ocrCancel_.reset();
-    if (ocrButton_) ocrButton_->setEnabled(currentAssetId_ > 0 && !ocrWatcher_.isRunning());
+    if (ocrButton_) ocrButton_->setEnabled(!currentPreview_.isNull() && !ocrWatcher_.isRunning());
     if (result.cancelled) {
         if (ocrText_) ocrText_->setPlainText(tr("Распознавание отменено. Результат не сохранён."));
         statusBar()->showMessage(tr("OCR отменён пользователем. Результат не сохранён."), 8000);
@@ -561,14 +565,9 @@ void MainWindow::applyOcrResult(const OcrTaskResult& result) {
                       iep::core::SessionLogLevel::Info);
         return;
     }
-    if (result.assetId > 0 && result.assetId != currentAssetId_) {
-        statusBar()->showMessage(tr("OCR завершён для ранее выбранного изображения; результат сохранён в каталоге."), 10000);
-        journal_->log(QStringLiteral("ocr.ui.result_for_previous_selection"),
-                      QStringLiteral("asset=%1 persisted=%2").arg(result.assetId).arg(result.persisted));
-        return;
-    }
+    const bool stillSelected = result.path == currentAssetPath_ && result.page == currentPage_;
     if (!result.error.isEmpty()) {
-        ocrText_->setPlainText(tr("Ошибка OCR: %1").arg(result.error));
+        if (stillSelected) ocrText_->setPlainText(tr("Ошибка OCR: %1").arg(result.error));
         statusBar()->showMessage(tr("Распознавание не завершено: %1").arg(result.error), 15000);
         journal_->log(QStringLiteral("ocr.ui.failed"), result.error,
                       iep::core::SessionLogLevel::Warning);
@@ -578,22 +577,24 @@ void MainWindow::applyOcrResult(const OcrTaskResult& result) {
         result.result.text.data(), static_cast<qsizetype>(result.result.text.size()));
     const QString displayText = recognized.trimmed().isEmpty()
         ? tr("Текст не обнаружен.") : recognized;
-    if (ocrText_) ocrText_->setPlainText(displayText);
+    if (stillSelected && ocrText_) ocrText_->setPlainText(displayText);
     if (recognitionTree_) {
         for (int i = recognitionTree_->topLevelItemCount() - 1; i >= 0; --i) {
             auto* existing = recognitionTree_->topLevelItem(i);
-            if (existing->data(0, Qt::UserRole + 1).toLongLong() == result.assetId)
+            if (existing->data(0, Qt::UserRole).toString() == iep::core::ImageDecoder::toQString(result.path) &&
+                existing->data(0, Qt::UserRole + 3).toInt() == result.page)
                 delete recognitionTree_->takeTopLevelItem(i);
         }
-        const QString path = iep::core::ImageDecoder::toQString(currentAssetPath_);
+        const QString path = iep::core::ImageDecoder::toQString(result.path);
         auto* row = new QTreeWidgetItem(recognitionTree_, QStringList{
-            QFileInfo(path).fileName(),
+            QFileInfo(path).fileName() + (result.page ? tr(" · стр. %1").arg(result.page + 1) : QString()),
             QString::number(result.result.regions.size()),
             displayText.left(320).replace(QChar::LineFeed, QChar::Space)
         });
         row->setData(0, Qt::UserRole, path);
         row->setData(0, Qt::UserRole + 1, QVariant::fromValue<qlonglong>(result.assetId));
-        row->setData(0, Qt::UserRole + 2, QVariant::fromValue<qlonglong>(currentAssetMtimeNs_));
+        row->setData(0, Qt::UserRole + 2, QVariant::fromValue<qlonglong>(result.sourceMtime));
+        row->setData(0, Qt::UserRole + 3, result.page);
         row->setToolTip(2, displayText);
         recognitionTree_->setCurrentItem(row);
         if (recognitionDock_) recognitionDock_->show();
@@ -601,7 +602,7 @@ void MainWindow::applyOcrResult(const OcrTaskResult& result) {
     const QString indexStatus = result.persisted
         ? tr("сохранено в поисковый индекс")
         : (result.persistenceError.isEmpty()
-            ? tr("не сохранено")
+            ? tr("текст доступен в панели текущего сеанса")
             : tr("индекс не обновлён: %1").arg(result.persistenceError));
     statusBar()->showMessage(
         tr("OCR завершён · уверенность %1% · слов: %2 · %3")
@@ -2043,6 +2044,7 @@ void MainWindow::applyPreview(const std::filesystem::path& path,
     }
 
     currentPreview_ = result.image;
+    if (ocrButton_) ocrButton_->setEnabled(!ocrWatcher_.isRunning());
     if (previewCanvas_) previewCanvas_->setImage(adjustments_.render(currentPreview_));
     journal_->log(QStringLiteral("image.preview.ready"),
         QStringLiteral("%1x%2").arg(currentPreview_.width()).arg(currentPreview_.height()));

@@ -1393,6 +1393,11 @@ void NativeCoreTests::ocrEngineRecognizesEnglishAndRussianText() {
     QVERIFY(russianResult.meanConfidence > 40);
     QVERIFY(!russianResult.regions.empty());
 
+    const auto pages = std::filesystem::path(QDir(fixtureDirectory).filePath(QStringLiteral("ocr-pages.tif")).toStdWString());
+    const auto secondPage = engine.recognizeFile(pages, options, 1);
+    QVERIFY2(secondPage.ok, secondPage.error.c_str());
+    QCOMPARE(QString::fromUtf8(secondPage.text.c_str()).trimmed().toUpper(), russianText.trimmed());
+    QVERIFY(!engine.recognizeFile(pages, options, 2).ok);
     OcrOptions invalidOptions = options;
     invalidOptions.dpi = 40;
     const auto invalidResult = engine.recognizeFile(

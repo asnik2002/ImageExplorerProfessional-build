@@ -59,7 +59,7 @@ public:
     [[nodiscard]] OcrResult recognize(const QImage& image,
                                       const OcrOptions& options = {});
     [[nodiscard]] OcrResult recognizeFile(const std::filesystem::path& imagePath,
-                                          const OcrOptions& options = {});
+                                          const OcrOptions& options = {}, int page = 0);
 
 private:
     mutable std::mutex mutex_;

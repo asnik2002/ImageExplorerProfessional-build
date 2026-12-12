@@ -214,7 +214,7 @@ OcrResult OcrEngine::recognize(const QImage& sourceImage, const OcrOptions& opti
 }
 
 OcrResult OcrEngine::recognizeFile(const std::filesystem::path& imagePath,
-                                   const OcrOptions& options) {
+                                   const OcrOptions& options, int page) {
     if (options.cancel && options.cancel->load(std::memory_order_relaxed)) {
         OcrResult cancelled;
         cancelled.error = "OCR cancelled.";
@@ -231,6 +231,12 @@ OcrResult OcrEngine::recognizeFile(const std::filesystem::path& imagePath,
         return result;
     }
 
+    reader.setDecideFormatFromContent(true);
+    if (page < 0 || (page > 0 && !reader.jumpToImage(page))) {
+        OcrResult result;
+        result.error = "Requested OCR page is unavailable.";
+        return result;
+    }
     const QSize original = reader.size();
     if (!original.isValid()) {
         OcrResult result;
