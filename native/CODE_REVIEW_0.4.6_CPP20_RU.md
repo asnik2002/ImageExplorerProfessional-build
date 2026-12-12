@@ -169,3 +169,8 @@ The first C++20 screenshot was visually close but the bottom thumbnail dock bega
 ## Review correction — QtTest diagnostic macro
 
 Qt 6.12 rejected the added QTRY_VERIFY2_WITH_TIMEOUT invocation because its timeout/message argument order differs from the assumed signature. The test now emits the current copy status with qInfo and uses the established QTRY_VERIFY_WITH_TIMEOUT macro. Product code is unchanged by this correction; rerun required.
+
+
+## Review follow-up — apply dock size after show
+
+Run #193 passed all tests and build steps, but the screenshot SHA-256 was identical to run #186, proving the pre-show resizeDocks call did not affect the active QMainWindow layout. The snapshot-only geometry adjustment now runs 80ms after show(), sets a 220px minimum for the bottom thumbnail dock in snapshot mode, applies resizeDocks again, and logs actual dock geometries. This is intentionally limited to UI snapshot mode; user-resized production layouts remain governed by saved QSettings. Verify screenshot hash and measured dock y-position in the next CI run.

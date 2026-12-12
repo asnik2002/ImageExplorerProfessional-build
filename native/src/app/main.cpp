@@ -153,12 +153,23 @@ int main(int argc, char* argv[]) {
         if (uiSnapshot) {
             // Capture at the common hosted-runner viewport used by both implementations.
             window.resize(1280, 800);
-            if (auto* thumbnails = window.findChild<QDockWidget*>(QStringLiteral("IEPThumbDock")))
-                window.resizeDocks({thumbnails}, {220}, Qt::Vertical);
-            if (auto* properties = window.findChild<QDockWidget*>(QStringLiteral("IEPInfoDock")))
-                window.resizeDocks({properties}, {120}, Qt::Horizontal);
         }
         window.show();
+        if (uiSnapshot) {
+            // QMainWindow may defer dock layout until after show(); apply the
+            // reference geometry only after the dock layout is active.
+            QTimer::singleShot(80, &application, [&window]() {
+                if (auto* thumbnails = window.findChild<QDockWidget*>(QStringLiteral("IEPThumbDock"))) {
+                    thumbnails->setMinimumHeight(220);
+                    window.resizeDocks({thumbnails}, {220}, Qt::Vertical);
+                    qInfo() << "UI snapshot thumbnail dock geometry:" << thumbnails->geometry();
+                }
+                if (auto* properties = window.findChild<QDockWidget*>(QStringLiteral("IEPInfoDock"))) {
+                    window.resizeDocks({properties}, {120}, Qt::Horizontal);
+                    qInfo() << "UI snapshot properties dock geometry:" << properties->geometry();
+                }
+            });
+        }
         if (startupBenchmark) {
             // Normal startup deliberately leaves OCR uninitialized. The marker is
             // written after the main window has been shown and the event loop starts.

@@ -240,3 +240,10 @@ Run #186's 87.29% exact-pixel result compared the empty-library shell. Visual in
 ## Run #191 — test diagnostic macro correction
 
 Run #191 reached the Release build but failed compiling the UI test because QTRY_VERIFY2_WITH_TIMEOUT was called with the wrong QtTest argument order for Qt 6.12. Replaced it with the already-used QTRY_VERIFY_WITH_TIMEOUT and a preceding qInfo status diagnostic. This was a test-source compile error, not a product-code or runtime failure. The next run must compile and execute the unknown-mtime batch-copy regression.
+
+
+## Run #193 — актуальный кандидат прошёл полный CI
+
+Run #193 завершился SUCCESS на коммите 04ae6aeb2056ad39b0d3a7268a1263a1a593bd86. QtTest 32/32, CTest 3/3, EXE smoke PASS, OCR rus/eng PASS, UI layout PASS, startup median 142.17 ms / P95 145.37 ms (20 процессов), каталог 100 000 записей: insert 6077 ms, query 91 ms. Пакетное копирование с mtime=0 и пакетное назначение категории двум изображениям прошли UI regression. EXE 7,018,496 bytes; SHA-256 2a8adfc69b54f8af45c0e2c68fd731887e37859cf8119503a68ad84ef5f018b8. Сравнение пустого UI состояния: exact RGB 87.2936%, MAE 11.779, global SSIM 0.919407.
+
+Визуальная инспекция выявила, что dock-resize, вызванный до показа окна, не применился: screenshot hash остался идентичным run #186. Перенесено применение высоты thumbnail dock на 80ms после show() и добавлена запись фактической геометрии в CI log. Это изменение ожидает следующего UI screenshot CI. Полная populated-state parity пока не измерена.
