@@ -337,16 +337,22 @@ private slots:
                 QItemSelectionModel::Select | QItemSelectionModel::Rows);
             list->selectionModel()->select(secondIndex,
                 QItemSelectionModel::Select | QItemSelectionModel::Rows);
+            QCOMPARE(list->selectionModel()->selectedIndexes().size(), 2);
+            QCOMPARE(QDir::cleanPath(fileSystemModel->filePath(albumTree->currentIndex())),
+                     QDir::cleanPath(moveRoot));
             QTRY_VERIFY_WITH_TIMEOUT(moveButton->isEnabled(), 5000);
             QTimer::singleShot(100, []() {
                 for (QWidget* widget : QApplication::topLevelWidgets()) {
                     if (auto* dialog = qobject_cast<QMessageBox*>(widget)) {
-                        dialog->done(QMessageBox::Yes);
-                        return;
+                        if (auto* yesButton = dialog->button(QMessageBox::Yes)) {
+                            yesButton->click();
+                            return;
+                        }
                     }
                 }
             });
             moveButton->click();
+            qInfo() << "Move operation status:" << window.statusBar()->currentMessage();
 
             const QString movedFirstPath = QDir(moveRoot).filePath(QStringLiteral("source.png"));
             const QString movedSecondPath = QDir(moveRoot).filePath(QStringLiteral("second-source.png"));
