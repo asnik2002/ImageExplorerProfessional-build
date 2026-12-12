@@ -186,7 +186,7 @@ void MainWindow::buildUi() {
     auto* central = new QWidget(this);
     auto* outer = new QVBoxLayout(central);
     outer->setContentsMargins(6, 6, 6, 6);
-    outer->setSpacing(4);
+    outer->setSpacing(6);
     mainSplitter_ = new QSplitter(Qt::Horizontal, central);
     mainSplitter_->setObjectName(QStringLiteral("IEPMainSplitter"));
     mainSplitter_->setChildrenCollapsible(false);
@@ -201,18 +201,18 @@ void MainWindow::buildUi() {
     previewPanel_->setObjectName(QStringLiteral("IEPPreviewWorkspace"));
     auto* previewLayout = new QVBoxLayout(previewPanel_);
     previewLayout->setContentsMargins(0, 0, 0, 0);
-    previewLayout->setSpacing(4);
+    previewLayout->setSpacing(6);
 
     auto* previewHeader = new QHBoxLayout;
     previewHeader->setContentsMargins(0, 0, 0, 0);
-    previewHeader->setSpacing(5);
+    previewHeader->setSpacing(6);
     previewTitle_ = new QLabel(tr("ПРЕДВАРИТЕЛЬНЫЙ ПРОСМОТР"), previewPanel_);
     previewTitle_->setObjectName(QStringLiteral("IEPPreviewTitle"));
     previewTitle_->setStyleSheet(QStringLiteral("font-weight:600; letter-spacing:1px;"));
     previewHeader->addWidget(previewTitle_, 1);
 
-    previousButton_ = makeToolButton(previewPanel_, tr("◀ Назад"),
-        tr("Предыдущее изображение (стрелка влево)."),
+    previousButton_ = makeToolButton(previewPanel_, tr("◀"),
+        tr("Назад (стрелка влево)."),
         [this]() {
             if (!assetList_ || assetModel_->rowCount() <= 0) return;
             const int row = std::max(0, assetList_->currentIndex().row() - 1);
@@ -221,8 +221,8 @@ void MainWindow::buildUi() {
     slideshowButton_ = makeToolButton(previewPanel_, tr("▶"),
         tr("Автопросмотр: запуск / пауза."),
         [this]() { showPlaceholderDialog(tr("Автопросмотр"), tr("Настройки автоматического просмотра изображений. Интерфейс будет подключён отдельным пакетом.")); });
-    nextButton_ = makeToolButton(previewPanel_, tr("Вперёд ▶"),
-        tr("Следующее изображение (стрелка вправо)."),
+    nextButton_ = makeToolButton(previewPanel_, tr("▶"),
+        tr("Вперёд (стрелка вправо)."),
         [this]() {
             if (!assetList_ || assetModel_->rowCount() <= 0) return;
             const int row = std::min(assetModel_->rowCount() - 1, assetList_->currentIndex().row() + 1);
@@ -673,7 +673,7 @@ void MainWindow::buildDockPanels() {
     auto* thumbContainer = new QWidget(thumbnailsDock_);
     auto* thumbLayout = new QVBoxLayout(thumbContainer);
     thumbLayout->setContentsMargins(4, 4, 4, 4);
-    thumbLayout->setSpacing(3);
+    thumbLayout->setSpacing(6);
     assetList_ = new QListView(thumbContainer);
     assetList_->setObjectName(QStringLiteral("IEPThumbnailList"));
     assetList_->setViewMode(QListView::IconMode);
