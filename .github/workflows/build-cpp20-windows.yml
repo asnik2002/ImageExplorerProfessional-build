@@ -536,7 +536,7 @@ jobs:
           В этой сборке временные заглушки допустимы для функций, бизнес-логика которых ещё не перенесена. Это не production-релиз и он не должен заменять рабочую версию 0.4.5. Выпуск требует функционального соответствия, полного регрессионного тестирования, ревью кода и отдельного Release Gate.
           "@
           $uiReport | Set-Content 'dist/native/UI_COMPARISON_REPORT_RU.md' -Encoding utf8
-$payloadFiles = @(
+          $payloadFiles = @(
             Get-ChildItem -Path $stage -File -Recurse -Force |
               Where-Object { $_.Name -notin @('BUILD_MANIFEST.json', 'acceptance_latest.json', 'SHA256SUMS.txt') } |
               Sort-Object FullName |
@@ -665,7 +665,7 @@ $payloadFiles = @(
           )
           $checksumLines | Set-Content 'dist/native/SHA256SUMS.txt' -Encoding ascii
 
-                    Compress-Archive -Path 'dist/native/*' -DestinationPath 'IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64.zip' -Force
+          Compress-Archive -Path 'dist/native/*' -DestinationPath 'IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64.zip' -Force
           $zipHash = (Get-FileHash 'IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64.zip' -Algorithm SHA256).Hash.ToLower()
           "$zipHash  IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64.zip" | Set-Content 'IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64_SHA256.txt'
           Get-Item $exe | Select-Object Name,Length | Format-Table
