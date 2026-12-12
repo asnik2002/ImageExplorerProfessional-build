@@ -193,8 +193,8 @@ private slots:
         secondAnnotation.favorite = false;
         secondAnnotation.rating = 2;
         secondAnnotation.colorLabel = "red";
-        secondAnnotation.tagsJson = "[\\"second-existing-tag\\"]";
-        secondAnnotation.albumsJson = "[\\"Second album\\"]";
+        secondAnnotation.tagsJson = "[\"second-existing-tag\"]";
+        secondAnnotation.albumsJson = "[\"Second album\"]";
         QVERIFY2(seed.upsertAnnotation(secondAnnotation), seed.lastError().c_str());
         seed.close();
 
