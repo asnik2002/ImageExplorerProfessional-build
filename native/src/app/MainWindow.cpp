@@ -34,6 +34,7 @@
 #include <QStringList>
 #include <QPixmap>
 #include <QPushButton>
+#include <QToolButton>
 #include <QAction>
 #include <QDockWidget>
 #include <QFileInfo>
