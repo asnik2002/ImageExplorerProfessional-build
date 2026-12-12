@@ -93,6 +93,7 @@ private:
     void showFullscreenPreview();
     void applyTheme(const QString& theme);
     void updateThumbPositionButton();
+    void applyThumbnailSettings();
     void refreshPreviewPixmap();
     void updatePropertiesPanel();
     void addLibraryRoot(const QString& path);

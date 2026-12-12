@@ -25,6 +25,7 @@
 #include <QInputDialog>
 #include <QKeySequence>
 #include <QLabel>
+#include <QListView>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
@@ -830,7 +831,7 @@ void MainWindow::buildDockPanels() {
             if (!item) return;
             const QString path = item->data(0, Qt::UserRole).toString();
             if (path.isEmpty()) return;
-            currentAssetPath_ = pathFromQString(path);
+            currentAssetPath_ = std::filesystem::path(path.toStdWString());
             currentAssetId_ = item->data(0, Qt::UserRole + 1).toLongLong();
             currentAssetMtimeNs_ = item->data(0, Qt::UserRole + 2).toLongLong();
             showImage(currentAssetPath_);
@@ -1312,6 +1313,16 @@ void MainWindow::updateThumbPositionButton() {
     thumbPositionButton_->setToolTip(right
         ? (english ? tr("Move thumbnails to the bottom") : tr("Переместить миниатюры вниз"))
         : (english ? tr("Move thumbnails to the right") : tr("Переместить миниатюры вправо")));
+}
+
+void MainWindow::applyThumbnailSettings() {
+    if (!assetList_ || !thumbnailSizeSlider_ || !thumbnailSpacingSlider_) return;
+    const int size = thumbnailSizeSlider_->value();
+    const int spacing = thumbnailSpacingSlider_->value();
+    const int imageHeight = static_cast<int>(size * 0.72);
+    assetList_->setIconSize(QSize(size, imageHeight));
+    assetList_->setGridSize(QSize(size + std::max(28, spacing * 2 + 16), imageHeight + 58));
+    assetList_->setSpacing(spacing);
 }
 
 void MainWindow::refreshPreviewPixmap() {
