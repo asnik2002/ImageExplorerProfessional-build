@@ -111,6 +111,10 @@ void OcrEngine::shutdown() noexcept {
 OcrResult OcrEngine::recognize(const QImage& sourceImage, const OcrOptions& options) {
     std::scoped_lock lock(mutex_);
     OcrResult result;
+    if (options.cancel && options.cancel->load(std::memory_order_relaxed)) {
+        result.error = "OCR cancelled.";
+        return result;
+    }
     if (!api_) {
         result.error = "OCR engine is not initialized.";
         return result;
@@ -195,6 +199,11 @@ OcrResult OcrEngine::recognize(const QImage& sourceImage, const OcrOptions& opti
 
 OcrResult OcrEngine::recognizeFile(const std::filesystem::path& imagePath,
                                    const OcrOptions& options) {
+    if (options.cancel && options.cancel->load(std::memory_order_relaxed)) {
+        OcrResult cancelled;
+        cancelled.error = "OCR cancelled.";
+        return cancelled;
+    }
     const QString path = pathToQString(imagePath);
     QImageReader reader(path);
     reader.setAutoTransform(true);

@@ -178,6 +178,8 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         closing_ = true;
         requestWorkerStop();
         if (searchTimer_) searchTimer_->stop();
+        if (similarityProgressTimer_) similarityProgressTimer_->stop();
+        if (similarityProgressDialog_) similarityProgressDialog_->hide();
         centralWidget()->setEnabled(false);
         for (auto* action : findChildren<QAction*>()) action->setEnabled(false);
         for (auto* dock : findChildren<QDockWidget*>()) dock->setEnabled(false);
@@ -371,6 +373,7 @@ void MainWindow::recognizeSelected() {
             task.error = QStringLiteral("Файл изменился после индексации. Обновите каталог и повторите OCR.");
             return task;
         }
+        if (stop->load()) return task;
         if (!engine->isReady() && !engine->initialize(tessdataPath, "eng+rus")) {
             task.error = QString::fromStdString(engine->lastError());
             journal->log(QStringLiteral("ocr.initialize.failed"), task.error,
@@ -651,7 +654,11 @@ void MainWindow::findSimilarImages(SimilaritySearchMode mode) {
                 task.error = "The reference image changed before hashing started.";
                 return task;
             }
-            const auto referenceHash = iep::core::ImageSimilarity::compute(referencePath, includePerceptual);
+            const auto referenceHash = iep::core::ImageSimilarity::compute(referencePath, includePerceptual, cancel.get());
+            if (cancel->load(std::memory_order_relaxed)) {
+                task.cancelled = true;
+                return task;
+            }
             std::int64_t referenceMtimeAfter = 0;
             if (!referenceHash.sha256Ok) {
                 task.error = referenceHash.error.empty()
@@ -693,7 +700,8 @@ void MainWindow::findSimilarImages(SimilaritySearchMode mode) {
 
                     if (asset.sha256.empty() ||
                         (includePerceptual && (asset.phash.empty() || asset.dhash.empty()))) {
-                        const auto hash = iep::core::ImageSimilarity::compute(assetPath, includePerceptual);
+                        const auto hash = iep::core::ImageSimilarity::compute(assetPath, includePerceptual, cancel.get());
+                        if (cancel->load(std::memory_order_relaxed)) break;
                         if (!hash.sha256Ok) {
                             ++task.errors;
                             continue;

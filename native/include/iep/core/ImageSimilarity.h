@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <filesystem>
 #include <string>
 
@@ -16,7 +17,8 @@ struct ImageHashResult {
 
 class ImageSimilarity final {
 public:
-    [[nodiscard]] static ImageHashResult compute(const std::filesystem::path& path, bool includePerceptual = true);
+    [[nodiscard]] static ImageHashResult compute(const std::filesystem::path& path, bool includePerceptual = true,
+                                                 const std::atomic_bool* cancel = nullptr);
     [[nodiscard]] static int similarityPercent(const std::string& pHashA,
                                                 const std::string& dHashA,
                                                 const std::string& pHashB,

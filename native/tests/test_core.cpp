@@ -641,6 +641,11 @@ void NativeCoreTests::imageSimilarityHashesExactAndVisualCopies() {
     QCOMPARE(ImageSimilarity::similarityPercent(pngHash.phash, pngHash.dhash,
                                                 bmpHash.phash, bmpHash.dhash), 100);
     QCOMPARE(pngHash.sha256, exactHash.sha256);
+    std::atomic_bool stopHashing{true};
+    const auto cancelledHash = ImageSimilarity::compute(
+        std::filesystem::path(pngPath.toStdWString()), true, &stopHashing);
+    QVERIFY(!cancelledHash.sha256Ok && !cancelledHash.perceptualOk);
+    QVERIFY(cancelledHash.sha256.empty());
     const auto shaOnly = ImageSimilarity::compute(std::filesystem::path(pngPath.toStdWString()), false);
     QVERIFY(shaOnly.sha256Ok);
     QVERIFY(!shaOnly.perceptualOk);
@@ -1252,6 +1257,12 @@ void NativeCoreTests::ocrEngineRecognizesEnglishAndRussianText() {
     QVERIFY2(QFile::exists(russianPath),
              qPrintable(QStringLiteral("Russian OCR fixture is missing: %1").arg(russianPath)));
 
+    std::atomic_bool stopRecognition{true};
+    OcrOptions stoppedOptions = options;
+    stoppedOptions.cancel = &stopRecognition;
+    const auto stopped = engine.recognizeFile(
+        std::filesystem::path(englishPath.toStdWString()), stoppedOptions);
+    QVERIFY(!stopped.ok && stopped.text.empty() && stopped.regions.empty());
     const auto englishResult = engine.recognizeFile(
         std::filesystem::path(englishPath.toStdWString()), options);
     QVERIFY2(englishResult.ok, englishResult.error.c_str());

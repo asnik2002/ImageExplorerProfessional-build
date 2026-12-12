@@ -124,8 +124,11 @@ std::string computePHash(const QImage& source) {
 
 } // namespace
 
-ImageHashResult ImageSimilarity::compute(const std::filesystem::path& path, bool includePerceptual) {
+ImageHashResult ImageSimilarity::compute(const std::filesystem::path& path, bool includePerceptual,
+                                         const std::atomic_bool* cancel) {
     ImageHashResult result;
+    const auto cancelled = [cancel] { return cancel && cancel->load(std::memory_order_relaxed); };
+    if (cancelled()) return result;
     if (path.empty()) {
         result.error = "Image path is empty.";
         return result;
@@ -139,6 +142,7 @@ ImageHashResult ImageSimilarity::compute(const std::filesystem::path& path, bool
 
     QCryptographicHash sha256(QCryptographicHash::Sha256);
     while (!file.atEnd()) {
+        if (cancelled()) return result;
         const QByteArray chunk = file.read(1024 * 1024);
         if (chunk.isEmpty()) {
             if (file.error() != QFileDevice::NoError) {
@@ -153,6 +157,7 @@ ImageHashResult ImageSimilarity::compute(const std::filesystem::path& path, bool
         result.error = file.errorString().toStdString();
         return result;
     }
+    if (cancelled()) return result;
     result.sha256 = sha256.result().toHex().toStdString();
     result.sha256Ok = result.sha256.size() == 64;
     if (!includePerceptual) return result;
