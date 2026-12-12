@@ -330,6 +330,14 @@ jobs:
               if (Test-Path $env:IEP_SMOKE_ERROR) { Get-Content $env:IEP_SMOKE_ERROR -Raw | Write-Host }
               throw 'C++20 UI screenshot was not created.'
             }
+            Add-Type -AssemblyName System.Drawing
+            $uiImage = [System.Drawing.Image]::FromFile($env:IEP_UI_SNAPSHOT)
+            try {
+              if ($uiImage.Width -ne 1700 -or $uiImage.Height -ne 1050) {
+                throw "C++20 UI screenshot has unexpected dimensions: $($uiImage.Width)x$($uiImage.Height)"
+              }
+            }
+            finally { $uiImage.Dispose() }
             $marker = (Get-Content $env:IEP_SMOKE_MARKER -Raw).Trim()
             if ($marker -ne 'ok|0.4.6|cpp20-native-qt|ui-snapshot|reference=0.4.5') {
               throw "Unexpected UI screenshot marker: $marker"
