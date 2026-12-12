@@ -5,8 +5,19 @@
 #include <algorithm>
 #include <cstdint>
 #include <system_error>
+#include <mutex>
 
 namespace iep::core {
+namespace {
+void enforceDecoderAllocationLimit() {
+    static std::once_flag configured;
+    std::call_once(configured, []() {
+        QImageReader::setAllocationLimit(static_cast<int>(
+            ImageDecoder::MaxUnscaledDecodeBytes / (1024ll * 1024ll)));
+    });
+}
+} // namespace
+
 QString ImageDecoder::toQString(const std::filesystem::path& path) {
 #ifdef _WIN32
     return QString::fromStdWString(path.native());
@@ -83,12 +94,9 @@ ImageInfo ImageDecoder::probe(const std::filesystem::path& path) {
 PreviewResult ImageDecoder::decodePreview(const std::filesystem::path& path, const QSize& maximumSize) {
     PreviewResult result;
 
-    // QImageReader's global allocation guard is a second line of defence:
-    // some image plugins advertise ScaledSize but may still allocate the full
-    // decoded raster internally. Keep their peak allocation within the same
-    // budget used below for formats that cannot scale before decoding.
-    QImageReader::setAllocationLimit(static_cast<int>(
-        MaxUnscaledDecodeBytes / (1024ll * 1024ll)));
+    // QImageReader's global allocation guard is a second line of defence.
+    // Configure it exactly once because previews may be decoded concurrently.
+    enforceDecoderAllocationLimit();
 
     if (!maximumSize.isValid() || maximumSize.width() <= 0 || maximumSize.height() <= 0) {
         result.error = QStringLiteral("Preview dimensions must be positive.");
