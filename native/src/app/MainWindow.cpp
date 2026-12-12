@@ -166,8 +166,8 @@ MainWindow::MainWindow(std::filesystem::path databasePath, QWidget* parent,
 }
 
 void MainWindow::requestWorkerStop() {
-    shutdownRequested_->store(true);
-    if (scanCancel_) scanCancel_->store(true);
+    if (ocrCancel_) ocrCancel_->store(true, std::memory_order_relaxed);
+    if (scanCancel_) scanCancel_->store(true, std::memory_order_relaxed);
     if (activePreviewCancel_) activePreviewCancel_->store(true);
     if (similarityCancel_) similarityCancel_->store(true);
     if (assetModel_) assetModel_->stopThumbnails();
@@ -360,11 +360,18 @@ void MainWindow::recognizeSelected() {
     const auto databasePath = databasePath_;
     const auto journal = journal_;
     const auto tessdataPath = pathFromQString(QCoreApplication::applicationDirPath()) / "tessdata";
+    ocrCancel_ = std::make_shared<std::atomic_bool>(false);
+    if (ocrButton_) ocrButton_->setEnabled(false);
+    if (ocrCancelButton_) {
+        ocrCancelButton_->setText(tr("Отменить OCR"));
+        ocrCancelButton_->setEnabled(true);
+        ocrCancelButton_->setVisible(true);
+    }
     if (ocrText_) ocrText_->setPlainText(tr("Распознавание выполняется в фоновом потоке..."));
     if (recognitionDock_) recognitionDock_->show();
     statusBar()->showMessage(tr("OCR: распознавание русского и английского текста..."));
 
-    ocrWatcher_.setFuture(QtConcurrent::run([engine, databasePath, journal, tessdataPath, stop = shutdownRequested_,
+    ocrWatcher_.setFuture(QtConcurrent::run([engine, databasePath, journal, tessdataPath, cancel = ocrCancel_,
                                               path, assetId, indexedMtime]() {
         OcrTaskResult task;
         task.assetId = assetId;
@@ -373,7 +380,10 @@ void MainWindow::recognizeSelected() {
             task.error = QStringLiteral("Файл изменился после индексации. Обновите каталог и повторите OCR.");
             return task;
         }
-        if (stop->load()) return task;
+        if (cancel->load(std::memory_order_relaxed)) {
+            task.cancelled = true;
+            return task;
+        }
         if (!engine->isReady() && !engine->initialize(tessdataPath, "eng+rus")) {
             task.error = QString::fromStdString(engine->lastError());
             journal->log(QStringLiteral("ocr.initialize.failed"), task.error,
@@ -382,11 +392,14 @@ void MainWindow::recognizeSelected() {
         }
 
         iep::core::OcrOptions options;
-        options.cancel = stop.get();
+        options.cancel = cancel.get();
         options.dpi = 300;
         options.pageSegMode = 3;
         task.result = engine->recognizeFile(path, options);
-        if (stop->load()) return task;
+        if (cancel->load(std::memory_order_relaxed)) {
+            task.cancelled = true;
+            return task;
+        }
         if (!task.result.ok) {
             task.error = QString::fromStdString(task.result.error);
             journal->log(QStringLiteral("ocr.recognition.failed"), task.error,
@@ -403,6 +416,10 @@ void MainWindow::recognizeSelected() {
         std::vector<iep::core::RecognitionRegionRecord> regions;
         regions.reserve(task.result.regions.size());
         for (const auto& source : task.result.regions) {
+            if (cancel->load(std::memory_order_relaxed)) {
+                task.cancelled = true;
+                return task;
+            }
             iep::core::RecognitionRegionRecord region;
             region.ordinal = source.ordinal;
             region.text = source.text;
@@ -419,6 +436,10 @@ void MainWindow::recognizeSelected() {
         const std::string metricsJson =
             "{\"meanConfidence\":" + std::to_string(task.result.meanConfidence) +
             ",\"regionCount\":" + std::to_string(regions.size()) + "}";
+        if (cancel->load(std::memory_order_relaxed)) {
+            task.cancelled = true;
+            return task;
+        }
         iep::core::Database writer(databasePath);
         if (!writer.open()) {
             task.persistenceError = QString::fromStdString(writer.lastError());
@@ -442,7 +463,20 @@ void MainWindow::recognizeSelected() {
 }
 
 void MainWindow::applyOcrResult(const OcrTaskResult& result) {
+    if (ocrCancelButton_) {
+        ocrCancelButton_->setVisible(false);
+        ocrCancelButton_->setEnabled(true);
+        ocrCancelButton_->setText(tr("Отменить OCR"));
+    }
+    ocrCancel_.reset();
     if (ocrButton_) ocrButton_->setEnabled(currentAssetId_ > 0 && !ocrWatcher_.isRunning());
+    if (result.cancelled) {
+        if (ocrText_) ocrText_->setPlainText(tr("Распознавание отменено. Результат не сохранён."));
+        statusBar()->showMessage(tr("OCR отменён пользователем. Результат не сохранён."), 8000);
+        journal_->log(QStringLiteral("ocr.cancelled"), QStringLiteral("asset=%1").arg(result.assetId),
+                      iep::core::SessionLogLevel::Info);
+        return;
+    }
     if (result.assetId > 0 && result.assetId != currentAssetId_) {
         statusBar()->showMessage(tr("OCR завершён для ранее выбранного изображения; результат сохранён в каталоге."), 10000);
         journal_->log(QStringLiteral("ocr.ui.result_for_previous_selection"),

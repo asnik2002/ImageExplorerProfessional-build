@@ -67,6 +67,9 @@ private slots:
         QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPPropertiesTree")));
         QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPMetadataTree")));
         auto* ocrAction = window.findChild<QAction*>(QStringLiteral("IEPToolbarOcr"));
+        auto* ocrCancelButton = window.findChild<QPushButton*>(QStringLiteral("IEPOcrCancelButton"));
+        QVERIFY(ocrCancelButton);
+        QVERIFY(!ocrCancelButton->isVisible());
         auto* infoDock = window.findChild<QDockWidget*>(QStringLiteral("IEPInfoDock"));
         auto* mainSplitter = window.findChild<QSplitter*>(QStringLiteral("IEPMainSplitter"));
         auto* leftWorkspace = window.findChild<QWidget*>(QStringLiteral("IEPLeftWorkspace"));

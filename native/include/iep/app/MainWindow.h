@@ -73,6 +73,7 @@ private:
         QString error;
         QString persistenceError;
         bool persisted{false};
+        bool cancelled{false};
     };
     enum class SimilaritySearchMode { Both, ExactOnly, VisualOnly };
     struct SimilarityMatch {
@@ -143,7 +144,7 @@ private:
     bool closing_{false};
     QTimer* closeRetry_{nullptr};
     std::shared_ptr<std::atomic_bool> scanCancel_;
-    std::shared_ptr<std::atomic_bool> shutdownRequested_{std::make_shared<std::atomic_bool>(false)};
+    std::shared_ptr<std::atomic_bool> ocrCancel_;
 
     std::filesystem::path currentAssetPath_;
     QString currentRoot_;

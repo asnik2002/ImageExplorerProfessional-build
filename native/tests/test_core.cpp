@@ -1263,6 +1263,7 @@ void NativeCoreTests::ocrEngineRecognizesEnglishAndRussianText() {
     const auto stopped = engine.recognizeFile(
         std::filesystem::path(englishPath.toStdWString()), stoppedOptions);
     QVERIFY(!stopped.ok && stopped.text.empty() && stopped.regions.empty());
+    QCOMPARE(QString::fromStdString(stopped.error), QStringLiteral("OCR cancelled."));
     const auto englishResult = engine.recognizeFile(
         std::filesystem::path(englishPath.toStdWString()), options);
     QVERIFY2(englishResult.ok, englishResult.error.c_str());

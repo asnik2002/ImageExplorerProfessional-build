@@ -411,6 +411,8 @@ void MainWindow::buildUi() {
     statsLabel_->setObjectName(QStringLiteral("IEPStatsLabel"));
     ocrCancelButton_ = new QPushButton(tr("Отменить OCR"), this);
     ocrCancelButton_->setObjectName(QStringLiteral("IEPOcrCancelButton"));
+    ocrCancelButton_->setToolTip(tr("Остановить текущее распознавание. Незавершённый результат не будет сохранён."));
+    ocrCancelButton_->setEnabled(false);
     ocrCancelButton_->setVisible(false);
     statusBar()->addWidget(statusLabel_, 1);
     statusBar()->addPermanentWidget(progressBar_);
@@ -418,7 +420,12 @@ void MainWindow::buildUi() {
     statusBar()->addPermanentWidget(ocrCancelButton_);
 
     connect(ocrCancelButton_, &QPushButton::clicked, this, [this]() {
-        statusBar()->showMessage(tr("Запрос отмены OCR принят; текущая операция завершится безопасно."), 5000);
+        if (!ocrCancel_) return;
+        ocrCancel_->store(true, std::memory_order_relaxed);
+        ocrCancelButton_->setEnabled(false);
+        ocrCancelButton_->setText(tr("Отмена..."));
+        statusBar()->showMessage(tr("Запрошена отмена OCR. Текущий этап завершается безопасно..."), 8000);
+        if (journal_) journal_->log(QStringLiteral("ocr.cancel.requested"));
     });
     connect(thumbnailsDock_, &QDockWidget::dockLocationChanged, this, [this](Qt::DockWidgetArea) {
         updateThumbPositionButton();

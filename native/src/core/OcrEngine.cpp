@@ -156,7 +156,13 @@ OcrResult OcrEngine::recognize(const QImage& sourceImage, const OcrOptions& opti
     const int recognizeResult = api_->Recognize(options.cancel ? &monitor : nullptr);
     if (recognizeResult != 0) {
         api_->Clear();
-        result.error = "Tesseract recognition failed.";
+        result.error = options.cancel && options.cancel->load(std::memory_order_relaxed)
+            ? "OCR cancelled." : "Tesseract recognition failed.";
+        return result;
+    }
+    if (options.cancel && options.cancel->load(std::memory_order_relaxed)) {
+        api_->Clear();
+        result.error = "OCR cancelled.";
         return result;
     }
 
@@ -165,10 +171,15 @@ OcrResult OcrEngine::recognize(const QImage& sourceImage, const OcrOptions& opti
     result.meanConfidence = api_->MeanTextConf();
     result.ok = true;
 
+    bool cancelledDuringRegionCollection = false;
     if (options.collectWordRegions) {
         if (tesseract::ResultIterator* iterator = api_->GetIterator()) {
             int ordinal = 0;
             do {
+                if (options.cancel && options.cancel->load(std::memory_order_relaxed)) {
+                    cancelledDuringRegionCollection = true;
+                    break;
+                }
                 std::unique_ptr<char[]> word(iterator->GetUTF8Text(tesseract::RIL_WORD));
                 if (!word || word[0] == '\0') continue;
 
@@ -194,6 +205,11 @@ OcrResult OcrEngine::recognize(const QImage& sourceImage, const OcrOptions& opti
     }
 
     api_->Clear();
+    if (cancelledDuringRegionCollection ||
+        (options.cancel && options.cancel->load(std::memory_order_relaxed))) {
+        result = {};
+        result.error = "OCR cancelled.";
+    }
     return result;
 }
 
@@ -238,6 +254,11 @@ OcrResult OcrEngine::recognizeFile(const std::filesystem::path& imagePath,
     }
 
     const QImage image = reader.read();
+    if (options.cancel && options.cancel->load(std::memory_order_relaxed)) {
+        OcrResult cancelled;
+        cancelled.error = "OCR cancelled.";
+        return cancelled;
+    }
     if (image.isNull()) {
         OcrResult result;
         result.error = "Image decoding for OCR failed: " + reader.errorString().toStdString();
