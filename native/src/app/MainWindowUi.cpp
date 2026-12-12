@@ -152,7 +152,7 @@ void MainWindow::buildUi() {
             if (currentAssetId_ > 0) recognizeSelected();
             else statusBar()->showMessage(tr("Выберите изображение из библиотеки для распознавания."), 8000);
         });
-    ocrButton_->setEnabled(false);
+    ocrButton_->setObjectName(QStringLiteral("IEPToolbarOcr"));
     addToolbarAction(tr("Карантин"), QStyle::SP_TrashIcon,
         tr("Управление файлами, помещёнными в карантин."),
         [this]() { showPlaceholderDialog(tr("Карантин"), tr("Панель карантина версии 0.4.5. Операции с файлами отключены в UI Comparison Build.")); });
@@ -410,6 +410,7 @@ void MainWindow::buildUi() {
         addDockWidget(Qt::RightDockWidgetArea, thumbnailsDock_);
 
     updateThumbPositionButton();
+    if (infoDock_) resizeDocks({infoDock_}, {136}, Qt::Horizontal);
     applyThumbnailSettings();
     applyTheme(savedTheme);
 
@@ -424,7 +425,6 @@ void MainWindow::buildUi() {
     auto* journalShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+L")), this);
     connect(journalShortcut, &QShortcut::activated, this, [this]() { showJournal(); });
 
-    statusBar()->showMessage(tr("Локальная обработка. Облачная передача отключена."), 5000);
 }
 
 void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
@@ -566,7 +566,7 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
         QModelIndex index = albumTree_->currentIndex();
         QString path = index.isValid() ? albumFsModel_->filePath(index) : albumFsModel_->rootPath();
         if (path.isEmpty()) path = albumFsModel_->rootPath();
-        albumDestinationLabel_->setText(tr("Папка назначения: %1").arg(path));
+        albumDestinationLabel_->setText(tr("Папка назначения: %1").arg(QDir::toNativeSeparators(path)));
     };
     connect(albumTree_->selectionModel(), &QItemSelectionModel::currentChanged,
             this, [updateAlbumDestination](const QModelIndex&, const QModelIndex&) { updateAlbumDestination(); });

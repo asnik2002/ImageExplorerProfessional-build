@@ -5,9 +5,11 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QDockWidget>
+#include <QStatusBar>
 #include <QImage>
 #include <QLineEdit>
 #include <QLabel>
+#include <QAction>
 #include <QListView>
 #include <QMenuBar>
 #include <QSlider>
@@ -48,6 +50,13 @@ private slots:
         QVERIFY(window.findChild<QWidget*>(QStringLiteral("IEPPreviewCanvas")));
         QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPPropertiesTree")));
         QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPMetadataTree")));
+        auto* ocrAction = window.findChild<QAction*>(QStringLiteral("IEPToolbarOcr"));
+        auto* infoDock = window.findChild<QDockWidget*>(QStringLiteral("IEPInfoDock"));
+        auto* destinationLabel = window.findChild<QLabel*>(QStringLiteral("IEPAlbumDestinationLabel"));
+        QVERIFY(ocrAction && ocrAction->isEnabled());
+        QVERIFY(infoDock && infoDock->width() <= 145);
+        QVERIFY(destinationLabel && destinationLabel->text().contains(QChar('\\')));
+        QVERIFY(window.statusBar()->currentMessage().isEmpty());
         QCOMPARE(window.findChild<QLabel*>(QStringLiteral("IEPStatusLabel"))->text(), QStringLiteral("Готово"));
         QCOMPARE(window.findChild<QLabel*>(QStringLiteral("IEPStatsLabel"))->text(), QStringLiteral("В каталоге: 0"));
         QVERIFY(window.findChild<QLabel*>(QStringLiteral("IEPPreviewInfo"))->text().isEmpty());

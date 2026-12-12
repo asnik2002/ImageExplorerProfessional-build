@@ -237,7 +237,6 @@ void MainWindow::chooseAndOpenImage() {
         currentAssetPath_ = std::filesystem::path(file.toStdWString());
         currentAssetId_ = 0;
         currentAssetMtimeNs_ = 0;
-        if (ocrButton_) ocrButton_->setEnabled(false);
         showImage(currentAssetPath_);
     }
 }
@@ -261,7 +260,6 @@ void MainWindow::recognizeSelected() {
     const auto databasePath = databasePath_;
     const auto journal = journal_;
     const auto tessdataPath = pathFromQString(QCoreApplication::applicationDirPath()) / "tessdata";
-    if (ocrButton_) ocrButton_->setEnabled(false);
     if (ocrText_) ocrText_->setPlainText(tr("Распознавание выполняется в фоновом потоке..."));
     if (recognitionDock_) recognitionDock_->show();
     statusBar()->showMessage(tr("OCR: распознавание русского и английского текста..."));
