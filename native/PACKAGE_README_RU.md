@@ -25,6 +25,7 @@
 - `acceptance_latest.json` — результат Release Gate для этой сравнительной сборки.
 - `ImageExplorerProfessional.exe.sha256.txt` — SHA-256 исполняемого файла.
 - `STARTUP_BENCHMARK.json` — измерения 20 отдельных запусков.
+- `CATALOG_BENCHMARK.json` — время заполнения и keyset-постраничного чтения каталога из 100 000 записей.
 - `UI_REFERENCE_0.4.5.png` и `UI_COMPARISON_CPP20.png` — эталон и скриншот нативного интерфейса.
 - `UI_COMPARISON_METRICS.json` — точное совпадение пикселей, средняя ошибка RGB, глобальный SSIM и метрики областей.
 - `UI_COMPARISON_DIFF.png` — визуальная карта отличий с усилением контраста ×4.
