@@ -138,13 +138,25 @@ int main(int argc, char* argv[]) {
     }
     const int width = reference.width();
     const int height = reference.height();
+
+    // These boundaries follow the measured 0.4.5 layout at the common
+    // 1280x800 CI viewport: 242 px library, 145 px properties, 98 px
+    // top controls, 231 px thumbnail dock and 33 px status bar.
+    const int topHeight = std::min(98, height);
+    const int statusTop = std::max(0, height - 33);
+    const int thumbnailTop = std::max(topHeight, height - 264);
+    const int mainBottom = std::max(topHeight, thumbnailTop - 13);
+    const int mainHeight = std::max(0, mainBottom - topHeight);
+    const int leftWidth = std::min(242, width);
+    const int rightWidth = std::min(145, width);
+    const int previewWidth = std::max(0, width - leftWidth - rightWidth);
     const std::array<std::pair<QString, QRect>, 6> regions{{
-        {QStringLiteral("top_menu"), QRect(0, 0, width, std::min(60, height))},
-        {QStringLiteral("left_library"), QRect(0, 60, std::min(245, width), std::max(0, height - 390))},
-        {QStringLiteral("preview"), QRect(std::min(245, width), 60, std::max(0, width - 515), std::max(0, height - 390))},
-        {QStringLiteral("right_properties"), QRect(std::max(0, width - 270), 60, std::min(270, width), std::max(0, height - 390))},
-        {QStringLiteral("thumbnails"), QRect(0, std::max(0, height - 330), width, std::min(210, height))},
-        {QStringLiteral("status"), QRect(0, std::max(0, height - 120), width, std::min(120, height))}
+        {QStringLiteral("top_toolbar"), QRect(0, 0, width, topHeight)},
+        {QStringLiteral("left_library"), QRect(0, topHeight, leftWidth, mainHeight)},
+        {QStringLiteral("preview"), QRect(leftWidth, topHeight, previewWidth, mainHeight)},
+        {QStringLiteral("right_properties"), QRect(leftWidth + previewWidth, topHeight, rightWidth, mainHeight)},
+        {QStringLiteral("thumbnails"), QRect(0, thumbnailTop, width, std::max(0, statusTop - thumbnailTop))},
+        {QStringLiteral("status"), QRect(0, statusTop, width, std::max(0, height - statusTop))}
     }};
 
     QJsonObject root;
