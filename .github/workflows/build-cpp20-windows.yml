@@ -281,7 +281,7 @@ jobs:
               }
               $marker = (Get-Content $env:IEP_SMOKE_MARKER -Raw).Trim()
               if ($marker -ne 'ok|0.4.6|cpp20-native-qt|startup-ready|ocr=lazy') {
-                throw "Unexpected startup marker in sample $i: $marker"
+                throw "Unexpected startup marker in sample ${i}: $marker"
               }
               $measurements.Add([Math]::Round($timer.Elapsed.TotalMilliseconds, 2))
             }
