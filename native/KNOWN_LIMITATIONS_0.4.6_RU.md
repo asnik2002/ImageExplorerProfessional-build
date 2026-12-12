@@ -1,8 +1,10 @@
 # Image Explorer Professional 0.4.6 — известные ограничения
 
-**Текущая контрольная сборка:** Run #212 PASS, commit 2082d4af9fe0e96688928a237e8497c83bdca1fa; Windows x64 / MSVC 2022 / Qt 6.12.1 / C++20 Release.  
-**Артефакт:** `IEP-0.4.6-cpp20-native-candidate`; EXE 7 181 312 байт; SHA-256 `4e61a73f8eedf966b597405601e995077723e899ae17d7041bac86efde477bed`.  
-**Тесты:** 37 core + 7 UI + 3 CTest; 0 failed, 0 skipped. Startup median 153.33 ms / observed P95 177.82 ms (warm OS cache); 100k catalogue insert 6.987 s, 100 pages query 106 ms. UI empty-workspace comparison: 91.77% exact pixels, SSIM 0.93989; this is not a full-screen-by-screen parity claim.  
+**Текущая контрольная сборка:** Run #214 PASS, commit 1708c792bc7e470dc34ad3a20c2c272f8c9ec88b; Windows x64 / MSVC 2022 / Qt 6.12.1 / C++20 Release.  
+**Артефакт:** `IEP-0.4.6-cpp20-native-candidate`; EXE 7 186 432 байта; SHA-256 `9ad423539c7ddeae3af074eb059ca05eea766fc914958e84f5adfe0e4a19ae71`.  
+**Тесты:** 37 core + 7 UI + 3 CTest; 0 failed, 0 skipped. Startup median 151.26 ms / observed P95 164.00 ms (warm OS cache); 100k catalogue insert 6.742 s, 100 pages query 102 ms. UI empty-workspace comparison: 91.77% exact pixels, SSIM 0.93989; this is not a full-screen-by-screen parity claim.  
+**Последние функциональные изменения:** отмена OCR с остановкой Tesseract без сохранения неполного результата; слайд-шоу с паузой, интервалом 1–60 секунд и циклической навигацией. Оба изменения прошли Release CI.  
+**CI #213:** компиляция остановилась из-за отсутствующего include `QToolButton`; исправлено в commit 1708c79, после чего полный Run #214 завершился PASS.  
 **Эталон:** Python/PySide6 0.4.5  
 **Язык:** C++20 / Qt 6 Widgets
 
