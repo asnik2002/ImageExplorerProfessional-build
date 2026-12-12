@@ -272,7 +272,7 @@ void MainWindow::buildUi() {
     previewHeader->addWidget(new QLabel(tr("Масштаб"), previewPanel_));
     zoomSlider_ = new QSlider(Qt::Horizontal, previewPanel_);
     zoomSlider_->setObjectName(QStringLiteral("IEPZoomSlider"));
-    zoomSlider_->setRange(25, 500);
+    zoomSlider_->setRange(10, 1000);
     zoomSlider_->setValue(100);
     zoomSlider_->setMaximumWidth(150);
     connect(zoomSlider_, &QSlider::valueChanged, this, [this](int value) {

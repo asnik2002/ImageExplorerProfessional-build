@@ -38,7 +38,7 @@ void PreviewCanvas::setImage(const QImage& image) {
 }
 
 void PreviewCanvas::setZoom(int value) {
-    const int next = std::clamp(value, 10, 800);
+    const int next = std::clamp(value, 10, 1000);
     if (next == zoom_) return;
     zoom_ = next;
     update();

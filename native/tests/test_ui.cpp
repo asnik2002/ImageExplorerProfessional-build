@@ -59,7 +59,10 @@ private slots:
         QCOMPARE(window.findChild<QToolButton*>(QStringLiteral("IEPQuickRotate"))->text(), QStringLiteral("↻ 90°"));
         QCOMPARE(window.findChild<QToolButton*>(QStringLiteral("IEPQuickMirror"))->text(), QStringLiteral("⇆ Отразить"));
         QCOMPARE(window.findChild<QToolButton*>(QStringLiteral("IEPQuickReset"))->text(), QStringLiteral("↺ Сброс"));
-        QVERIFY(window.findChild<QSlider*>(QStringLiteral("IEPZoomSlider")));
+        auto* zoomSlider = window.findChild<QSlider*>(QStringLiteral("IEPZoomSlider"));
+        QVERIFY(zoomSlider);
+        QCOMPARE(zoomSlider->minimum(), 10);
+        QCOMPARE(zoomSlider->maximum(), 1000);
         QVERIFY(window.findChild<QSlider*>(QStringLiteral("IEPThumbnailSize")));
         QVERIFY(window.findChild<QComboBox*>(QStringLiteral("IEPThemeSelector")));
         QVERIFY(window.findChild<QComboBox*>(QStringLiteral("IEPLanguageSelector")));
