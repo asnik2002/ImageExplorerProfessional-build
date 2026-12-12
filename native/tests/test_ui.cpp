@@ -7,6 +7,7 @@
 #include <QDockWidget>
 #include <QImage>
 #include <QLineEdit>
+#include <QLabel>
 #include <QListView>
 #include <QMenuBar>
 #include <QSlider>
@@ -47,6 +48,9 @@ private slots:
         QVERIFY(window.findChild<QWidget*>(QStringLiteral("IEPPreviewCanvas")));
         QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPPropertiesTree")));
         QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPMetadataTree")));
+        QCOMPARE(window.findChild<QLabel*>(QStringLiteral("IEPStatusLabel"))->text(), QStringLiteral("Готово"));
+        QCOMPARE(window.findChild<QLabel*>(QStringLiteral("IEPStatsLabel"))->text(), QStringLiteral("В каталоге: 0"));
+        QVERIFY(window.findChild<QLabel*>(QStringLiteral("IEPPreviewInfo"))->text().isEmpty());
         QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPGroupsTree")));
         QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPRecognitionTree")));
         auto* previousButton = window.findChild<QToolButton*>(QStringLiteral("IEPPreviousImage"));

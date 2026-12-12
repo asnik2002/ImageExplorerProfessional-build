@@ -472,10 +472,13 @@ void MainWindow::loadLibrary() {
     if (ocrButton_) ocrButton_->setEnabled(false);
     if (assetModel_) assetModel_->reload();
     const auto count = database_->assetCount();
-    const QString summary = tr("%1 изображений · %2 выбрано").arg(count).arg(0);
-    if (statsLabel_) statsLabel_->setText(summary);
-    if (statusLabel_) statusLabel_->setText(tr("В каталоге: %1 изображений").arg(count));
-    statusBar()->showMessage(tr("В каталоге: %1 изображений").arg(count));
+    if (statsLabel_) statsLabel_->setText(tr("В каталоге: %1").arg(count));
+    if (statusLabel_) statusLabel_->setText(tr("Готово"));
+    if (count == 0) {
+        if (previewCanvas_) previewCanvas_->setMessage(
+            tr("В каталоге пока нет изображений. Добавьте папку и запустите сканирование."));
+        if (detailLabel_) detailLabel_->clear();
+    }
     updatePropertiesPanel();
 }
 
