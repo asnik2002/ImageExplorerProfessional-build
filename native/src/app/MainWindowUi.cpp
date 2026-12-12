@@ -816,7 +816,6 @@ void MainWindow::buildDockPanels() {
     infoTabs_->addTab(metadataTree_, tr("Метаданные"));
     infoDock_->setWidget(infoTabs_);
     addDockWidget(Qt::RightDockWidgetArea, infoDock_);
-    resizeDocks({infoDock_}, {desiredPropertiesWidth}, Qt::Horizontal);
 
     groupsDock_ = new QDockWidget(tr("Группы совпадений"), this);
     groupsDock_->setObjectName(QStringLiteral("IEPGroupsDock"));
@@ -872,6 +871,7 @@ void MainWindow::buildDockPanels() {
     recognitionDock_->setWidget(recognitionTree_);
     addDockWidget(Qt::RightDockWidgetArea, recognitionDock_);
     recognitionDock_->hide();
+    resizeDocks({infoDock_}, {desiredPropertiesWidth}, Qt::Horizontal);
     ocrText_ = new QPlainTextEdit(this);
     ocrText_->setObjectName(QStringLiteral("IEPOcrText"));
     ocrText_->setReadOnly(true);
