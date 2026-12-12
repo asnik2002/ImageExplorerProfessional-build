@@ -148,7 +148,7 @@ int main(int argc, char* argv[]) {
     const int mainBottom = std::max(topHeight, thumbnailTop - 13);
     const int mainHeight = std::max(0, mainBottom - topHeight);
     const int leftWidth = std::min(242, width);
-    const int rightWidth = std::min(145, width);
+    const int rightWidth = std::min(145, std::max(0, width - leftWidth));
     const int previewWidth = std::max(0, width - leftWidth - rightWidth);
     const std::array<std::pair<QString, QRect>, 6> regions{{
         {QStringLiteral("top_toolbar"), QRect(0, 0, width, topHeight)},
