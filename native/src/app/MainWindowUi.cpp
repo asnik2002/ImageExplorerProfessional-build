@@ -307,8 +307,9 @@ void MainWindow::buildUi() {
     previewLayout->addWidget(detailLabel_);
 
     mainSplitter_->addWidget(previewPanel_);
-    mainSplitter_->setStretchFactor(0, 0);
-    mainSplitter_->setStretchFactor(1, 1);
+    // Match the original 0.4.5 splitter ratio. Keeping the preview at stretch=1
+    // made the left library 12 px too narrow after the right dock was attached.
+    // With the default proportional sizing, the left workspace matches 0.4.5.
     mainSplitter_->setSizes({220, 1250});
     outer->addWidget(mainSplitter_, 1);
     setCentralWidget(central);
@@ -410,7 +411,8 @@ void MainWindow::buildUi() {
         addDockWidget(Qt::RightDockWidgetArea, thumbnailsDock_);
 
     updateThumbPositionButton();
-    if (infoDock_) resizeDocks({infoDock_}, {136}, Qt::Horizontal);
+    // The original 0.4.5 properties dock is approximately 9 px narrower.
+    if (infoDock_) resizeDocks({infoDock_}, {127}, Qt::Horizontal);
     applyThumbnailSettings();
     applyTheme(savedTheme);
 
