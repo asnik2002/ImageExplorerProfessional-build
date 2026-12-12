@@ -8,6 +8,7 @@ namespace iep::core {
 struct EditProject {
     std::filesystem::path source;
     PreviewAdjustments settings;
+    int page{0};
 };
 // A project travels in the same directory as its source.
 QString saveEditProject(const QString& file, const EditProject& project);

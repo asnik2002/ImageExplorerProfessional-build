@@ -108,6 +108,7 @@ private slots:
     void imageProbeAndPreview();
     void previewEditsPreserveSourceAndAlpha();
     void imageSheetsRespectOrderAndFailures();
+    void tiffPagesKeepOwnPixelsAndDimensions();
     void fullResolutionAndProjectRoundTrip();
     void decoderRegistryListsInstalledFormats();
     void decoderMatrixDecodesInstalledFormats();
@@ -180,6 +181,38 @@ void NativeCoreTests::fullResolutionAndProjectRoundTrip() {
     cancel.store(false);
     QVERIFY(!exportFullPng(recipe, absent, key, cancel).isEmpty());
     QVERIFY(!QFile::exists(absent));
+}
+
+void NativeCoreTests::tiffPagesKeepOwnPixelsAndDimensions() {
+    QTemporaryDir temp;
+    const QString file = temp.filePath(QStringLiteral("Комплект.tif"));
+    QVERIFY(QFile::copy(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("tests/fixtures/two-pages.tif")), file));
+    EditProject project{std::filesystem::path(file.toStdWString()), {}, 1};
+    const auto key = ImageDecoder::cacheKey(project.source);
+    QCOMPARE(ImageDecoder::tiffPageCount(project.source), 2);
+    const auto info = ImageDecoder::probe(project.source, 1);
+    QVERIFY2(info.ok, qPrintable(info.error));
+    QCOMPARE(QSize(info.width, info.height), QSize(11,23));
+    const auto first = ImageDecoder::decodePreview(project.source);
+    QCOMPARE(first.image.size(), QSize(32,16));
+    QCOMPARE(first.image.pixelColor(0,0), QColor(Qt::red));
+    QVERIFY(!ImageDecoder::decodePreview(project.source, QSize(100,100), 2).ok());
+    QVERIFY(!ImageDecoder::probe(project.source, -1).ok);
+    const auto name = temp.filePath(QStringLiteral("Страница.iepedit"));
+    QVERIFY(saveEditProject(name, project).isEmpty());
+    EditProject loaded;
+    QVERIFY(loadEditProject(name, loaded).isEmpty());
+    QCOMPARE(loaded.page, 1);
+    const auto out = temp.filePath(QStringLiteral("лист.png"));
+    std::atomic_bool cancel{false};
+    const auto error = exportFullPng(loaded, out, key, cancel);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    const QImage result(out);
+    QCOMPARE(result.size(), QSize(11,23));
+    QCOMPARE(result.pixelColor(5,5), QColor(Qt::blue));
+    QFile original(file), fixture(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("tests/fixtures/two-pages.tif")));
+    QVERIFY(original.open(QIODevice::ReadOnly) && fixture.open(QIODevice::ReadOnly));
+    QCOMPARE(original.readAll(), fixture.readAll());
 }
 
 void NativeCoreTests::imageSheetsRespectOrderAndFailures() {

@@ -11,6 +11,7 @@
 #include <cmath>
 #include <algorithm>
 #include <utility>
+#include <limits>
 
 namespace iep::core {
 namespace {
@@ -35,7 +36,8 @@ QString saveEditProject(const QString& file, const EditProject& project) {
     const QString stamp = revision(project.source);
     if (stamp.isEmpty()) return QStringLiteral("Исходное изображение недоступно.");
     const auto& s = project.settings;
-    const QJsonObject doc{{QStringLiteral("schema"), QStringLiteral("iep.edit/1")},
+    const QJsonObject doc{{QStringLiteral("schema"), project.page > 0 ? QStringLiteral("iep.edit/2") : QStringLiteral("iep.edit/1")},
+        {QStringLiteral("page"), project.page},
         {QStringLiteral("image"), image.fileName()}, {QStringLiteral("revision"), stamp},
         {QStringLiteral("brightness"), s.brightness}, {QStringLiteral("contrast"), s.contrast},
         {QStringLiteral("turns"), s.quarterTurns}, {QStringLiteral("mirror"), s.mirror},
@@ -50,7 +52,8 @@ QString loadEditProject(const QString& file, EditProject& project) {
     const QByteArray bytes = input.read(65537);
     if (bytes.size() > 65536) return QStringLiteral("Слишком большой файл проекта.");
     const auto json = QJsonDocument::fromJson(bytes).object();
-    if (json.value(QStringLiteral("schema")).toString() != QStringLiteral("iep.edit/1"))
+    const QString schema = json.value(QStringLiteral("schema")).toString();
+    if (schema != QStringLiteral("iep.edit/1") && schema != QStringLiteral("iep.edit/2"))
         return QStringLiteral("Неизвестная версия или повреждённый проект.");
     const auto name = json.value(QStringLiteral("image")).toString();
     if (name.isEmpty() || name == QStringLiteral(".") || name == QStringLiteral("..") ||
@@ -68,6 +71,10 @@ QString loadEditProject(const QString& file, EditProject& project) {
         target = static_cast<int>(n);
         return true;
     };
+    if (schema == QStringLiteral("iep.edit/2") &&
+        (!integer(QStringLiteral("page"), 0, std::numeric_limits<int>::max(), parsed.page) ||
+         parsed.page >= ImageDecoder::tiffPageCount(parsed.source)))
+        return QStringLiteral("Указанная в проекте страница TIFF недоступна.");
     auto& s = parsed.settings;
     if (!integer(QStringLiteral("brightness"),0,200,s.brightness) ||
         !integer(QStringLiteral("contrast"),0,200,s.contrast) ||
@@ -88,12 +95,12 @@ QString exportFullPng(const EditProject& project, const QString& output,
     if (QFileInfo::exists(output)) return QStringLiteral("Файл назначения уже существует.");
     if (expectedKey.empty() || ImageDecoder::cacheKey(project.source) != expectedKey)
         return QStringLiteral("Исходный файл изменился или недоступен.");
-    const auto info = ImageDecoder::probe(project.source);
+    const auto info = ImageDecoder::probe(project.source, project.page);
     if (!info.ok) return info.error;
     if (qint64(info.width) * info.height > ImageDecoder::MaxUnscaledDecodeBytes / 4)
         return QStringLiteral("Размер превышает лимит полноразмерного декодирования (128 МиБ при 4 байтах на пиксель).");
     const int edge = std::max(info.width, info.height);
-    auto decoded = ImageDecoder::decodePreview(project.source, QSize(edge, edge));
+    auto decoded = ImageDecoder::decodePreview(project.source, QSize(edge, edge), project.page);
     if (!decoded.ok()) return decoded.error;
     const QSize encodedSize(info.width, info.height);
     if (decoded.image.size() != encodedSize && decoded.image.size() != encodedSize.transposed())

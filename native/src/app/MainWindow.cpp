@@ -335,7 +335,7 @@ void MainWindow::chooseAndOpenImage() {
     if (!file.isEmpty()) openExternalImage(file);
 }
 
-void MainWindow::openExternalImage(const QString& file, iep::core::PreviewAdjustments settings) {
+void MainWindow::openExternalImage(const QString& file, iep::core::PreviewAdjustments settings, int page) {
     stopSlideshow();
     journal_->log(QStringLiteral("image.open.requested"), file);
     currentAssetPath_ = std::filesystem::path(file.toStdWString());
@@ -345,7 +345,7 @@ void MainWindow::openExternalImage(const QString& file, iep::core::PreviewAdjust
     if (albumMoveButton_) albumMoveButton_->setEnabled(false);
     if (albumAssignCategoryButton_) albumAssignCategoryButton_->setEnabled(false);
     refreshCurrentAnnotationControls();
-    showImage(currentAssetPath_, settings);
+    showImage(currentAssetPath_, settings, page);
 }
 
 void MainWindow::toggleSlideshow() {
@@ -422,6 +422,10 @@ void MainWindow::advanceSlideshow() {
 }
 
 void MainWindow::recognizeSelected() {
+    if (currentPage_ > 0) {
+        statusBar()->showMessage(tr("Для OCR этой страницы экспортируйте её в PNG и добавьте копию в каталог."), 8000);
+        return;
+    }
     if (ocrWatcher_.isRunning()) return;
     const std::int64_t assetId = currentAssetId_;
     const std::int64_t indexedMtime = currentAssetMtimeNs_;
@@ -1965,8 +1969,9 @@ void MainWindow::assignCurrentCategory() {
         statusBar()->showMessage(summary, 12000);
     }
 }
-void MainWindow::showImage(const std::filesystem::path& path, iep::core::PreviewAdjustments settings) {
+void MainWindow::showImage(const std::filesystem::path& path, iep::core::PreviewAdjustments settings, int page) {
     resetEditHistory();
+    currentPage_ = page;
     adjustments_ = settings;
     currentPreview_ = QImage();
     if (ocrText_) ocrText_->clear();
@@ -1978,8 +1983,9 @@ void MainWindow::showImage(const std::filesystem::path& path, iep::core::Preview
 
     const std::string key = iep::core::ImageDecoder::cacheKey(path);
     previewSourceKey_ = key;
+    const auto previewKey = page == 0 ? key : "page:" + std::to_string(page) + ":" + key;
     if (!key.empty()) {
-        const auto cached = previewCache_->get(key);
+        const auto cached = previewCache_->get(previewKey);
         if (cached.has_value()) {
             iep::core::PreviewResult result;
             result.image = *cached;
@@ -2003,7 +2009,7 @@ void MainWindow::showImage(const std::filesystem::path& path, iep::core::Preview
     });
 
     const auto cache = previewCache_;
-    watcher->setFuture(QtConcurrent::run([path, key, cache, cancel, requestId]() {
+    watcher->setFuture(QtConcurrent::run([path, key, previewKey, page, cache, cancel, requestId]() {
         PreviewTaskResult task;
         task.requestId = requestId;
         task.path = path;
@@ -2011,14 +2017,14 @@ void MainWindow::showImage(const std::filesystem::path& path, iep::core::Preview
             task.preview.error = QStringLiteral("Preview request superseded.");
             return task;
         }
-        task.preview = iep::core::ImageDecoder::decodePreview(path, QSize(2400, 1600));
+        task.preview = iep::core::ImageDecoder::decodePreview(path, QSize(2400, 1600), page);
         if (cancel->load(std::memory_order_relaxed)) {
             task.preview.image = QImage();
             task.preview.error = QStringLiteral("Preview request superseded.");
             return task;
         }
         if (task.preview.ok() && !key.empty()) {
-            if (iep::core::ImageDecoder::cacheKey(path) == key) cache->put(key, task.preview.image);
+            if (iep::core::ImageDecoder::cacheKey(path) == key) cache->put(previewKey, task.preview.image);
             else task.preview = {{}, QStringLiteral("Файл изменился при загрузке. Откройте его повторно.")};
         }
         return task;
@@ -2044,6 +2050,7 @@ void MainWindow::applyPreview(const std::filesystem::path& path,
     detailLabel_->setText(tr("%1 × %2 px · %3")
         .arg(currentPreview_.width()).arg(currentPreview_.height())
         .arg(iep::core::ImageDecoder::toQString(path.filename())));
+    if (currentPage_ > 0) detailLabel_->setText(detailLabel_->text() + tr(" · Страница %1").arg(currentPage_ + 1));
     updatePropertiesPanel();
 }
 

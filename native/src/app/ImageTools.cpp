@@ -321,6 +321,17 @@ void MainWindow::createImageSheet(bool captions) {
     cancelled->store(true, std::memory_order_relaxed);
 }
 
+void MainWindow::chooseTiffPage() {
+    if (currentAssetPath_.empty()) return;
+    stopSlideshow();
+    const int count = iep::core::ImageDecoder::tiffPageCount(currentAssetPath_);
+    if (count < 2) { statusBar()->showMessage(tr("Выберите многостраничный TIFF."), 5000); return; }
+    bool ok = false;
+    const int number = QInputDialog::getInt(this, tr("Страницы TIFF"),
+        tr("Номер страницы (всего %1)").arg(count), currentPage_ + 1, 1, count, 1, &ok);
+    if (ok && number != currentPage_ + 1) showImage(currentAssetPath_, adjustments_, number - 1);
+}
+
 void MainWindow::projectFile(bool save) {
     stopSlideshow();
     if (save && currentPreview_.isNull()) {
@@ -339,7 +350,7 @@ void MainWindow::projectFile(bool save) {
     }
     if (!picker.exec() || picker.selectedFiles().isEmpty()) return;
     const auto file = picker.selectedFiles().first();
-    iep::core::EditProject project{currentAssetPath_, adjustments_};
+    iep::core::EditProject project{currentAssetPath_, adjustments_, currentPage_};
     QString error;
     if (save && previewSourceKey_ != iep::core::ImageDecoder::cacheKey(currentAssetPath_))
         error = tr("Исходный файл изменился после открытия.");
@@ -347,16 +358,27 @@ void MainWindow::projectFile(bool save) {
         error = tr("Укажите расширение .iepedit.");
     else error = save ? iep::core::saveEditProject(file, project) : iep::core::loadEditProject(file, project);
     if (!error.isEmpty()) { QMessageBox::warning(this, tr("Проект коррекции"), error); return; }
-    if (!save) openExternalImage(iep::core::ImageDecoder::toQString(project.source), project.settings);
+    if (!save) openExternalImage(iep::core::ImageDecoder::toQString(project.source), project.settings, project.page);
     journal_->log(save ? QStringLiteral("project.saved") : QStringLiteral("project.opened"), file);
     statusBar()->showMessage(file, 5000);
 }
 
-void MainWindow::exportOriginals(bool batch) {
+void MainWindow::exportOriginals(bool batch, bool allPages) {
     if (exportCancel_) { statusBar()->showMessage(tr("Экспорт уже выполняется."), 5000); return; }
     stopSlideshow();
     QStringList paths, outputs;
-    if (batch) {
+    int pageCount = 0;
+    if (allPages) {
+        if (currentPreview_.isNull()) return;
+        const int count = iep::core::ImageDecoder::tiffPageCount(currentAssetPath_);
+        if (count < 1) { statusBar()->showMessage(tr("Сначала откройте TIFF."), 5000); return; }
+        const auto folder = QFileDialog::getExistingDirectory(this, tr("Папка для пронумерованных PNG-страниц"));
+        if (folder.isEmpty()) return;
+        const auto path = iep::core::ImageDecoder::toQString(currentAssetPath_);
+        paths.append(path);
+        outputs.append(folder);
+        pageCount = count;
+    } else if (batch) {
         auto selected = assetList_->selectionModel()->selectedRows();
         if (selected.isEmpty()) { statusBar()->showMessage(tr("Выберите файлы с помощью Ctrl или Shift."), 5000); return; }
         std::sort(selected.begin(), selected.end(), [](const QModelIndex& a, const QModelIndex& b) {
@@ -376,7 +398,7 @@ void MainWindow::exportOriginals(bool batch) {
         picker.setAcceptMode(QFileDialog::AcceptSave);
         picker.setDefaultSuffix(QStringLiteral("png"));
         picker.setOption(QFileDialog::DontConfirmOverwrite);
-        picker.selectFile(QFileInfo(path).completeBaseName() + QStringLiteral("-edited.png"));
+        picker.selectFile(QFileInfo(path).completeBaseName() + (currentPage_ ? QStringLiteral("-p%1").arg(currentPage_ + 1) : QString()) + QStringLiteral("-edited.png"));
         if (!picker.exec() || picker.selectedFiles().isEmpty()) return;
         const QString output = picker.selectedFiles().first();
         if (!output.endsWith(QStringLiteral(".png"), Qt::CaseInsensitive)) {
@@ -385,7 +407,8 @@ void MainWindow::exportOriginals(bool batch) {
         paths.append(path);
         outputs.append(output);
     }
-    auto* progress = new QProgressDialog(tr("Подготовка PNG-копий…"), tr("Отменить"), 0, int(paths.size()), this);
+    const int total = allPages ? pageCount : int(paths.size());
+    auto* progress = new QProgressDialog(tr("Подготовка PNG-копий…"), tr("Отменить"), 0, total, this);
     progress->setAutoClose(false);
     progress->setAutoReset(false);
     progress->setWindowModality(Qt::NonModal);
@@ -406,25 +429,28 @@ void MainWindow::exportOriginals(bool batch) {
         if (summary.contains(u'\n')) QMessageBox::information(this, tr("Отчёт экспорта"), summary);
     });
     watcher->setFuture(QtConcurrent::run([paths, outputs, settings = currentPreview_.isNull() ? iep::core::PreviewAdjustments{} : adjustments_,
-                                        active = iep::core::ImageDecoder::toQString(currentAssetPath_), key = previewSourceKey_, cancel]
+                                        active = iep::core::ImageDecoder::toQString(currentAssetPath_), key = previewSourceKey_, page = currentPage_, batch, allPages, total, cancel]
                                         (QPromise<QString>& promise) {
-        promise.setProgressRange(0, int(paths.size()));
+        promise.setProgressRange(0, total);
         int saved = 0, failed = 0, processed = 0;
         QStringList details;
-        for (int i = 0; i < paths.size() && !cancel->load(); ++i) {
-            iep::core::EditProject project{std::filesystem::path(paths[i].toStdWString()), settings};
-            const auto stamp = paths[i] == active ? key : iep::core::ImageDecoder::cacheKey(project.source);
-            const auto error = iep::core::exportFullPng(project, outputs[i], stamp, *cancel);
+        for (int i = 0; i < total && !cancel->load(); ++i) {
+            const QString path = paths[allPages ? 0 : i];
+            const QString output = allPages ? QDir(outputs.first()).filePath(
+                QFileInfo(path).completeBaseName() + QStringLiteral("-p%1.png").arg(i + 1, 4, 10, QLatin1Char('0'))) : outputs[i];
+            iep::core::EditProject project{std::filesystem::path(path.toStdWString()), settings, allPages ? i : (batch ? 0 : page)};
+            const auto stamp = path == active ? key : iep::core::ImageDecoder::cacheKey(project.source);
+            const auto error = iep::core::exportFullPng(project, output, stamp, *cancel);
             if (error.isEmpty()) ++saved;
             else if (cancel->load()) break;
             else {
                 ++failed;
-                if (details.size() < 20) details.append(paths[i] + QStringLiteral(" — ") + error);
+                if (details.size() < 20) details.append(output + QStringLiteral(" — ") + error);
             }
             promise.setProgressValue(++processed);
         }
         const QString summary = QStringLiteral("PNG: сохранено %1, ошибок %2, осталось %3.")
-            .arg(saved).arg(failed).arg(paths.size() - processed);
+            .arg(saved).arg(failed).arg(total - processed);
         details.prepend(summary);
         promise.addResult(details.join(u'\n'));
     }));

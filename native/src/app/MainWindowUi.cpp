@@ -970,6 +970,7 @@ void MainWindow::buildMenus() {
     helpMenu_ = menuBar()->addMenu(tr("Справка"));
     settingsMenu_ = menuBar()->addMenu(tr("Настройки"));
 
+    addMenuAction(fileMenu_, tr("Открыть изображение…"), this, [this] { chooseAndOpenImage(); })->setObjectName(QStringLiteral("IEPOpenImage"));
     addMenuAction(fileMenu_, tr("Добавить папку…"), this, [this]() { chooseFolderAndScan(); }, QKeySequence::Open);
     addMenuAction(fileMenu_, tr("Сканировать выбранную папку"), this, [this]() { chooseFolderAndScan(); });
     fileMenu_->addSeparator();
@@ -981,6 +982,10 @@ void MainWindow::buildMenus() {
         [this] { exportOriginals(false); })->setObjectName(QStringLiteral("IEPFullExport"));
     addMenuAction(fileMenu_, tr("Выход"), this, [this]() { close(); }, QKeySequence::Quit);
 
+    addMenuAction(viewMenu_, tr("Перейти к странице TIFF…"), this,
+        [this] { chooseTiffPage(); })->setObjectName(QStringLiteral("IEPChoosePage"));
+    addMenuAction(fileMenu_, tr("Экспорт всех страниц TIFF в PNG…"), this,
+        [this] { exportOriginals(false, true); })->setObjectName(QStringLiteral("IEPExportPages"));
     fullscreenAction_ = addMenuAction(viewMenu_, tr("Полноэкранный режим"), this,
         [this]() { showFullscreenPreview(); }, QKeySequence(QStringLiteral("F11")));
     fullscreenAction_->setObjectName(QStringLiteral("IEPFullscreenAction"));
@@ -1537,9 +1542,9 @@ void MainWindow::showFullscreenPreview() {
         }
         fullResolutionWatcher->deleteLater();
     });
-    fullResolutionWatcher->setFuture(QtConcurrent::run([sourcePath, screenSize, settings = adjustments_]() {
+    fullResolutionWatcher->setFuture(QtConcurrent::run([sourcePath, screenSize, settings = adjustments_, page = currentPage_]() {
         const auto decoded = iep::core::ImageDecoder::decodePreview(
-            sourcePath, (settings.quarterTurns % 2) ? screenSize.transposed() : screenSize);
+            sourcePath, (settings.quarterTurns % 2) ? screenSize.transposed() : screenSize, page);
         return decoded.ok() ? settings.render(decoded.image) : QImage();
     }));
 

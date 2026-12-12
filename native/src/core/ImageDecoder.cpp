@@ -104,7 +104,15 @@ std::string ImageDecoder::cacheKey(const std::filesystem::path& path) {
     return key;
 }
 
-ImageInfo ImageDecoder::probe(const std::filesystem::path& path) {
+int ImageDecoder::tiffPageCount(const std::filesystem::path& path) {
+    enforceDecoderAllocationLimit();
+    QImageReader reader(toQString(path));
+    reader.setDecideFormatFromContent(true);
+    if (!reader.canRead() || reader.format().toLower() != "tiff") return 0;
+    return reader.imageCount();
+}
+
+ImageInfo ImageDecoder::probe(const std::filesystem::path& path, int page) {
     enforceDecoderAllocationLimit();
     ImageInfo info;
     QImageReader reader(toQString(path));
@@ -112,6 +120,10 @@ ImageInfo ImageDecoder::probe(const std::filesystem::path& path) {
     reader.setAutoTransform(true);
     if (!reader.canRead()) {
         info.error = reader.errorString();
+        return info;
+    }
+    if (page < 0 || (page > 0 && !reader.jumpToImage(page))) {
+        info.error = QStringLiteral("Страница недоступна.");
         return info;
     }
     const QSize size = reader.size();
@@ -131,7 +143,7 @@ ImageInfo ImageDecoder::probe(const std::filesystem::path& path) {
     return info;
 }
 
-PreviewResult ImageDecoder::decodePreview(const std::filesystem::path& path, const QSize& maximumSize) {
+PreviewResult ImageDecoder::decodePreview(const std::filesystem::path& path, const QSize& maximumSize, int page) {
     PreviewResult result;
 
     // QImageReader's global allocation guard is a second line of defence.
@@ -148,6 +160,10 @@ PreviewResult ImageDecoder::decodePreview(const std::filesystem::path& path, con
     reader.setAutoTransform(true);
     if (!reader.canRead()) {
         result.error = reader.errorString();
+        return result;
+    }
+    if (page < 0 || (page > 0 && !reader.jumpToImage(page))) {
+        result.error = QStringLiteral("Страница недоступна.");
         return result;
     }
     const QSize original = reader.size();

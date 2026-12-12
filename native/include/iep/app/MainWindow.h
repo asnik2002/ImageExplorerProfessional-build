@@ -101,9 +101,10 @@ private:
     void buildDockPanels();
     void chooseFolderAndScan();
     void chooseAndOpenImage();
-    void openExternalImage(const QString& file, iep::core::PreviewAdjustments settings = {});
+    void openExternalImage(const QString& file, iep::core::PreviewAdjustments settings = {}, int page = 0);
     void projectFile(bool save);
-    void exportOriginals(bool batch);
+    void exportOriginals(bool batch, bool allPages = false);
+    void chooseTiffPage();
     void recognizeSelected();
     void toggleSlideshow();
     void advanceSlideshow();
@@ -122,7 +123,7 @@ private:
     void saveCurrentAnnotation();
     void applyAnnotationsToSelection();
     void assignCurrentCategory();
-    void showImage(const std::filesystem::path& path, iep::core::PreviewAdjustments settings = {});
+    void showImage(const std::filesystem::path& path, iep::core::PreviewAdjustments settings = {}, int page = 0);
     void applyPreview(const std::filesystem::path& path,
                       const iep::core::PreviewResult& result);
     void updateStatus(const iep::core::ScanSummary& summary);
@@ -172,6 +173,7 @@ private:
     std::uint64_t previewRequestId_{0};
     std::vector<QFutureWatcher<PreviewTaskResult>*> previewWatchers_;
     std::shared_ptr<std::atomic_bool> exportCancel_;
+    int currentPage_{0};
     std::string previewSourceKey_;
     std::vector<iep::core::PreviewAdjustments> undoEdits_, redoEdits_;
     QAction* undoEditAction_{nullptr};

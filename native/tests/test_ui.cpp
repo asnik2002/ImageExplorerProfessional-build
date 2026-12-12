@@ -710,6 +710,53 @@ private slots:
         }
     }
 
+    void multipageTiffSelectionAndExport() {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const QString source = temp.filePath(QStringLiteral("Чертёж.tif"));
+        QVERIFY(QFile::copy(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("tests/fixtures/two-pages.tif")), source));
+        iep::app::MainWindow window(std::filesystem::path(temp.filePath(QStringLiteral("pages.db")).toStdWString()));
+        window.show();
+        const bool oldPolicy = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+        auto* open = window.findChild<QAction*>(QStringLiteral("IEPOpenImage"));
+        auto* choose = window.findChild<QAction*>(QStringLiteral("IEPChoosePage"));
+        auto* exportAll = window.findChild<QAction*>(QStringLiteral("IEPExportPages"));
+        auto* info = window.findChild<QLabel*>(QStringLiteral("IEPPreviewInfo"));
+        QVERIFY(open && choose && exportAll && info);
+        QTimer::singleShot(0, &window, [&] {
+            if (auto* dlg = qobject_cast<QFileDialog*>(QApplication::activeModalWidget())) {
+                dlg->selectFile(source);
+                QMetaObject::invokeMethod(dlg, "accept", Qt::QueuedConnection);
+            }
+        });
+        open->trigger();
+        QTRY_VERIFY(info->text().contains(QStringLiteral("32 × 16")));
+        for (const int page : {2,1,2}) {
+            QTimer::singleShot(0, &window, [page] {
+                if (auto* dlg = qobject_cast<QInputDialog*>(QApplication::activeModalWidget())) {
+                    dlg->setIntValue(page);
+                    dlg->accept();
+                }
+            });
+            choose->trigger();
+            QTRY_VERIFY(info->text().contains(page == 2 ? QStringLiteral("11 × 23") : QStringLiteral("32 × 16")));
+        }
+        QTimer::singleShot(0, &window, [&] {
+            if (auto* dlg = qobject_cast<QFileDialog*>(QApplication::activeModalWidget())) {
+                dlg->setDirectory(temp.path());
+                QMetaObject::invokeMethod(dlg, "accept", Qt::QueuedConnection);
+            }
+        });
+        exportAll->trigger();
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, oldPolicy);
+        const auto a = temp.filePath(QStringLiteral("Чертёж-p0001.png"));
+        const auto b = temp.filePath(QStringLiteral("Чертёж-p0002.png"));
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(a) && QFile::exists(b), 5000);
+        QCOMPARE(QImage(a).pixelColor(0,0), QColor(Qt::red));
+        QCOMPARE(QImage(b).pixelColor(0,0), QColor(Qt::blue));
+    }
+
     void fullscreenShowsOnlyImageAndEscapeClosesIt() {
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());

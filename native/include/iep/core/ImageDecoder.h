@@ -31,10 +31,11 @@ public:
     // Maximum estimated RGBA memory for a decoder that cannot downscale before read().
     static constexpr qint64 MaxUnscaledDecodeBytes = 128ll * 1024ll * 1024ll;
     static constexpr int MaxDimension = 100'000;
-    [[nodiscard]] static ImageInfo probe(const std::filesystem::path& path);
+    [[nodiscard]] static ImageInfo probe(const std::filesystem::path& path, int page = 0);
+    static int tiffPageCount(const std::filesystem::path& path);
     [[nodiscard]] static PreviewResult decodePreview(
         const std::filesystem::path& path,
-        const QSize& maximumSize = QSize(2048, 2048)
+        const QSize& maximumSize = QSize(2048, 2048), int page = 0
     );
     [[nodiscard]] static QString toQString(const std::filesystem::path& path);
     [[nodiscard]] static QStringList supportedFormats();
