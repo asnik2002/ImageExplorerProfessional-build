@@ -463,6 +463,7 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
         const auto* item = rootsTree_ ? rootsTree_->currentItem() : nullptr;
         if (!item) return;
         const QString root = item->data(0, Qt::UserRole).toString();
+        currentRoot_ = root;
         settings_.setValue(QStringLiteral("last_root"), root);
     });
     connect(rootsTree_, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint& position) {
@@ -1365,6 +1366,8 @@ void MainWindow::addLibraryRoot(const QString& path) {
         auto* item = rootsTree_->topLevelItem(i);
         if (item->data(0, Qt::UserRole).toString() == path) {
             rootsTree_->setCurrentItem(item);
+            settings_.setValue(QStringLiteral("last_root"), path);
+            currentRoot_ = path;
             return;
         }
     }
@@ -1380,8 +1383,6 @@ void MainWindow::addLibraryRoot(const QString& path) {
     settings_.setValue(QStringLiteral("last_root"), path);
     currentRoot_ = path;
     rootsTree_->setCurrentItem(item);
-    settings_.setValue(QStringLiteral("last_root"), path);
-    currentRoot_ = path;
 }
 
 } // namespace iep::app
