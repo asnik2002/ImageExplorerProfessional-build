@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QMessageBox>
 #include <QStandardPaths>
 #include <QImage>
@@ -44,12 +45,14 @@ int main(int argc, char* argv[]) {
     QCoreApplication::setOrganizationName(QStringLiteral("IEP"));
     QCoreApplication::setApplicationName(QStringLiteral("ImageExplorerProfessional"));
     QCoreApplication::setApplicationVersion(QStringLiteral("0.4.6"));
-    QApplication::setStyle(QStringLiteral("Fusion"));
+    // Keep the platform-native Qt style, as used by the PySide6 0.4.5 UI.
     const bool smokeTest = application.arguments().contains(QStringLiteral("--smoke-test"));
+    const bool uiSnapshot = application.arguments().contains(QStringLiteral("--ui-snapshot"));
+    if (smokeTest && uiSnapshot) return 2;
 
     const QString dataDir = dataDirectory();
     if (!QDir().mkpath(dataDir)) {
-        if (!smokeTest) {
+        if (!smokeTest && !uiSnapshot) {
             QMessageBox::critical(nullptr, QObject::tr("Image Explorer Professional"),
                                   QObject::tr("Не удалось создать каталог данных: %1").arg(dataDir));
         }
@@ -116,6 +119,29 @@ int main(int argc, char* argv[]) {
                 }
                 application.exit(0);
             });
+        } else if (uiSnapshot) {
+            QString snapshotPath = qEnvironmentVariable("IEP_UI_SNAPSHOT");
+            if (snapshotPath.isEmpty())
+                snapshotPath = QDir(dataDir).filePath(QStringLiteral("ui-comparison-cpp20.png"));
+            QTimer::singleShot(650, &application, [&application, &window, snapshotPath]() {
+                QDir().mkpath(QFileInfo(snapshotPath).absolutePath());
+                const QImage screenshot = window.grab().toImage();
+                if (screenshot.isNull() || !screenshot.save(snapshotPath)) {
+                    const QString errorPath = qEnvironmentVariable("IEP_SMOKE_ERROR");
+                    if (!errorPath.isEmpty()) {
+                        QFile errorFile(errorPath);
+                        if (errorFile.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                            errorFile.write(QStringLiteral("Unable to capture native UI screenshot: %1").arg(snapshotPath).toUtf8());
+                    }
+                    application.exit(7);
+                    return;
+                }
+                if (!writeSmokeMarker(QStringLiteral("ok|0.4.6|cpp20-native-qt|ui-snapshot|reference=0.4.5"))) {
+                    application.exit(8);
+                    return;
+                }
+                application.exit(0);
+            });
         }
         return application.exec();
     } catch (const std::exception& error) {
@@ -126,7 +152,7 @@ int main(int argc, char* argv[]) {
             if (errorFile.open(QIODevice::WriteOnly | QIODevice::Truncate))
                 errorFile.write(message.toUtf8());
         }
-        if (!smokeTest) QMessageBox::critical(nullptr, QObject::tr("Image Explorer Professional"), message);
+        if (!smokeTest && !uiSnapshot) QMessageBox::critical(nullptr, QObject::tr("Image Explorer Professional"), message);
         return 4;
     }
 }
