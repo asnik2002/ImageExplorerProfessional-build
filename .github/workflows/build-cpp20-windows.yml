@@ -448,6 +448,7 @@ jobs:
             uiReferenceScreenshot = 'UI_REFERENCE_0.4.5.png'
             language = 'C++20'
             compiler = $compilerVersion
+            releaseOptimization = 'MSVC /GL + /LTCG (CMake IPO)'
             qt = '6.12.1'
             ocrEngine = 'Tesseract 5.5.5'
             ocrLanguages = @('eng', 'rus')
@@ -488,6 +489,7 @@ jobs:
             uiReferenceScreenshot = 'UI_REFERENCE_0.4.5.png'
             builtAtUtc = (Get-Date).ToUniversalTime().ToString('o')
             compiler = $compilerVersion
+            releaseOptimization = 'MSVC /GL + /LTCG (CMake IPO)'
             qt = '6.12.1'
             tests = [ordered]@{
               qtTestPassed = $qtPassed
