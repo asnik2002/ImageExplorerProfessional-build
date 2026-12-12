@@ -49,8 +49,10 @@ int main(int argc, char* argv[]) {
     QCoreApplication::setApplicationVersion(QStringLiteral("0.4.6"));
     // Keep the platform-native Qt style, as used by the PySide6 0.4.5 UI.
     const bool smokeTest = application.arguments().contains(QStringLiteral("--smoke-test"));
+    const bool startupBenchmark = application.arguments().contains(QStringLiteral("--startup-benchmark"));
     const bool uiSnapshot = application.arguments().contains(QStringLiteral("--ui-snapshot"));
-    if (smokeTest && uiSnapshot) return 2;
+    const bool headlessTest = smokeTest || startupBenchmark || uiSnapshot;
+    if ((smokeTest && uiSnapshot) || (startupBenchmark && (smokeTest || uiSnapshot))) return 2;
     if (uiSnapshot) {
         const QStringList candidates{
             QStringLiteral("C:/Windows/Fonts/segoeui.ttf"),
@@ -80,7 +82,7 @@ int main(int argc, char* argv[]) {
 
     const QString dataDir = dataDirectory();
     if (!QDir().mkpath(dataDir)) {
-        if (!smokeTest && !uiSnapshot) {
+        if (!headlessTest) {
             QMessageBox::critical(nullptr, QObject::tr("Image Explorer Professional"),
                                   QObject::tr("Не удалось создать каталог данных: %1").arg(dataDir));
         }
@@ -139,7 +141,17 @@ int main(int argc, char* argv[]) {
         }
         iep::app::MainWindow window(databasePath, nullptr, ocrEngine);
         window.show();
-        if (smokeTest) {
+        if (startupBenchmark) {
+            // Normal startup deliberately leaves OCR uninitialized. The marker is
+            // written after the main window has been shown and the event loop starts.
+            QTimer::singleShot(50, &application, [&application]() {
+                if (!writeSmokeMarker(QStringLiteral("ok|0.4.6|cpp20-native-qt|startup-ready|ocr=lazy"))) {
+                    application.exit(3);
+                    return;
+                }
+                application.exit(0);
+            });
+        } else if (smokeTest) {
             QTimer::singleShot(250, &application, [&application]() {
                 if (!writeSmokeMarker(QStringLiteral("ok|0.4.6|cpp20-native-qt|no-http-server|ocr=ready"))) {
                     application.exit(3);
@@ -180,7 +192,7 @@ int main(int argc, char* argv[]) {
             if (errorFile.open(QIODevice::WriteOnly | QIODevice::Truncate))
                 errorFile.write(message.toUtf8());
         }
-        if (!smokeTest && !uiSnapshot) QMessageBox::critical(nullptr, QObject::tr("Image Explorer Professional"), message);
+        if (!headlessTest) QMessageBox::critical(nullptr, QObject::tr("Image Explorer Professional"), message);
         return 4;
     }
 }
