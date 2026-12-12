@@ -30,6 +30,7 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QProgressBar>
+#include <QPixmap>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScreen>
