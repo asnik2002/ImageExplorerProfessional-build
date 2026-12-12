@@ -2,6 +2,7 @@
 
 #include <QImage>
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -20,6 +21,7 @@ struct OcrOptions {
     int pageSegMode{3}; // Tesseract PSM_AUTO for mixed-layout images
     std::uint64_t maxPixels{12'000'000};
     bool collectWordRegions{true};
+    std::atomic_bool* cancel{nullptr};
 };
 
 struct OcrRegion {

@@ -28,6 +28,8 @@ public:
     [[nodiscard]] bool canFetchMore(const QModelIndex& parent) const override;
     void fetchMore(const QModelIndex& parent) override;
     void reload();
+    void stopThumbnails();
+    bool thumbnailsBusy() const { return thumbnailPool_.activeThreadCount() > 0; }
 
 private:
     struct ThumbnailTaskResult {
@@ -50,6 +52,7 @@ private:
     std::shared_ptr<iep::core::PreviewCache> thumbnailCache_;
     mutable QSet<QString> pendingThumbnailKeys_;
     mutable QSet<QString> failedThumbnailKeys_;
+    bool stopping_{false};
     QThreadPool thumbnailPool_;
 };
 

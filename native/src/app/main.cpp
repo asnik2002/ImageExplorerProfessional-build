@@ -12,6 +12,9 @@
 #include <QStandardPaths>
 #include <QImage>
 #include <QTimer>
+#include <QToolButton>
+#include <QSemaphore>
+#include <QtConcurrent/QtConcurrentRun>
 #include <filesystem>
 #include <stdexcept>
 
@@ -53,7 +56,8 @@ int main(int argc, char* argv[]) {
     const bool smokeTest = application.arguments().contains(QStringLiteral("--smoke-test"));
     const bool startupBenchmark = application.arguments().contains(QStringLiteral("--startup-benchmark"));
     const bool uiSnapshot = application.arguments().contains(QStringLiteral("--ui-snapshot"));
-    const bool headlessTest = smokeTest || startupBenchmark || uiSnapshot;
+    const bool shutdownProbe = application.arguments().contains(QStringLiteral("--shutdown-probe"));
+    const bool headlessTest = smokeTest || startupBenchmark || uiSnapshot || shutdownProbe;
     if ((smokeTest && uiSnapshot) || (startupBenchmark && (smokeTest || uiSnapshot))) return 2;
     if (uiSnapshot) {
         const QStringList candidates{
@@ -89,6 +93,11 @@ int main(int argc, char* argv[]) {
                                   QObject::tr("Не удалось создать каталог данных: %1").arg(dataDir));
         }
         return 2;
+    }
+    if (shutdownProbe) {
+        // Keep process-level regression runs isolated from the user's registry.
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dataDir);
     }
     const std::filesystem::path databasePath =
         std::filesystem::path(QDir(dataDir).filePath(QStringLiteral("iep.sqlite3")).toStdWString());
@@ -170,7 +179,35 @@ int main(int argc, char* argv[]) {
                 }
             });
         }
-        if (startupBenchmark) {
+        if (shutdownProbe) {
+            // Hold a pool task until after an ordinary close request. This exercises
+            // the draining window and lets an external test observe actual PID exit.
+            auto release = std::make_shared<QSemaphore>();
+            auto started = std::make_shared<QSemaphore>();
+            auto worker = QtConcurrent::run([release, started] {
+                started->release();
+                release->tryAcquire(1, 30000);
+            });
+            if (!started->tryAcquire(1, 5000)) return 10;
+            QTimer::singleShot(0, &window, [&window, &application, release] {
+                if (!writeSmokeMarker(QStringLiteral("ready"))) { application.exit(11); return; }
+                auto* trigger = new QTimer(&window);
+                trigger->setInterval(20);
+                QObject::connect(trigger, &QTimer::timeout, &window, [&window, &application, release, trigger] {
+                    if (!QFileInfo::exists(qEnvironmentVariable("IEP_CLOSE_TRIGGER"))) return;
+                    trigger->stop();
+                    if (window.close() || !window.isVisible()) { application.exit(12); return; }
+                    if (qEnvironmentVariable("IEP_CLOSE_MODE") == QStringLiteral("emergency")) {
+                        auto* button = window.findChild<QToolButton*>(QStringLiteral("IEPEmergencyExit"));
+                        if (!button || !button->isVisible() || !button->isEnabled()) { application.exit(13); return; }
+                        button->click();
+                    } else {
+                        QTimer::singleShot(100, &window, [release] { release->release(); });
+                    }
+                });
+                trigger->start();
+            });
+        } else if (startupBenchmark) {
             // Normal startup deliberately leaves OCR uninitialized. The marker is
             // written after the main window has been shown and the event loop starts.
             QTimer::singleShot(50, &application, [&application]() {

@@ -60,6 +60,11 @@
 #include <QTimer>
 #include <QtConcurrent/QtConcurrentRun>
 
+#include <cstdlib>
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 #include <algorithm>
 #include <chrono>
 #include <system_error>
@@ -329,6 +334,21 @@ void MainWindow::buildUi() {
 
     buildDockPanels();
     buildMenus();
+
+    auto* emergencyExit = makeToolButton(menuBar(), QStringLiteral("×"),
+        tr("Аварийный выход без сохранения. Немедленно завершить этот экземпляр."), [] {
+#ifdef _WIN32
+            TerminateProcess(GetCurrentProcess(), 86);
+#endif
+            std::_Exit(86);
+        });
+    emergencyExit->setObjectName(QStringLiteral("IEPEmergencyExit"));
+    emergencyExit->setAccessibleName(tr("Аварийный выход без сохранения"));
+    emergencyExit->setFocusPolicy(Qt::NoFocus);
+    emergencyExit->setStyleSheet(QStringLiteral(
+        "QToolButton#IEPEmergencyExit{background:#ad202a;color:white;font-weight:bold;padding:0 5px;}"
+        "QToolButton#IEPEmergencyExit:hover{background:#d02635;}"));
+    menuBar()->setCornerWidget(emergencyExit, Qt::TopLeftCorner);
 
     auto* corner = new QWidget(menuBar());
     auto* cornerLayout = new QHBoxLayout(corner);

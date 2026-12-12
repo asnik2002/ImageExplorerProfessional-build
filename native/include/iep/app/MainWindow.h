@@ -57,6 +57,7 @@ public:
     ~MainWindow() override;
 
 protected:
+    void closeEvent(QCloseEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
 
 private:
@@ -91,6 +92,7 @@ private:
         std::string error;
     };
 
+    void requestWorkerStop();
     void buildUi();
     void buildMenus();
     void buildAlbumWorkspace(QWidget* leftPanel);
@@ -137,6 +139,10 @@ private:
     std::shared_ptr<iep::core::PreviewCache> previewCache_;
     std::shared_ptr<iep::core::OcrEngine> ocrEngine_;
     QSettings settings_;
+    bool closing_{false};
+    QTimer* closeRetry_{nullptr};
+    std::shared_ptr<std::atomic_bool> scanCancel_;
+    std::shared_ptr<std::atomic_bool> shutdownRequested_{std::make_shared<std::atomic_bool>(false)};
 
     std::filesystem::path currentAssetPath_;
     QString currentRoot_;

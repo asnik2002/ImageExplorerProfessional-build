@@ -1,6 +1,7 @@
 #include "iep/core/OcrEngine.h"
 
 #include <tesseract/baseapi.h>
+#include <tesseract/ocrclass.h>
 #include <tesseract/pageiterator.h>
 #include <tesseract/resultiterator.h>
 
@@ -143,7 +144,12 @@ OcrResult OcrEngine::recognize(const QImage& sourceImage, const OcrOptions& opti
     api_->SetImage(image.constBits(), image.width(), image.height(), 3, image.bytesPerLine());
     api_->SetSourceResolution(options.dpi);
 
-    const int recognizeResult = api_->Recognize(nullptr);
+    tesseract::ETEXT_DESC monitor;
+    monitor.cancel_this = options.cancel;
+    monitor.cancel = [](void* context, int) {
+        return static_cast<std::atomic_bool*>(context)->load(std::memory_order_relaxed);
+    };
+    const int recognizeResult = api_->Recognize(options.cancel ? &monitor : nullptr);
     if (recognizeResult != 0) {
         api_->Clear();
         result.error = "Tesseract recognition failed.";

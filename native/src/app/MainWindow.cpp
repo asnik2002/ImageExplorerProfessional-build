@@ -7,6 +7,9 @@
 #include <windows.h>
 #endif
 
+#include <QCloseEvent>
+#include <QCoreApplication>
+#include <QMenuBar>
 #include <QFileDialog>
 #include <QComboBox>
 #include <QDialog>
@@ -121,6 +124,7 @@ MainWindow::MainWindow(std::filesystem::path databasePath, QWidget* parent,
     loadLibrary();
 
     connect(&scanWatcher_, &QFutureWatcher<iep::core::ScanSummary>::finished, this, [this]() {
+        if (closing_) return;
         const auto summary = scanWatcher_.result();
         if (scanButton_) scanButton_->setEnabled(true);
         if (progressBar_) progressBar_->setVisible(false);
@@ -131,6 +135,7 @@ MainWindow::MainWindow(std::filesystem::path databasePath, QWidget* parent,
         }
     });
     connect(&ocrWatcher_, &QFutureWatcher<OcrTaskResult>::finished, this, [this]() {
+        if (closing_) return;
         applyOcrResult(ocrWatcher_.result());
     });
 
@@ -143,6 +148,7 @@ MainWindow::MainWindow(std::filesystem::path databasePath, QWidget* parent,
         }
     });
     connect(&similarityWatcher_, &QFutureWatcher<SimilarityTaskResult>::finished, this, [this]() {
+        if (closing_) return;
         if (similarityProgressTimer_) similarityProgressTimer_->stop();
         if (similarityProgressDialog_) {
             similarityProgressDialog_->setValue(similarityProgressDialog_->maximum());
@@ -159,12 +165,44 @@ MainWindow::MainWindow(std::filesystem::path databasePath, QWidget* parent,
     });
 }
 
+void MainWindow::requestWorkerStop() {
+    shutdownRequested_->store(true);
+    if (scanCancel_) scanCancel_->store(true);
+    if (activePreviewCancel_) activePreviewCancel_->store(true);
+    if (similarityCancel_) similarityCancel_->store(true);
+    if (assetModel_) assetModel_->stopThumbnails();
+}
+
+void MainWindow::closeEvent(QCloseEvent* event) {
+    if (!closing_) {
+        closing_ = true;
+        requestWorkerStop();
+        if (searchTimer_) searchTimer_->stop();
+        centralWidget()->setEnabled(false);
+        for (auto* action : findChildren<QAction*>()) action->setEnabled(false);
+        for (auto* dock : findChildren<QDockWidget*>()) dock->setEnabled(false);
+        statusBar()->showMessage(tr("Завершение фоновых операций… Красный × позволяет выйти немедленно."));
+        closeRetry_ = new QTimer(this);
+        closeRetry_->setInterval(50);
+        connect(closeRetry_, &QTimer::timeout, this, [this] { close(); });
+    }
+    if (scanWatcher_.isRunning() || ocrWatcher_.isRunning() ||
+        similarityWatcher_.isRunning() || (assetModel_ && assetModel_->thumbnailsBusy()) ||
+        QThreadPool::globalInstance()->activeThreadCount() > 0) {
+        event->ignore();
+        if (!closeRetry_->isActive()) closeRetry_->start();
+        return;
+    }
+    closeRetry_->stop();
+    QMainWindow::closeEvent(event);
+    if (event->isAccepted()) QCoreApplication::quit();
+}
+
 MainWindow::~MainWindow() {
+    requestWorkerStop();
     settings_.setValue(QStringLiteral("window_geometry"), saveGeometry());
     settings_.setValue(QStringLiteral("window_state"), saveState());
     settings_.sync();
-    if (activePreviewCancel_) activePreviewCancel_->store(true, std::memory_order_relaxed);
-    if (similarityCancel_) similarityCancel_->store(true, std::memory_order_relaxed);
     if (similarityWatcher_.isRunning()) similarityWatcher_.waitForFinished();
     if (scanWatcher_.isRunning()) scanWatcher_.waitForFinished();
     if (ocrWatcher_.isRunning()) ocrWatcher_.waitForFinished();
@@ -192,7 +230,8 @@ void MainWindow::chooseFolderAndScan() {
     }
     statusBar()->showMessage(tr("Сканирование выполняется в фоновом потоке..."));
 
-    scanWatcher_.setFuture(QtConcurrent::run([root, databasePath, journal]() {
+    scanCancel_ = std::make_shared<std::atomic_bool>(false);
+    scanWatcher_.setFuture(QtConcurrent::run([root, databasePath, journal, cancel = scanCancel_]() {
         iep::core::ScanSummary summary;
         iep::core::Database workerDatabase(databasePath);
         if (!workerDatabase.open()) {
@@ -206,7 +245,7 @@ void MainWindow::chooseFolderAndScan() {
         constexpr std::size_t batchSize = 256;
         std::vector<iep::core::AssetRecord> pendingAssets;
         pendingAssets.reserve(batchSize);
-        std::atomic_bool cancelRequested{false};
+        auto& cancelRequested = *cancel;
         bool batchWriteFailed = false;
         bool failedDuringCallback = false;
         std::string batchWriteError;
@@ -320,7 +359,7 @@ void MainWindow::recognizeSelected() {
     if (recognitionDock_) recognitionDock_->show();
     statusBar()->showMessage(tr("OCR: распознавание русского и английского текста..."));
 
-    ocrWatcher_.setFuture(QtConcurrent::run([engine, databasePath, journal, tessdataPath,
+    ocrWatcher_.setFuture(QtConcurrent::run([engine, databasePath, journal, tessdataPath, stop = shutdownRequested_,
                                               path, assetId, indexedMtime]() {
         OcrTaskResult task;
         task.assetId = assetId;
@@ -337,9 +376,11 @@ void MainWindow::recognizeSelected() {
         }
 
         iep::core::OcrOptions options;
+        options.cancel = stop.get();
         options.dpi = 300;
         options.pageSegMode = 3;
         task.result = engine->recognizeFile(path, options);
+        if (stop->load()) return task;
         if (!task.result.ok) {
             task.error = QString::fromStdString(task.result.error);
             journal->log(QStringLiteral("ocr.recognition.failed"), task.error,

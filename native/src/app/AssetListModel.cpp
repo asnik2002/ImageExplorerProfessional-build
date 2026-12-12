@@ -43,7 +43,13 @@ AssetListModel::AssetListModel(
 }
 
 AssetListModel::~AssetListModel() {
+    stopThumbnails();
     thumbnailPool_.waitForDone();
+}
+
+void AssetListModel::stopThumbnails() {
+    stopping_ = true;
+    thumbnailPool_.clear();
 }
 
 int AssetListModel::rowCount(const QModelIndex& parent) const {
@@ -67,7 +73,7 @@ QVariant AssetListModel::data(const QModelIndex& index, int role) const {
 }
 
 QVariant AssetListModel::thumbnailData(const iep::core::AssetRecord& asset) const {
-    if (!thumbnailCache_) return {};
+    if (stopping_ || !thumbnailCache_) return {};
     const auto path = pathFromUtf8(asset.pathUtf8);
     const std::string fileKey = iep::core::ImageDecoder::cacheKey(path);
     if (fileKey.empty()) return {};
