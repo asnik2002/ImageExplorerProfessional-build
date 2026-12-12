@@ -168,6 +168,7 @@ MainWindow::MainWindow(std::filesystem::path databasePath, QWidget* parent,
 }
 
 void MainWindow::requestWorkerStop() {
+    if (exportCancel_) exportCancel_->store(true);
     stopSlideshow();
     if (ocrCancel_) ocrCancel_->store(true, std::memory_order_relaxed);
     if (scanCancel_) scanCancel_->store(true, std::memory_order_relaxed);
@@ -331,17 +332,20 @@ void MainWindow::scanFolder(const QString& folder) {
 void MainWindow::chooseAndOpenImage() {
     const QString file = QFileDialog::getOpenFileName(
         this, tr("Открыть изображение"), QString(), tr("Изображения (*.*)"));
-    if (!file.isEmpty()) {
-        journal_->log(QStringLiteral("image.open.requested"), file);
-        currentAssetPath_ = std::filesystem::path(file.toStdWString());
-        currentAssetId_ = 0;
-        currentAssetMtimeNs_ = 0;
-        if (albumCopyButton_) albumCopyButton_->setEnabled(true);
-        if (albumMoveButton_) albumMoveButton_->setEnabled(false);
-        if (albumAssignCategoryButton_) albumAssignCategoryButton_->setEnabled(false);
-        refreshCurrentAnnotationControls();
-        showImage(currentAssetPath_);
-    }
+    if (!file.isEmpty()) openExternalImage(file);
+}
+
+void MainWindow::openExternalImage(const QString& file, iep::core::PreviewAdjustments settings) {
+    stopSlideshow();
+    journal_->log(QStringLiteral("image.open.requested"), file);
+    currentAssetPath_ = std::filesystem::path(file.toStdWString());
+    currentAssetId_ = 0;
+    currentAssetMtimeNs_ = 0;
+    if (albumCopyButton_) albumCopyButton_->setEnabled(true);
+    if (albumMoveButton_) albumMoveButton_->setEnabled(false);
+    if (albumAssignCategoryButton_) albumAssignCategoryButton_->setEnabled(false);
+    refreshCurrentAnnotationControls();
+    showImage(currentAssetPath_, settings);
 }
 
 void MainWindow::toggleSlideshow() {
@@ -1959,7 +1963,8 @@ void MainWindow::assignCurrentCategory() {
         statusBar()->showMessage(summary, 12000);
     }
 }
-void MainWindow::showImage(const std::filesystem::path& path) {
+void MainWindow::showImage(const std::filesystem::path& path, iep::core::PreviewAdjustments settings) {
+    adjustments_ = settings;
     currentPreview_ = QImage();
     if (ocrText_) ocrText_->clear();
     if (activePreviewCancel_) activePreviewCancel_->store(true, std::memory_order_relaxed);
@@ -1969,6 +1974,7 @@ void MainWindow::showImage(const std::filesystem::path& path) {
     journal_->log(QStringLiteral("image.preview.requested"), iep::core::ImageDecoder::toQString(path));
 
     const std::string key = iep::core::ImageDecoder::cacheKey(path);
+    previewSourceKey_ = key;
     if (!key.empty()) {
         const auto cached = previewCache_->get(key);
         if (cached.has_value()) {
@@ -2024,9 +2030,8 @@ void MainWindow::applyPreview(const std::filesystem::path& path,
         return;
     }
 
-    adjustments_ = {};
     currentPreview_ = result.image;
-    if (previewCanvas_) previewCanvas_->setImage(currentPreview_);
+    if (previewCanvas_) previewCanvas_->setImage(adjustments_.render(currentPreview_));
     journal_->log(QStringLiteral("image.preview.ready"),
         QStringLiteral("%1x%2").arg(currentPreview_.width()).arg(currentPreview_.height()));
     refreshPreviewPixmap();

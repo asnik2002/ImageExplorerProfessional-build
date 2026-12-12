@@ -798,6 +798,32 @@ private slots:
             QCOMPARE(exported.size(), QSize(160, 90));
             QVERIFY(exported.pixelColor(80, 45).red() <= (jpeg ? 3 : 0));
         }
+        const auto runFileAction = [&](const QString& id, const QString& path) {
+            auto* action = window.findChild<QAction*>(id);
+            if (!action) return false;
+            bool chosen = false;
+            QTimer::singleShot(0, &window, [&] {
+                if (auto* picker = qobject_cast<QFileDialog*>(QApplication::activeModalWidget())) {
+                    picker->selectFile(path);
+                    chosen = true;
+                    QMetaObject::invokeMethod(picker, "accept", Qt::QueuedConnection);
+                }
+            });
+            action->trigger();
+            return chosen;
+        };
+        const QString project = temporary.filePath(QStringLiteral("тест.iepedit"));
+        QVERIFY(runFileAction(QStringLiteral("IEPSaveProject"), project));
+        QVERIFY(QFile::exists(project));
+        reset->click();
+        QCOMPARE(centreColor().red(), 35);
+        QVERIFY(runFileAction(QStringLiteral("IEPOpenProject"), project));
+        QTRY_COMPARE(centreColor().red(), 0);
+        const QString full = temporary.filePath(QStringLiteral("исходный-размер.png"));
+        QVERIFY(runFileAction(QStringLiteral("IEPFullExport"), full));
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(full), 5000);
+        QCOMPARE(QImage(full).size(), source.size());
+        QCOMPARE(QImage(full).pixelColor(10,10).red(), 0);
         QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, nativeDisabled);
         QCOMPARE(QImage(imagePath).pixelColor(0, 0), QColor(35,110,185));
         reset->click();

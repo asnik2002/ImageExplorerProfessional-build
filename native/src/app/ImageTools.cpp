@@ -2,6 +2,9 @@
 #include "iep/core/SafeFileOps.h"
 
 #include "iep/core/ImageSheet.h"
+#include "iep/core/EditProject.h"
+#include <QProgressDialog>
+#include <QPromise>
 #include <QInputDialog>
 #include <QListView>
 #include <QPushButton>
@@ -284,6 +287,115 @@ void MainWindow::createImageSheet(bool captions) {
     }));
     dialog.exec();
     cancelled->store(true, std::memory_order_relaxed);
+}
+
+void MainWindow::projectFile(bool save) {
+    stopSlideshow();
+    if (save && currentPreview_.isNull()) {
+        statusBar()->showMessage(tr("Сначала откройте изображение."), 5000);
+        return;
+    }
+    const QFileInfo image(iep::core::ImageDecoder::toQString(currentAssetPath_));
+    QFileDialog picker(this, save ? tr("Сохранить новую версию проекта рядом с изображением") : tr("Открыть проект"),
+                       image.absolutePath(), tr("Проекты коррекции (*.iepedit)"));
+    picker.setAcceptMode(save ? QFileDialog::AcceptSave : QFileDialog::AcceptOpen);
+    picker.setFileMode(save ? QFileDialog::AnyFile : QFileDialog::ExistingFile);
+    picker.setDefaultSuffix(QStringLiteral("iepedit"));
+    if (save) {
+        picker.setOption(QFileDialog::DontConfirmOverwrite);
+        picker.selectFile(image.fileName() + QStringLiteral(".iepedit"));
+    }
+    if (!picker.exec() || picker.selectedFiles().isEmpty()) return;
+    const auto file = picker.selectedFiles().first();
+    iep::core::EditProject project{currentAssetPath_, adjustments_};
+    QString error;
+    if (save && previewSourceKey_ != iep::core::ImageDecoder::cacheKey(currentAssetPath_))
+        error = tr("Исходный файл изменился после открытия.");
+    else if (save && !file.endsWith(QStringLiteral(".iepedit"), Qt::CaseInsensitive))
+        error = tr("Укажите расширение .iepedit.");
+    else error = save ? iep::core::saveEditProject(file, project) : iep::core::loadEditProject(file, project);
+    if (!error.isEmpty()) { QMessageBox::warning(this, tr("Проект коррекции"), error); return; }
+    if (!save) openExternalImage(iep::core::ImageDecoder::toQString(project.source), project.settings);
+    journal_->log(save ? QStringLiteral("project.saved") : QStringLiteral("project.opened"), file);
+    statusBar()->showMessage(file, 5000);
+}
+
+void MainWindow::exportOriginals(bool batch) {
+    if (exportCancel_) { statusBar()->showMessage(tr("Экспорт уже выполняется."), 5000); return; }
+    stopSlideshow();
+    QStringList paths, outputs;
+    if (batch) {
+        auto selected = assetList_->selectionModel()->selectedRows();
+        if (selected.isEmpty()) { statusBar()->showMessage(tr("Выберите файлы с помощью Ctrl или Shift."), 5000); return; }
+        std::sort(selected.begin(), selected.end(), [](const QModelIndex& a, const QModelIndex& b) {
+            return a.row() < b.row();
+        });
+        const auto folder = QFileDialog::getExistingDirectory(this, tr("Куда сохранить PNG-копии с текущей коррекцией?"));
+        if (folder.isEmpty()) return;
+        for (const auto& item : selected) {
+            const QString path = item.data(Qt::UserRole).toString();
+            paths.append(path);
+            outputs.append(QDir(folder).filePath(QFileInfo(path).fileName() + QStringLiteral("-edited.png")));
+        }
+    } else {
+        if (currentPreview_.isNull()) { statusBar()->showMessage(tr("Сначала откройте изображение."), 5000); return; }
+        const auto path = iep::core::ImageDecoder::toQString(currentAssetPath_);
+        QFileDialog picker(this, tr("Экспорт в исходном разрешении"), QFileInfo(path).absolutePath(), tr("PNG (*.png)"));
+        picker.setAcceptMode(QFileDialog::AcceptSave);
+        picker.setDefaultSuffix(QStringLiteral("png"));
+        picker.setOption(QFileDialog::DontConfirmOverwrite);
+        picker.selectFile(QFileInfo(path).completeBaseName() + QStringLiteral("-edited.png"));
+        if (!picker.exec() || picker.selectedFiles().isEmpty()) return;
+        const QString output = picker.selectedFiles().first();
+        if (!output.endsWith(QStringLiteral(".png"), Qt::CaseInsensitive)) {
+            QMessageBox::warning(this, tr("Экспорт"), tr("Укажите расширение .png.")); return;
+        }
+        paths.append(path);
+        outputs.append(output);
+    }
+    auto* progress = new QProgressDialog(tr("Подготовка PNG-копий…"), tr("Отменить"), 0, int(paths.size()), this);
+    progress->setAutoClose(false);
+    progress->setAutoReset(false);
+    progress->setWindowModality(Qt::NonModal);
+    progress->show();
+    auto* watcher = new QFutureWatcher<QString>(this);
+    const auto cancel = exportCancel_ = std::make_shared<std::atomic_bool>(false);
+    connect(progress, &QProgressDialog::canceled, this, [cancel] { cancel->store(true); });
+    connect(watcher, &QFutureWatcher<QString>::progressValueChanged, progress, &QProgressDialog::setValue);
+    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, progress] {
+        const auto summary = watcher->result();
+        watcher->deleteLater();
+        progress->hide();
+        progress->deleteLater();
+        exportCancel_.reset();
+        if (closing_) return;
+        journal_->log(QStringLiteral("export.completed"), summary);
+        statusBar()->showMessage(summary.section(u'\n', 0, 0), 15000);
+        if (summary.contains(u'\n')) QMessageBox::information(this, tr("Отчёт экспорта"), summary);
+    });
+    watcher->setFuture(QtConcurrent::run([paths, outputs, settings = currentPreview_.isNull() ? iep::core::PreviewAdjustments{} : adjustments_,
+                                        active = iep::core::ImageDecoder::toQString(currentAssetPath_), key = previewSourceKey_, cancel]
+                                        (QPromise<QString>& promise) {
+        promise.setProgressRange(0, int(paths.size()));
+        int saved = 0, failed = 0, processed = 0;
+        QStringList details;
+        for (int i = 0; i < paths.size() && !cancel->load(); ++i) {
+            iep::core::EditProject project{std::filesystem::path(paths[i].toStdWString()), settings};
+            const auto stamp = paths[i] == active ? key : iep::core::ImageDecoder::cacheKey(project.source);
+            const auto error = iep::core::exportFullPng(project, outputs[i], stamp, *cancel);
+            if (error.isEmpty()) ++saved;
+            else if (cancel->load()) break;
+            else {
+                ++failed;
+                if (details.size() < 20) details.append(paths[i] + QStringLiteral(" — ") + error);
+            }
+            promise.setProgressValue(++processed);
+        }
+        const QString summary = QStringLiteral("PNG: сохранено %1, ошибок %2, осталось %3.")
+            .arg(saved).arg(failed).arg(paths.size() - processed);
+        details.prepend(summary);
+        promise.addResult(details.join(u'\n'));
+    }));
 }
 
 } // namespace iep::app

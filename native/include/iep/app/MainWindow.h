@@ -101,6 +101,9 @@ private:
     void buildDockPanels();
     void chooseFolderAndScan();
     void chooseAndOpenImage();
+    void openExternalImage(const QString& file, iep::core::PreviewAdjustments settings = {});
+    void projectFile(bool save);
+    void exportOriginals(bool batch);
     void recognizeSelected();
     void toggleSlideshow();
     void advanceSlideshow();
@@ -119,7 +122,7 @@ private:
     void saveCurrentAnnotation();
     void applyAnnotationsToSelection();
     void assignCurrentCategory();
-    void showImage(const std::filesystem::path& path);
+    void showImage(const std::filesystem::path& path, iep::core::PreviewAdjustments settings = {});
     void applyPreview(const std::filesystem::path& path,
                       const iep::core::PreviewResult& result);
     void updateStatus(const iep::core::ScanSummary& summary);
@@ -165,6 +168,8 @@ private:
     std::shared_ptr<std::atomic_int> similarityProgress_;
     std::uint64_t previewRequestId_{0};
     std::vector<QFutureWatcher<PreviewTaskResult>*> previewWatchers_;
+    std::shared_ptr<std::atomic_bool> exportCancel_;
+    std::string previewSourceKey_;
     QImage currentPreview_;
     iep::core::PreviewAdjustments adjustments_;
     int zoomPercent_{100};

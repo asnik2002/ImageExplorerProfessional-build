@@ -6,6 +6,7 @@
 #include "iep/core/ImageSimilarity.h"
 #include "iep/core/PreviewAdjustments.h"
 #include "iep/core/ImageSheet.h"
+#include "iep/core/EditProject.h"
 #include "iep/core/PreviewCache.h"
 #include "iep/core/OcrEngine.h"
 #include "iep/core/SafeFileOps.h"
@@ -107,6 +108,7 @@ private slots:
     void imageProbeAndPreview();
     void previewEditsPreserveSourceAndAlpha();
     void imageSheetsRespectOrderAndFailures();
+    void fullResolutionAndProjectRoundTrip();
     void decoderRegistryListsInstalledFormats();
     void decoderMatrixDecodesInstalledFormats();
     void decoderRejectsOversizedImageHeaders();
@@ -141,6 +143,44 @@ private slots:
     void atomicWriteConcurrentWritersNeverOverwrite();
     void sessionJournalIsTimestampedBoundedAndVolatile();
 };
+
+void NativeCoreTests::fullResolutionAndProjectRoundTrip() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const auto source = temp.filePath(QStringLiteral("Чертёж.png"));
+    QImage pixels(3200, 501, QImage::Format_RGB32);
+    pixels.fill(qRgb(10, 20, 30));
+    QVERIFY(pixels.save(source));
+    EditProject recipe{std::filesystem::path(source.toStdWString()), {}};
+    recipe.settings.quarterTurns = 1;
+    recipe.settings.brightness = 200;
+    recipe.settings.mirror = true;
+    const auto project = temp.filePath(QStringLiteral("версия.iepedit"));
+    QVERIFY(saveEditProject(project, recipe).isEmpty());
+    QVERIFY(!saveEditProject(project, recipe).isEmpty());
+    EditProject restored;
+    QVERIFY(loadEditProject(project, restored).isEmpty());
+    QCOMPARE(restored.settings.quarterTurns, 1);
+    QVERIFY(restored.settings.mirror);
+    std::atomic_bool cancel{false};
+    const auto key = ImageDecoder::cacheKey(recipe.source);
+    const auto dest = temp.filePath(QStringLiteral("копия.png"));
+    QVERIFY(exportFullPng(restored, dest, key, cancel).isEmpty());
+    const QImage output(dest);
+    QCOMPARE(output.size(), QSize(501, 3200));
+    QCOMPARE(output.pixelColor(10,10), QColor(20,40,60));
+    QVERIFY(!exportFullPng(recipe, source, key, cancel).isEmpty());
+    QCOMPARE(QImage(source), pixels);
+    const auto absent = temp.filePath(QStringLiteral("отмена.png"));
+    cancel.store(true);
+    QVERIFY(!exportFullPng(recipe, absent, key, cancel).isEmpty());
+    QVERIFY(!QFile::exists(absent));
+    QVERIFY(QImage(10, 10, QImage::Format_RGB32).save(source));
+    QVERIFY(!loadEditProject(project, restored).isEmpty());
+    cancel.store(false);
+    QVERIFY(!exportFullPng(recipe, absent, key, cancel).isEmpty());
+    QVERIFY(!QFile::exists(absent));
+}
 
 void NativeCoreTests::imageSheetsRespectOrderAndFailures() {
     QTemporaryDir dir;
