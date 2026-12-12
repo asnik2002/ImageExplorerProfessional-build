@@ -1316,9 +1316,9 @@ void MainWindow::updateThumbPositionButton() {
 }
 
 void MainWindow::applyThumbnailSettings() {
-    if (!assetList_ || !thumbnailSizeSlider_ || !thumbnailSpacingSlider_) return;
-    const int size = thumbnailSizeSlider_->value();
-    const int spacing = thumbnailSpacingSlider_->value();
+    if (!assetList_ || !thumbSizeSlider_ || !thumbSpacingSlider_) return;
+    const int size = thumbSizeSlider_->value();
+    const int spacing = thumbSpacingSlider_->value();
     const int imageHeight = static_cast<int>(size * 0.72);
     assetList_->setIconSize(QSize(size, imageHeight));
     assetList_->setGridSize(QSize(size + std::max(28, spacing * 2 + 16), imageHeight + 58));
