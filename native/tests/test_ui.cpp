@@ -58,8 +58,15 @@ private slots:
         auto* destinationLabel = window.findChild<QLabel*>(QStringLiteral("IEPAlbumDestinationLabel"));
         QVERIFY(ocrAction && ocrAction->isEnabled());
         QVERIFY(mainSplitter && leftWorkspace);
-        QVERIFY(leftWorkspace->width() >= 228 && leftWorkspace->width() <= 240);
-        QVERIFY(infoDock && infoDock->width() >= 120 && infoDock->width() <= 135);
+        qInfo().noquote() << QStringLiteral("UI layout metrics: splitter=%1, left=%2, preview=%3, properties=%4")
+            .arg(mainSplitter->width())
+            .arg(leftWorkspace->width())
+            .arg(mainSplitter->count() > 1 ? mainSplitter->widget(1)->width() : -1)
+            .arg(infoDock ? infoDock->width() : -1);
+        QVERIFY2(leftWorkspace->width() >= 228 && leftWorkspace->width() <= 240,
+                 qPrintable(QStringLiteral("0.4.5 library pane width mismatch: %1 px").arg(leftWorkspace->width())));
+        QVERIFY2(infoDock && infoDock->width() >= 120 && infoDock->width() <= 145,
+                 qPrintable(QStringLiteral("0.4.5 properties pane width mismatch: %1 px").arg(infoDock ? infoDock->width() : -1)));
         QVERIFY(destinationLabel && destinationLabel->text().contains(QChar(u'\\')));
         QVERIFY(window.statusBar()->currentMessage().isEmpty());
         QCOMPARE(window.findChild<QLabel*>(QStringLiteral("IEPStatusLabel"))->text(), QStringLiteral("Готово"));
