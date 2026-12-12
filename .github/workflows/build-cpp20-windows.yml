@@ -5,6 +5,14 @@ on:
   push:
     branches:
       - cpp20-migration-0.4.6
+      - cpp20-migration-0.4.6-next
+    paths:
+      - 'native/**'
+      - '.github/workflows/build-cpp20-windows.yml'
+      - '.github/workflows/build-native-windows.yml'
+  pull_request:
+    branches:
+      - cpp20-migration-0.4.6
     paths:
       - 'native/**'
       - '.github/workflows/build-cpp20-windows.yml'
