@@ -1,6 +1,9 @@
 #include "iep/core/Database.h"
 #include <sqlite3.h>
 #include <QRegularExpression>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonParseError>
 #include <QStringList>
 #ifdef _WIN32
 #include <windows.h>
@@ -56,6 +59,25 @@ std::string escapeFtsPhrase(const std::string& query) {
     phrase += "\"";
     return phrase;
 }
+bool isValidStringArrayJson(const std::string& value, qsizetype maxItems, qsizetype maxItemLength) {
+    if (value.empty() || value.size() > 65536 || value.find('\\0') != std::string::npos) return false;
+    QJsonParseError parseError;
+    const QByteArray bytes(value.data(), static_cast<qsizetype>(value.size()));
+    const QJsonDocument document = QJsonDocument::fromJson(bytes, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isArray()) return false;
+    const QJsonArray array = document.array();
+    if (array.size() > maxItems) return false;
+    for (const auto& item : array) {
+        if (!item.isString() || item.toString().size() > maxItemLength) return false;
+    }
+    return true;
+}
+
+bool isValidAnnotationCategory(const std::string& category) {
+    return category.empty() || category == "photo" || category == "document" ||
+           category == "drawing" || category == "invoice" || category == "other";
+}
+
 std::string ftsAndExpression(const std::string& query) {
     const QString text = QString::fromUtf8(query.data(), static_cast<qsizetype>(query.size()));
     const QRegularExpression tokenPattern(QStringLiteral("[\\p{L}\\p{N}_]+"));
@@ -716,9 +738,10 @@ bool Database::upsertAnnotation(const AssetAnnotationRecord& annotation) {
         annotation.tagsJson.size() > 65536 || annotation.albumsJson.size() > 65536 ||
         annotation.colorLabel.find('\0') != std::string::npos ||
         annotation.category.find('\0') != std::string::npos ||
-        annotation.tagsJson.find('\0') != std::string::npos ||
-        annotation.albumsJson.find('\0') != std::string::npos) {
-        setError("Annotation contains an invalid asset id, rating or oversized text field.");
+        !isValidAnnotationCategory(annotation.category) ||
+        !isValidStringArrayJson(annotation.tagsJson, 100, 256) ||
+        !isValidStringArrayJson(annotation.albumsJson, 100, 1024)) {
+        setError("Annotation contains an invalid asset id, rating, category, tag array or oversized text field.");
         return false;
     }
     if (!execute("BEGIN IMMEDIATE;")) return false;
