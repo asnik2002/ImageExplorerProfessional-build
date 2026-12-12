@@ -341,6 +341,7 @@ jobs:
           if ($ctestNames -notcontains 'iep_catalog_100k') { throw 'The 100k catalogue benchmark is missing from CTest results.' }
           if ($ctestNames -notcontains 'iep_ui_layout') { throw 'The 0.4.5-compatible UI layout test is missing from CTest results.' }
           if (!(Test-Path 'dist/native/UI_COMPARISON_CPP20.png')) { throw 'The actual C++20 EXE UI screenshot is missing.' }
+          if (!(Test-Path 'dist/native/UI_REFERENCE_0.4.5.png')) { throw 'The original 0.4.5 UI reference screenshot is missing.' }
 
           $exeSize = (Get-Item $exe).Length
           $tessdataHashes = @{}
@@ -354,6 +355,7 @@ jobs:
             uiParityTarget = '0.4.5'
             productionReleaseEligible = $false
             uiScreenshot = 'UI_COMPARISON_CPP20.png'
+            uiReferenceScreenshot = 'UI_REFERENCE_0.4.5.png'
             language = 'C++20'
             compiler = $compilerVersion
             qt = '6.8.3'
@@ -388,6 +390,7 @@ jobs:
             productionReleaseEligible = $false
             uiParityTarget = '0.4.5'
             uiScreenshot = 'UI_COMPARISON_CPP20.png'
+            uiReferenceScreenshot = 'UI_REFERENCE_0.4.5.png'
             builtAtUtc = (Get-Date).ToUniversalTime().ToString('o')
             compiler = $compilerVersion
             qt = '6.8.3'
@@ -402,6 +405,7 @@ jobs:
               ocrEngine = 'PASS'
               uiLayout = 'PASS'
               uiScreenshot = 'PASS'
+              uiReferenceScreenshot = 'PASS'
               ocrLanguages = @('eng', 'rus')
             }
             exe = [ordered]@{
