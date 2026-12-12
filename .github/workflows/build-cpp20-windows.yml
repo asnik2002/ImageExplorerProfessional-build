@@ -460,6 +460,19 @@ jobs:
           foreach ($file in (Get-ChildItem -Path (Join-Path $stage 'tessdata') -Filter '*.traineddata')) {
             $tessdataHashes[$file.BaseName] = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           }
+          $payloadFiles = @(
+            Get-ChildItem -Path $stage -File -Recurse -Force |
+              Where-Object { $_.Name -notin @('BUILD_MANIFEST.json', 'acceptance_latest.json', 'SHA256SUMS.txt') } |
+              Sort-Object FullName |
+              ForEach-Object {
+                $relative = [System.IO.Path]::GetRelativePath($stage, $_.FullName).Replace('\\', '/')
+                [ordered]@{
+                  path = $relative
+                  sizeBytes = [long]$_.Length
+                  sha256 = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+                }
+              }
+          )
           $manifest = [ordered]@{
             product = 'Image Explorer Professional'
             version = '0.4.6'
@@ -501,6 +514,10 @@ jobs:
             exeSizeBytes = $exeSize
             exeSha256 = $exeHash
             ocrSmokeFixtureSha256 = (Get-FileHash 'dist/native/ocr-smoke/ocr_en.png' -Algorithm SHA256).Hash.ToLower()
+            payloadFileCount = $payloadFiles.Count
+            payloadHashScope = 'All staged files except BUILD_MANIFEST.json, acceptance_latest.json and SHA256SUMS.txt'
+            sha256ListFile = 'SHA256SUMS.txt'
+            files = $payloadFiles
           }
           $manifest | ConvertTo-Json -Depth 5 | Set-Content 'dist/native/BUILD_MANIFEST.json' -Encoding utf8
 
@@ -537,6 +554,8 @@ jobs:
               startupMedianMs = $startupBenchmark.medianMs
               startupP95ObservedMs = $startupBenchmark.p95ObservedMs
               ocrLanguages = @('eng', 'rus')
+              payloadFileCount = $payloadFiles.Count
+              sha256ListFile = 'SHA256SUMS.txt'
             }
             exe = [ordered]@{
               sizeBytes = $exeSize
@@ -548,6 +567,19 @@ jobs:
             }
           }
           $acceptance | ConvertTo-Json -Depth 6 | Set-Content 'dist/native/acceptance_latest.json' -Encoding utf8
+
+          $checksumLines = @(
+            Get-ChildItem -Path $stage -File -Recurse -Force |
+              Where-Object { $_.Name -ne 'SHA256SUMS.txt' } |
+              Sort-Object FullName |
+              ForEach-Object {
+                $relative = [System.IO.Path]::GetRelativePath($stage, $_.FullName).Replace('\\', '/')
+                $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+                "$hash  $relative"
+              }
+          )
+          $checksumLines | Set-Content 'dist/native/SHA256SUMS.txt' -Encoding ascii
+
           $uiReport = @"
           # Image Explorer Professional 0.4.6 — UI Comparison Build
 
