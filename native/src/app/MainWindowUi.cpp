@@ -25,6 +25,8 @@
 #include <QInputDialog>
 #include <QKeySequence>
 #include <QLabel>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QListView>
 #include <QLineEdit>
 #include <QMenu>
@@ -1487,6 +1489,35 @@ void MainWindow::updatePropertiesPanel() {
     if (!currentPreview_.isNull()) {
         addProperty(tr("Разрешение"), QStringLiteral("%1 × %2 px").arg(currentPreview_.width()).arg(currentPreview_.height()));
         addProperty(tr("Пикселей"), QString::number(static_cast<qint64>(currentPreview_.width()) * currentPreview_.height()));
+    }
+    if (currentAssetId_ > 0 && database_) {
+        const auto annotation = database_->getAnnotation(currentAssetId_);
+        if (database_->lastError().empty()) {
+            const QString category = QString::fromUtf8(
+                annotation.category.data(), static_cast<qsizetype>(annotation.category.size()));
+            const QMap<QString, QString> categoryNames{
+                {QStringLiteral("photo"), tr("Фотографии")},
+                {QStringLiteral("document"), tr("Документы")},
+                {QStringLiteral("drawing"), tr("Чертежи")},
+                {QStringLiteral("invoice"), tr("Счета")},
+                {QStringLiteral("other"), tr("Другое")}
+            };
+            addProperty(tr("Категория"), categoryNames.value(category, tr("Без категории")));
+            addProperty(tr("Рейтинг"), annotation.rating > 0
+                ? QStringLiteral("%1 / 5").arg(annotation.rating) : tr("Не задан"));
+            addProperty(tr("Избранное"), annotation.favorite ? tr("Да") : tr("Нет"));
+            addProperty(tr("Цветовая метка"), QString::fromUtf8(
+                annotation.colorLabel.data(), static_cast<qsizetype>(annotation.colorLabel.size())));
+            const QByteArray tagBytes(annotation.tagsJson.data(),
+                                      static_cast<qsizetype>(annotation.tagsJson.size()));
+            const auto tagDocument = QJsonDocument::fromJson(tagBytes);
+            if (tagDocument.isArray()) {
+                QStringList tagValues;
+                for (const auto& tag : tagDocument.array())
+                    if (tag.isString()) tagValues.push_back(tag.toString());
+                addProperty(tr("Теги"), tagValues.join(QStringLiteral(", ")));
+            }
+        }
     }
     auto* metadata = new QTreeWidgetItem(metadataTree_, QStringList{tr("EXIF"), tr("Временная заглушка — чтение метаданных будет перенесено.")});
     metadata->setExpanded(true);
