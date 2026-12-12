@@ -526,12 +526,23 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
         if (token.startsWith(QStringLiteral("fav:"), Qt::CaseInsensitive) ||
             token.startsWith(QStringLiteral("favorite:"), Qt::CaseInsensitive)) {
             const QString value = token.mid(token.indexOf(QLatin1Char(':')) + 1).toCaseFolded();
-            if (value == QStringLiteral("1") || value == QStringLiteral("true") || value == QStringLiteral("yes") || value == QStringLiteral("да"))
-                query.favoritesOnly = true;
-            else if (value != QStringLiteral("0") && value != QStringLiteral("false") && value != QStringLiteral("no") && value != QStringLiteral("нет")) {
+            const bool includeFavorites =
+                value == QStringLiteral("1") || value == QStringLiteral("true") ||
+                value == QStringLiteral("yes") || value == QStringLiteral("да");
+            const bool excludeFavoriteItems =
+                value == QStringLiteral("0") || value == QStringLiteral("false") ||
+                value == QStringLiteral("no") || value == QStringLiteral("нет");
+            if (!includeFavorites && !excludeFavoriteItems) {
                 statusBar()->showMessage(tr("Фильтр избранного: используйте fav:1 или fav:0."), 8000);
                 return;
             }
+            if ((includeFavorites && query.excludeFavorites) ||
+                (excludeFavoriteItems && query.favoritesOnly)) {
+                statusBar()->showMessage(tr("Нельзя одновременно указать fav:1 и fav:0."), 8000);
+                return;
+            }
+            query.favoritesOnly = includeFavorites;
+            query.excludeFavorites = excludeFavoriteItems;
             continue;
         }
         const auto sizeMatch = sizePattern.match(token);
@@ -557,8 +568,9 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
                     statusBar()->showMessage(tr("Верхняя граница размера должна быть больше нуля."), 8000);
                     return;
                 }
-                query.maxSizeBytes = query.maxSizeBytes == 0
-                    ? maximum : std::min(query.maxSizeBytes, maximum);
+                query.maxSizeBytes = query.hasMaxSize
+                    ? std::min(query.maxSizeBytes, maximum) : maximum;
+                query.hasMaxSize = true;
             }
             continue;
         }
@@ -577,6 +589,10 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
             QStringLiteral("с"), QStringLiteral("со"), QStringLiteral("и")
         };
         if (!commandWords.contains(folded)) textTerms.push_back(token);
+    }
+    if (query.hasMaxSize && query.minSizeBytes > query.maxSizeBytes) {
+        statusBar()->showMessage(tr("Диапазон размера пуст: нижняя граница больше верхней."), 8000);
+        return;
     }
     query.text = textTerms.join(QLatin1Char(' ')).toUtf8().toStdString();
 
@@ -598,8 +614,8 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
     }
 
     if (query.text.empty() && query.extension.empty() && query.rootUtf8.empty() &&
-        query.minRating == 0 && !query.favoritesOnly && query.minSizeBytes == 0 &&
-        query.maxSizeBytes == 0) {
+        query.minRating == 0 && !query.favoritesOnly && !query.excludeFavorites &&
+        query.minSizeBytes == 0 && !query.hasMaxSize && query.maxSizeBytes == 0) {
         statusBar()->showMessage(tr("Поиск не содержит текста или активных фильтров."), 7000);
         return;
     }

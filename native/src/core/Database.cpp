@@ -773,7 +773,8 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
         query.rootUtf8.size() > 32768 || query.rootUtf8.find('\0') != std::string::npos ||
         query.minRating < 0 || query.minRating > 5 ||
         query.minSizeBytes < 0 || query.maxSizeBytes < 0 ||
-        (query.maxSizeBytes > 0 && query.minSizeBytes > query.maxSizeBytes) ||
+        ((query.hasMaxSize || query.maxSizeBytes > 0) && query.minSizeBytes > query.maxSizeBytes) ||
+        (query.favoritesOnly && query.excludeFavorites) ||
         query.modifiedAfterNs < 0 || query.modifiedBeforeNs < 0 ||
         (query.modifiedAfterNs > 0 && query.modifiedBeforeNs > 0 &&
          query.modifiedAfterNs > query.modifiedBeforeNs)) {
@@ -812,8 +813,9 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
     if (!query.rootUtf8.empty()) sql += " AND a.root=?";
     if (query.minRating > 0) sql += " AND COALESCE(an.rating,0)>=?";
     if (query.favoritesOnly) sql += " AND COALESCE(an.favorite,0)=1";
+    if (query.excludeFavorites) sql += " AND COALESCE(an.favorite,0)=0";
     if (query.minSizeBytes > 0) sql += " AND a.size>=?";
-    if (query.maxSizeBytes > 0) sql += " AND a.size<=?";
+    if (query.hasMaxSize || query.maxSizeBytes > 0) sql += " AND a.size<=?";
     if (query.modifiedAfterNs > 0) sql += " AND a.mtime_ns>=?";
     if (query.modifiedBeforeNs > 0) sql += " AND a.mtime_ns<=?";
     if (!textExpression.empty()) {
@@ -868,7 +870,7 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
     if (bound && !query.rootUtf8.empty()) bound = bindText(query.rootUtf8);
     if (bound && query.minRating > 0) bound = bindInt(query.minRating);
     if (bound && query.minSizeBytes > 0) bound = bindInt64(query.minSizeBytes);
-    if (bound && query.maxSizeBytes > 0) bound = bindInt64(query.maxSizeBytes);
+    if (bound && (query.hasMaxSize || query.maxSizeBytes > 0)) bound = bindInt64(query.maxSizeBytes);
     if (bound && query.modifiedAfterNs > 0) bound = bindInt64(query.modifiedAfterNs);
     if (bound && query.modifiedBeforeNs > 0) bound = bindInt64(query.modifiedBeforeNs);
     if (bound && !textExpression.empty()) {

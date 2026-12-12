@@ -47,9 +47,11 @@ struct AssetSearchQuery {
     std::string rootUtf8;      // Optional exact library root.
     int minRating{0};          // 0 = any; 1..5 = minimum rating.
     bool favoritesOnly{false};
+    bool excludeFavorites{false};      // Exclude assets marked as favorites.
     bool includeOcr{true};
     std::int64_t minSizeBytes{0};
-    std::int64_t maxSizeBytes{0};       // 0 = no upper bound.
+    std::int64_t maxSizeBytes{0};       // Inclusive upper bound when hasMaxSize is true; zero is valid.
+    bool hasMaxSize{false};             // Distinguishes a zero-byte upper bound from no upper bound.
     std::int64_t modifiedAfterNs{0};    // 0 = no lower bound.
     std::int64_t modifiedBeforeNs{0};   // 0 = no upper bound.
     int limit{200};

@@ -630,6 +630,48 @@ void NativeCoreTests::catalogSearchFiltersNameTagsAndOcr() {
     query.extension = "../png";
     QVERIFY(database.searchAssets(query).empty());
     QVERIFY(!database.lastError().empty());
+
+    // A zero-byte upper bound is a real filter, not the "no upper bound" sentinel.
+    AssetRecord zeroByte;
+    zeroByte.pathUtf8 = "C:/Проекты/zero-byte.png";
+    zeroByte.rootUtf8 = "C:/Проекты";
+    zeroByte.nameUtf8 = "zero-byte.png";
+    zeroByte.extension = ".png";
+    zeroByte.format = "png";
+    zeroByte.size = 0;
+    zeroByte.mtimeNs = 3456;
+    zeroByte.width = 1;
+    zeroByte.height = 1;
+    QVERIFY2(database.upsertAsset(zeroByte), database.lastError().c_str());
+
+    AssetSearchQuery zeroSizeQuery;
+    zeroSizeQuery.hasMaxSize = true;
+    zeroSizeQuery.maxSizeBytes = 0;
+    results = database.searchAssets(zeroSizeQuery);
+    QCOMPARE(results.size(), std::size_t(1));
+    QCOMPARE(results.front().nameUtf8, std::string("zero-byte.png"));
+
+    // fav:0 must include non-favorites and unannotated assets, but exclude favorites.
+    AssetSearchQuery nonFavoritesQuery;
+    nonFavoritesQuery.excludeFavorites = true;
+    results = database.searchAssets(nonFavoritesQuery);
+    QCOMPARE(results.size(), std::size_t(2));
+    QVERIFY(std::none_of(results.begin(), results.end(),
+        [&stored](const AssetRecord& item) { return item.id == stored[0].id; }));
+    QVERIFY(std::any_of(results.begin(), results.end(),
+        [&stored](const AssetRecord& item) { return item.id == stored[1].id; }));
+
+    // Contradictory favorite and size ranges are rejected explicitly.
+    nonFavoritesQuery.favoritesOnly = true;
+    QVERIFY(database.searchAssets(nonFavoritesQuery).empty());
+    QVERIFY(!database.lastError().empty());
+
+    AssetSearchQuery impossibleSizeQuery;
+    impossibleSizeQuery.minSizeBytes = 1;
+    impossibleSizeQuery.maxSizeBytes = 0;
+    impossibleSizeQuery.hasMaxSize = true;
+    QVERIFY(database.searchAssets(impossibleSizeQuery).empty());
+    QVERIFY(!database.lastError().empty());
 }
 
 void NativeCoreTests::databaseV3MigrationBuildsCatalogSearchIndexes() {
