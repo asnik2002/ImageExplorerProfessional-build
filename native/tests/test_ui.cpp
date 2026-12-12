@@ -1,0 +1,81 @@
+#include "iep/app/MainWindow.h"
+
+#include <QApplication>
+#include <QComboBox>
+#include <QCoreApplication>
+#include <QDir>
+#include <QDockWidget>
+#include <QImage>
+#include <QLineEdit>
+#include <QListView>
+#include <QMenuBar>
+#include <QSlider>
+#include <QTabWidget>
+#include <QTemporaryDir>
+#include <QToolBar>
+#include <QTreeWidget>
+#include <QtTest>
+
+#include <filesystem>
+
+class NativeUiParityTests final : public QObject {
+    Q_OBJECT
+
+private slots:
+    void initTestCase() {
+        QCoreApplication::setOrganizationName(QStringLiteral("IEP-Tests"));
+        QCoreApplication::setApplicationName(QStringLiteral("ImageExplorerProfessional-UI-Comparison"));
+    }
+
+    void workspaceContains045PanelsAndCapturesScreenshot() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+
+        const QString databasePath = QDir(temporary.path()).filePath(QStringLiteral("ui-test.sqlite3"));
+        iep::app::MainWindow window(std::filesystem::path(databasePath.toStdWString()));
+        window.resize(1700, 1050);
+        window.show();
+        QTest::qWait(120);
+        QCoreApplication::processEvents();
+
+        QVERIFY(window.findChild<QToolBar*>(QStringLiteral("IEPMainToolbar")));
+        QVERIFY(window.findChild<QLineEdit*>(QStringLiteral("IEPLibrarySearch")));
+        QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPRootsTree")));
+        QVERIFY(window.findChild<QListView*>(QStringLiteral("IEPThumbnailList")));
+        QVERIFY(window.findChild<QTabWidget*>(QStringLiteral("IEPAlbumWorkspaceTabs")));
+        QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPPropertiesTree")));
+        QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPMetadataTree")));
+        QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPGroupsTree")));
+        QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPRecognitionTree")));
+        QVERIFY(window.findChild<QSlider*>(QStringLiteral("IEPZoomSlider")));
+        QVERIFY(window.findChild<QSlider*>(QStringLiteral("IEPThumbnailSize")));
+        QVERIFY(window.findChild<QComboBox*>(QStringLiteral("IEPThemeSelector")));
+        QVERIFY(window.findChild<QComboBox*>(QStringLiteral("IEPLanguageSelector")));
+
+        auto* thumbnails = window.findChild<QDockWidget*>(QStringLiteral("IEPThumbDock"));
+        auto* properties = window.findChild<QDockWidget*>(QStringLiteral("IEPInfoDock"));
+        auto* groups = window.findChild<QDockWidget*>(QStringLiteral("IEPGroupsDock"));
+        auto* recognition = window.findChild<QDockWidget*>(QStringLiteral("IEPRecognitionDock"));
+        QVERIFY(thumbnails);
+        QVERIFY(properties);
+        QVERIFY(groups);
+        QVERIFY(recognition);
+        QCOMPARE(window.dockWidgetArea(thumbnails), Qt::BottomDockWidgetArea);
+        QVERIFY(!groups->isVisible());
+        QVERIFY(!recognition->isVisible());
+        QVERIFY(window.menuBar()->actions().size() >= 5);
+
+        const QImage screenshot = window.grab().toImage();
+        QVERIFY(!screenshot.isNull());
+        QVERIFY(screenshot.width() >= 1280);
+        QVERIFY(screenshot.height() >= 800);
+
+        QString output = qEnvironmentVariable("IEP_UI_SNAPSHOT");
+        if (output.isEmpty())
+            output = QDir::current().filePath(QStringLiteral("ui-comparison-cpp20.png"));
+        QVERIFY2(screenshot.save(output), qPrintable(QStringLiteral("Cannot save UI screenshot: %1").arg(output)));
+    }
+};
+
+QTEST_MAIN(NativeUiParityTests)
+#include "test_ui.moc"

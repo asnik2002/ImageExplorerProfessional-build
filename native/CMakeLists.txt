@@ -39,6 +39,7 @@ add_executable(ImageExplorerProfessional WIN32
     src/app/AssetListModel.cpp
     src/app/main.cpp
     src/app/MainWindow.cpp
+    src/app/MainWindowUi.cpp
     include/iep/app/MainWindow.h
     include/iep/app/AssetListModel.h
 )
@@ -90,6 +91,27 @@ if(IEP_BUILD_TESTS)
     endif()
     add_test(NAME iep_catalog_100k COMMAND iep_catalog_benchmark)
     set_tests_properties(iep_catalog_100k PROPERTIES TIMEOUT 180 LABELS "performance")
+
+    # UI parity smoke test: instantiate the complete 0.4.5-compatible workspace
+    # in offscreen mode and capture a deterministic screenshot for review.
+    add_executable(iep_ui_smoke_tests
+        tests/test_ui.cpp
+        src/app/AssetListModel.cpp
+        src/app/MainWindow.cpp
+        src/app/MainWindowUi.cpp
+        include/iep/app/MainWindow.h
+        include/iep/app/AssetListModel.h
+    )
+    target_link_libraries(iep_ui_smoke_tests PRIVATE iep_core Qt6::Test Qt6::Widgets Qt6::Concurrent)
+    if(MSVC)
+        target_compile_options(iep_ui_smoke_tests PRIVATE /W4 /permissive- /utf-8 /EHsc /Zc:__cplusplus)
+    endif()
+    add_test(NAME iep_ui_layout COMMAND iep_ui_smoke_tests)
+    set_tests_properties(iep_ui_layout PROPERTIES
+        TIMEOUT 90
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        LABELS "ui;regression"
+    )
 endif()
 
 install(TARGETS ImageExplorerProfessional RUNTIME DESTINATION .)
