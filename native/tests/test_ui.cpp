@@ -55,7 +55,7 @@ private slots:
         auto* destinationLabel = window.findChild<QLabel*>(QStringLiteral("IEPAlbumDestinationLabel"));
         QVERIFY(ocrAction && ocrAction->isEnabled());
         QVERIFY(infoDock && infoDock->width() <= 145);
-        QVERIFY(destinationLabel && destinationLabel->text().contains(QChar('\\')));
+        QVERIFY(destinationLabel && destinationLabel->text().contains(QChar(u'\\')));
         QVERIFY(window.statusBar()->currentMessage().isEmpty());
         QCOMPARE(window.findChild<QLabel*>(QStringLiteral("IEPStatusLabel"))->text(), QStringLiteral("Готово"));
         QCOMPARE(window.findChild<QLabel*>(QStringLiteral("IEPStatsLabel"))->text(), QStringLiteral("В каталоге: 0"));
