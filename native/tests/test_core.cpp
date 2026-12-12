@@ -113,6 +113,7 @@ private slots:
     void databaseOpenFailureClosesConnectionAndCanRetry();
     void databaseBatchUpsertIsAtomic();
     void recognitionResultsPersistAndSearch();
+    void catalogSearchFiltersNameTagsAndOcr();
     void databaseV2MigrationRebuildsRecognitionFts();
     void databaseMigratesLegacyRowsWithoutDroppingData();
     void assetModelLoadsCatalogByKeysetPages();
@@ -389,7 +390,7 @@ void NativeCoreTests::databaseOpenFailureClosesConnectionAndCanRetry() {
     QVERIFY(QFile::remove(databaseFile));
     QVERIFY2(database.open(), database.lastError().c_str());
     QVERIFY(database.isOpen());
-    QCOMPARE(database.userVersion(), 3);
+    QCOMPARE(database.userVersion(), 4);
 }
 
 void NativeCoreTests::databaseCreatesAndPersistsAssets() {
@@ -399,7 +400,7 @@ void NativeCoreTests::databaseCreatesAndPersistsAssets() {
         QDir(temporary.path()).filePath(QStringLiteral("catalog.sqlite3")).toStdWString());
     Database database(dbPath);
     QVERIFY2(database.open(), database.lastError().c_str());
-    QCOMPARE(database.userVersion(), 3);
+    QCOMPARE(database.userVersion(), 4);
 
     AssetRecord asset;
     asset.pathUtf8 = "C:/Images/пример.png";
@@ -522,6 +523,111 @@ void NativeCoreTests::recognitionResultsPersistAndSearch() {
     QCOMPARE(database.searchRecognition("fresh").size(), std::size_t(1));
 }
 
+void NativeCoreTests::catalogSearchFiltersNameTagsAndOcr() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString dbFile = QDir(temporary.path()).filePath(QStringLiteral("catalog-search.sqlite3"));
+    Database database(std::filesystem::path(dbFile.toStdWString()));
+    QVERIFY2(database.open(), database.lastError().c_str());
+    QCOMPARE(database.userVersion(), 4);
+
+    AssetRecord first;
+    first.pathUtf8 = "C:/Проекты/Смета_Северный_объект.png";
+    first.rootUtf8 = "C:/Проекты";
+    first.nameUtf8 = "Смета_Северный_объект.png";
+    first.extension = ".png";
+    first.format = "png";
+    first.size = 1024;
+    first.mtimeNs = 1234;
+    first.width = 1600;
+    first.height = 900;
+    QVERIFY2(database.upsertAsset(first), database.lastError().c_str());
+
+    AssetRecord second;
+    second.pathUtf8 = "C:/Проекты/scan_002.jpg";
+    second.rootUtf8 = "C:/Проекты";
+    second.nameUtf8 = "scan_002.jpg";
+    second.extension = ".jpg";
+    second.format = "jpeg";
+    second.size = 4096;
+    second.mtimeNs = 2345;
+    second.width = 800;
+    second.height = 600;
+    QVERIFY2(database.upsertAsset(second), database.lastError().c_str());
+
+    const auto stored = database.listAssetsAfterId(0, 10);
+    QCOMPARE(stored.size(), std::size_t(2));
+
+    AssetAnnotationRecord annotation;
+    annotation.assetId = stored[0].id;
+    annotation.favorite = true;
+    annotation.rating = 4;
+    annotation.colorLabel = "blue";
+    annotation.tagsJson = "[\"Северный объект\",\"Проектная документация\"]";
+    annotation.albumsJson = "[\"Рабочие проекты\"]";
+    QVERIFY2(database.upsertAnnotation(annotation), database.lastError().c_str());
+
+    annotation.assetId = stored[1].id;
+    annotation.favorite = false;
+    annotation.rating = 2;
+    annotation.tagsJson = "[\"Архив\"]";
+    annotation.albumsJson = "[]";
+    QVERIFY2(database.upsertAnnotation(annotation), database.lastError().c_str());
+
+    RecognitionRegionRecord region;
+    region.ordinal = 0;
+    region.text = "расчётная ведомость";
+    region.confidence = 97.0;
+    QVERIFY2(database.saveRecognition(stored[1].id, second.mtimeNs, "Tesseract", "rus",
+        "{}", "Смета и расчётная ведомость", "{}", {region}), database.lastError().c_str());
+
+    AssetSearchQuery query;
+    query.text = "СЕВЕРНЫЙ";
+    query.includeOcr = false;
+    auto results = database.searchAssets(query);
+    QCOMPARE(results.size(), std::size_t(1));
+    QCOMPARE(results.front().id, stored[0].id);
+
+    query.text = "документация";
+    results = database.searchAssets(query);
+    QCOMPARE(results.size(), std::size_t(1));
+    QCOMPARE(results.front().id, stored[0].id);
+
+    annotation.tagsJson = "[\"Архив\",\"Старые материалы\"]";
+    QVERIFY2(database.upsertAnnotation(annotation = AssetAnnotationRecord{
+        stored[0].id, true, 4, "blue", annotation.tagsJson, "[\"Рабочие проекты\"]"
+    }), database.lastError().c_str());
+    results = database.searchAssets(query);
+    QVERIFY(results.empty());
+
+    query = AssetSearchQuery{};
+    query.text = "расчётная";
+    query.includeOcr = true;
+    results = database.searchAssets(query);
+    QCOMPARE(results.size(), std::size_t(1));
+    QCOMPARE(results.front().id, stored[1].id);
+
+    query.includeOcr = false;
+    QVERIFY(database.searchAssets(query).empty());
+
+    query = AssetSearchQuery{};
+    query.extension = ".PNG";
+    query.rootUtf8 = "C:/Проекты";
+    query.minRating = 4;
+    query.favoritesOnly = true;
+    query.minSizeBytes = 512;
+    query.maxSizeBytes = 2048;
+    query.modifiedAfterNs = 1000;
+    query.modifiedBeforeNs = 1500;
+    results = database.searchAssets(query);
+    QCOMPARE(results.size(), std::size_t(1));
+    QCOMPARE(results.front().id, stored[0].id);
+
+    query.extension = "../png";
+    QVERIFY(database.searchAssets(query).empty());
+    QVERIFY(!database.lastError().empty());
+}
+
 void NativeCoreTests::databaseV2MigrationRebuildsRecognitionFts() {
     QTemporaryDir temporary;
     QVERIFY(temporary.isValid());
@@ -563,7 +669,7 @@ void NativeCoreTests::databaseV2MigrationRebuildsRecognitionFts() {
 
     Database migrated(dbPath);
     QVERIFY2(migrated.open(), migrated.lastError().c_str());
-    QCOMPARE(migrated.userVersion(), 3);
+    QCOMPARE(migrated.userVersion(), 4);
     const auto results = migrated.searchRecognition("sentinel");
     QCOMPARE(results.size(), std::size_t(1));
     QCOMPARE(results.front().nameUtf8, std::string("legacy.png"));
@@ -593,7 +699,7 @@ void NativeCoreTests::databaseMigratesLegacyRowsWithoutDroppingData() {
 
     Database database(std::filesystem::path(dbPath.toStdWString()));
     QVERIFY2(database.open(), database.lastError().c_str());
-    QCOMPARE(database.userVersion(), 3);
+    QCOMPARE(database.userVersion(), 4);
     QCOMPARE(database.assetCount(), std::int64_t(1));
     const auto rows = database.listAssets();
     QCOMPARE(rows.size(), std::size_t(1));
