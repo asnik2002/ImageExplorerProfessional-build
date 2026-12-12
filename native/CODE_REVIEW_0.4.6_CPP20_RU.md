@@ -112,3 +112,8 @@ Await a new complete run before marking this CI correction as validated.
 ## CI review — run #179
 
 Первый полный C++20 Release pipeline на commit b1fdec3 подтвердил: MSVC compilation, 31/31 core tests, 4/4 UI tests, CTest 3/3, 100k catalogue test 9.35 s, real EXE smoke pass, startup median 157.89 ms and p95 175.56 ms. Pipeline завершился failure только из-за пустого benchmark output file: PowerShell Get-Content вернул null, и .NET Regex.Match бросил ArgumentNullException. Исправлен захват вывода через QtTest -v2 -o report,txt плюс stdout/stderr fallback. Добавлены NATIVE_BUILD_MANIFEST.json (per-file size/SHA-256) и upload native package с if: always(), чтобы артефакт не терялся при отказе отдельного шага метрик.
+
+
+## Дополнительное ревью run #180
+
+CI показал две ошибки MSVC C2027 в MainWindow.cpp: вызовы QFileSystemModel::filePath() и QFileSystemModel::rootPath() при неполном типе. Проверено, что MainWindowUi.cpp включал QFileSystemModel, но это не распространяется на отдельную единицу трансляции MainWindow.cpp. Добавлено прямое подключение <QFileSystemModel> в файл-потребитель. Повторная сборка MSVC x64 Release обязательна; тесты после этого compile fix ещё не подтверждены.

@@ -150,3 +150,8 @@ Run #178 подтвердил, что установка SQLite и Tesseract з�
 Run получил итоговый статус failure только на отдельном сборщике метрик: PowerShell Get-Content вернул null для файла, в который был направлен stdout/stderr QtTest при запуске с -v1. Сам CTest benchmark прошёл. Скрипт заменён на штатный QtTest report file (-v2 -o report,txt), с резервным чтением stdout/stderr и проверкой на пустой отчёт.
 
 Добавлены обязательная генерация NATIVE_BUILD_MANIFEST.json с размером и SHA-256 каждого файла и upload native candidate artifact до UI screenshot step, чтобы собранный EXE не терялся из-за ошибки последующего benchmark-репортинга.
+
+
+## Run #180 — compile regression and correction
+
+После включения операций альбомов run #180 остановился на компиляции MainWindow.cpp: MSVC C2027, incomplete type QFileSystemModel на строках вызова filePath() и rootPath(). Причина — файл использовал методы QFileSystemModel через указатель, но не включал полный заголовок типа. В кандидат добавлен явный #include <QFileSystemModel>. Это исправление compile-time зависимости, поведение функций не меняет. Повторный Release build и тесты обязательны; до их завершения кандидат остаётся неподтверждённым.

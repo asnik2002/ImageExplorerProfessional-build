@@ -24,6 +24,7 @@
 #include <QAction>
 #include <QDockWidget>
 #include <QFileInfo>
+#include <QFileSystemModel>
 #include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
