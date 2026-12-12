@@ -763,6 +763,46 @@ bool Database::upsertAnnotation(const AssetAnnotationRecord& annotation) {
     return true;
 }
 
+std::optional<AssetAnnotationRecord> Database::annotationForAsset(std::int64_t assetId) {
+    std::scoped_lock lock(mutex_);
+    if (db_ == nullptr) { setError("Database is not open."); return std::nullopt; }
+    lastError_.clear();
+    if (assetId <= 0) {
+        setError("Annotation lookup requires a positive asset id.");
+        return std::nullopt;
+    }
+    sqlite3_stmt* statement = nullptr;
+    const char* sql = R"SQL(
+        SELECT asset_id,COALESCE(favorite,0),COALESCE(rating,0),
+               COALESCE(color_label,''),COALESCE(tags_json,'[]'),COALESCE(albums_json,'[]')
+        FROM asset_annotations WHERE asset_id=?;
+    )SQL";
+    if (sqlite3_prepare_v2(db_, sql, -1, &statement, nullptr) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_));
+        return std::nullopt;
+    }
+    if (sqlite3_bind_int64(statement, 1, assetId) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_));
+        sqlite3_finalize(statement);
+        return std::nullopt;
+    }
+    const int stepResult = sqlite3_step(statement);
+    if (stepResult == SQLITE_ROW) {
+        AssetAnnotationRecord annotation;
+        annotation.assetId = sqlite3_column_int64(statement, 0);
+        annotation.favorite = sqlite3_column_int(statement, 1) != 0;
+        annotation.rating = sqlite3_column_int(statement, 2);
+        annotation.colorLabel = columnText(statement, 3);
+        annotation.tagsJson = columnText(statement, 4);
+        annotation.albumsJson = columnText(statement, 5);
+        sqlite3_finalize(statement);
+        return annotation;
+    }
+    if (stepResult != SQLITE_DONE) setError(sqlite3_errmsg(db_));
+    sqlite3_finalize(statement);
+    return std::nullopt;
+}
+
 std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
     std::scoped_lock lock(mutex_);
     std::vector<AssetRecord> assets;
@@ -771,6 +811,7 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
 
     if (query.text.size() > 4096 || query.text.find('\0') != std::string::npos ||
         query.rootUtf8.size() > 32768 || query.rootUtf8.find('\0') != std::string::npos ||
+        query.categoryTag.size() > 256 || query.categoryTag.find('\0') != std::string::npos ||
         query.minRating < 0 || query.minRating > 5 ||
         query.minSizeBytes < 0 || query.maxSizeBytes < 0 ||
         ((query.hasMaxSize || query.maxSizeBytes > 0) && query.minSizeBytes > query.maxSizeBytes) ||
@@ -811,6 +852,8 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
     )SQL";
     if (!extension.empty()) sql += " AND lower(a.extension)=?";
     if (!query.rootUtf8.empty()) sql += " AND a.root=?";
+    if (!query.categoryTag.empty())
+        sql += " AND instr(COALESCE(an.tags_json,'[]'),json_quote(?))>0";
     if (query.minRating > 0) sql += " AND COALESCE(an.rating,0)>=?";
     if (query.favoritesOnly) sql += " AND COALESCE(an.favorite,0)=1";
     if (query.excludeFavorites) sql += " AND COALESCE(an.favorite,0)=0";
@@ -868,6 +911,7 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
 
     if (!extension.empty()) bound = bindText(extension);
     if (bound && !query.rootUtf8.empty()) bound = bindText(query.rootUtf8);
+    if (bound && !query.categoryTag.empty()) bound = bindText(query.categoryTag);
     if (bound && query.minRating > 0) bound = bindInt(query.minRating);
     if (bound && query.minSizeBytes > 0) bound = bindInt64(query.minSizeBytes);
     if (bound && (query.hasMaxSize || query.maxSizeBytes > 0)) bound = bindInt64(query.maxSizeBytes);

@@ -564,9 +564,19 @@ void NativeCoreTests::catalogSearchFiltersNameTagsAndOcr() {
     annotation.favorite = true;
     annotation.rating = 4;
     annotation.colorLabel = "blue";
-    annotation.tagsJson = "[\"Северный объект\",\"Проектная документация\"]";
+    annotation.tagsJson = "[\"Северный объект\",\"Проектная документация\",\"category:Фотографии\"]";
     annotation.albumsJson = "[\"Рабочие проекты\"]";
     QVERIFY2(database.upsertAnnotation(annotation), database.lastError().c_str());
+
+    const auto loadedAnnotation = database.annotationForAsset(stored[0].id);
+    QVERIFY(loadedAnnotation.has_value());
+    QVERIFY(loadedAnnotation->favorite);
+    QCOMPARE(loadedAnnotation->rating, 4);
+    QVERIFY(loadedAnnotation->colorLabel == "blue");
+    QVERIFY(loadedAnnotation->tagsJson.find("category:Фотографии") != std::string::npos);
+    QVERIFY(loadedAnnotation->albumsJson.find("Рабочие проекты") != std::string::npos);
+    QVERIFY(!database.annotationForAsset(999999).has_value());
+    QVERIFY(database.lastError().empty());
 
     annotation.assetId = stored[1].id;
     annotation.favorite = false;
@@ -594,6 +604,14 @@ void NativeCoreTests::catalogSearchFiltersNameTagsAndOcr() {
     QCOMPARE(results.size(), std::size_t(1));
     QCOMPARE(results.front().id, stored[0].id);
 
+    AssetSearchQuery categoryQuery;
+    categoryQuery.categoryTag = "category:Фотографии";
+    results = database.searchAssets(categoryQuery);
+    QCOMPARE(results.size(), std::size_t(1));
+    QCOMPARE(results.front().id, stored[0].id);
+    categoryQuery.categoryTag = "category:Несуществующая";
+    QVERIFY(database.searchAssets(categoryQuery).empty());
+
     annotation.assetId = stored[0].id;
     annotation.favorite = true;
     annotation.rating = 4;
@@ -603,6 +621,8 @@ void NativeCoreTests::catalogSearchFiltersNameTagsAndOcr() {
     QVERIFY2(database.upsertAnnotation(annotation), database.lastError().c_str());
     results = database.searchAssets(query);
     QVERIFY(results.empty());
+    categoryQuery.categoryTag = "category:Фотографии";
+    QVERIFY(database.searchAssets(categoryQuery).empty());
 
     query = AssetSearchQuery{};
     query.text = "расчётная";
@@ -629,6 +649,11 @@ void NativeCoreTests::catalogSearchFiltersNameTagsAndOcr() {
 
     query.extension = "../png";
     QVERIFY(database.searchAssets(query).empty());
+    QVERIFY(!database.lastError().empty());
+
+    AssetSearchQuery invalidCategoryQuery;
+    invalidCategoryQuery.categoryTag = std::string("bad\0tag", 7);
+    QVERIFY(database.searchAssets(invalidCategoryQuery).empty());
     QVERIFY(!database.lastError().empty());
 
     // A zero-byte upper bound is a real filter, not the "no upper bound" sentinel.

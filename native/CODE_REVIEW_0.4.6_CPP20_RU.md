@@ -98,3 +98,12 @@
 Run #178 failed after vcpkg had successfully installed both dependencies. The verification command used vcpkg list without the manifest install root and therefore inspected a different classic-mode directory. The workflow now specifies a shared absolute build/native/vcpkg_installed path for both vcpkg install --x-install-root and CMake VCPKG_INSTALLED_DIR. Verification checks actual SQLite/Tesseract headers and package metadata under the selected triplet. CMake manifest auto-install remains disabled to avoid repeating installation.
 
 Await a new complete run before marking this CI correction as validated.
+
+
+## Code review — альбомы и категории
+
+Проверена граница файловых операций: копирование разрешено только через SafeFileOps::copyVerified, который не перезаписывает назначения, отклоняет символические ссылки/reparse points и проверяет целостность копии. Перемещение оставлено выключенным, потому что безопасная атомарная операция перемещения ещё не реализована; удаление исходника после обычного копирования не используется.
+
+Назначение категории читает существующую аннотацию, проверяет JSON-массив тегов и сохраняет остальные поля без сброса favorite/rating/colorLabel/albums. Категория хранится как отдельный category:<label> тег. SQL-фильтр использует параметр и json_quote(?), а не конкатенацию пользовательского текста в SQL.
+
+Добавлены тесты Database annotation lookup, точного фильтра категории, удаления категории из поиска после замены тега и UI-интеграция копирования/назначения категории. Требуется подтверждение MSVC/Qt CI перед Release Gate.

@@ -563,9 +563,11 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
 
     auto* albumActions = new QGridLayout;
     albumCopyButton_ = new QPushButton(tr("Копировать фото сюда"), destinationTab);
-    albumCopyButton_->setToolTip(tr("Создать копию выбранного изображения в папке альбома."));
+    albumCopyButton_->setObjectName(QStringLiteral("IEPAlbumCopyButton"));
+    albumCopyButton_->setToolTip(tr("Создать проверенную копию выбранного изображения. Исходник останется без изменений; существующие файлы не перезаписываются."));
     albumMoveButton_ = new QPushButton(tr("Переместить фото сюда"), destinationTab);
-    albumMoveButton_->setToolTip(tr("Переместить изображение в выбранную папку альбома."));
+    albumMoveButton_->setObjectName(QStringLiteral("IEPAlbumMoveButton"));
+    albumMoveButton_->setToolTip(tr("Перемещение пока отключено: для него готовится отдельная атомарная операция без риска потери оригинала."));
     albumActions->addWidget(albumCopyButton_, 0, 0);
     albumActions->addWidget(albumMoveButton_, 0, 1);
     destinationLayout->addLayout(albumActions);
@@ -604,14 +606,9 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
         albumTree_->setCurrentIndex(albumFsModel_->index(path));
         updateAlbumDestination();
     });
-    connect(albumCopyButton_, &QPushButton::clicked, this, [this]() {
-        showPlaceholderDialog(tr("Копирование в альбом"), tr("Операция копирования будет подключена после переноса безопасных файловых операций в рабочую область альбомов."));
-    });
-    connect(albumMoveButton_, &QPushButton::clicked, this, [this]() {
-        showPlaceholderDialog(tr("Перемещение в альбом"), tr("Операция перемещения будет подключена после переноса безопасных файловых операций в рабочую область альбомов."));
-    });
-    albumCopyButton_->setEnabled(false);
+    connect(albumCopyButton_, &QPushButton::clicked, this, [this]() { copySelectedToAlbum(); });
     albumMoveButton_->setEnabled(false);
+    albumCopyButton_->setEnabled(false);
 
     // Parameterized local search tab.
     auto* searchTab = new QWidget(albumTabs_);
@@ -625,6 +622,7 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
 
     auto* searchForm = new QFormLayout;
     albumCategoryCombo_ = new QComboBox(searchTab);
+    albumCategoryCombo_->setObjectName(QStringLiteral("IEPAlbumCategoryFilter"));
     albumCategoryCombo_->addItems({tr("Все категории"), tr("Фотографии"), tr("Документы"), tr("Чертежи"), tr("Счета"), tr("Другое")});
     searchForm->addRow(tr("Категория"), albumCategoryCombo_);
     albumFormatCombo_ = new QComboBox(searchTab);
@@ -655,13 +653,14 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
     albumSearchButton_ = new QPushButton(tr("Найти"), searchTab);
     albumSimilarButton_ = new QPushButton(tr("Похожие на текущее фото"), searchTab);
     albumAssignCategoryButton_ = new QPushButton(tr("Назначить категорию текущему фото"), searchTab);
+    albumAssignCategoryButton_->setObjectName(QStringLiteral("IEPAlbumAssignCategory"));
     albumResetSearchButton_ = new QPushButton(tr("Сбросить поиск"), searchTab);
     searchActions->addWidget(albumSearchButton_, 0, 0);
     searchActions->addWidget(albumSimilarButton_, 0, 1);
     searchActions->addWidget(albumAssignCategoryButton_, 1, 0, 1, 2);
     searchActions->addWidget(albumResetSearchButton_, 2, 0, 1, 2);
     searchLayout->addLayout(searchActions);
-    auto* searchHint = new QLabel(tr("Поиск выполняется по локальному индексу: имя и путь файла, теги и актуальный OCR-текст. Можно ограничить формат, рейтинг, избранное, размер и текущую папку."), searchTab);
+    auto* searchHint = new QLabel(tr("Поиск выполняется по локальному индексу: имя и путь файла, теги, категория и актуальный OCR-текст. Можно ограничить формат, рейтинг, избранное, размер и текущую папку."), searchTab);
     searchHint->setWordWrap(true);
     searchHint->setStyleSheet(QStringLiteral("font-size: 8pt; color: palette(mid);"));
     searchLayout->addWidget(searchHint);
@@ -677,9 +676,8 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
     connect(albumSimilarButton_, &QPushButton::clicked, this, [this]() {
         showPlaceholderDialog(tr("Похожие на текущее фото"), tr("Параметры поиска похожих изображений доступны в этой UI-сборке."));
     });
-    connect(albumAssignCategoryButton_, &QPushButton::clicked, this, [this]() {
-        showPlaceholderDialog(tr("Категория изображения"), tr("Назначение категорий будет подключено вместе с модулем альбомов."));
-    });
+    connect(albumAssignCategoryButton_, &QPushButton::clicked, this, [this]() { assignCurrentCategory(); });
+    albumAssignCategoryButton_->setEnabled(false);
     connect(albumResetSearchButton_, &QPushButton::clicked, this, [this]() {
         albumSearchInput_->clear();
         albumCategoryCombo_->setCurrentIndex(0);

@@ -83,6 +83,8 @@ private:
     void searchLibrary(const QString& rawQuery = QString(), bool useAlbumFilters = false);
     void loadLibrary();
     void showSelectedPreview();
+    void copySelectedToAlbum();
+    void assignCurrentCategory();
     void showImage(const std::filesystem::path& path);
     void applyPreview(const std::filesystem::path& path,
                       const iep::core::PreviewResult& result);

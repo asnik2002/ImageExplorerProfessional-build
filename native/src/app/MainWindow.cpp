@@ -1,4 +1,5 @@
 #include "iep/app/MainWindow.h"
+#include "iep/core/SafeFileOps.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -23,6 +24,10 @@
 #include <QAction>
 #include <QDockWidget>
 #include <QFileInfo>
+#include <QDir>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonParseError>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QProgressBar>
@@ -242,6 +247,9 @@ void MainWindow::chooseAndOpenImage() {
         currentAssetPath_ = std::filesystem::path(file.toStdWString());
         currentAssetId_ = 0;
         currentAssetMtimeNs_ = 0;
+        if (albumCopyButton_) albumCopyButton_->setEnabled(true);
+        if (albumMoveButton_) albumMoveButton_->setEnabled(false);
+        if (albumAssignCategoryButton_) albumAssignCategoryButton_->setEnabled(false);
         showImage(currentAssetPath_);
     }
 }
@@ -461,6 +469,9 @@ void MainWindow::searchOcr() {
                 dialog.accept();
                 showImage(currentAssetPath_);
                 if (ocrButton_) ocrButton_->setEnabled(currentAssetId_ > 0 && !ocrWatcher_.isRunning());
+                if (albumCopyButton_) albumCopyButton_->setEnabled(true);
+                if (albumMoveButton_) albumMoveButton_->setEnabled(false);
+                if (albumAssignCategoryButton_) albumAssignCategoryButton_->setEnabled(currentAssetId_ > 0);
             });
     connect(closeButton, &QPushButton::clicked, &dialog, &QDialog::accept);
     journal_->log(QStringLiteral("ocr.search.completed"),
@@ -604,6 +615,10 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
             if (rating.endsWith(QLatin1Char('+')) || rating == QStringLiteral("5"))
                 query.minRating = rating.left(1).toInt();
         }
+        if (albumCategoryCombo_ && albumCategoryCombo_->currentIndex() > 0) {
+            query.categoryTag = (QStringLiteral("category:") +
+                albumCategoryCombo_->currentText().trimmed()).toUtf8().toStdString();
+        }
         if (albumScopeCombo_ && albumScopeCombo_->currentData().toString() == QStringLiteral("current")) {
             if (currentRoot_.isEmpty()) {
                 statusBar()->showMessage(tr("Сначала выберите текущую папку библиотеки."), 8000);
@@ -615,7 +630,8 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
 
     if (query.text.empty() && query.extension.empty() && query.rootUtf8.empty() &&
         query.minRating == 0 && !query.favoritesOnly && !query.excludeFavorites &&
-        query.minSizeBytes == 0 && !query.hasMaxSize && query.maxSizeBytes == 0) {
+        query.categoryTag.empty() && query.minSizeBytes == 0 &&
+        !query.hasMaxSize && query.maxSizeBytes == 0) {
         statusBar()->showMessage(tr("Поиск не содержит текста или активных фильтров."), 7000);
         return;
     }
@@ -679,7 +695,8 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
                 showImage(currentAssetPath_);
                 if (ocrButton_) ocrButton_->setEnabled(currentAssetId_ > 0 && !ocrWatcher_.isRunning());
                 if (albumCopyButton_) albumCopyButton_->setEnabled(true);
-                if (albumMoveButton_) albumMoveButton_->setEnabled(true);
+                if (albumMoveButton_) albumMoveButton_->setEnabled(false);
+                if (albumAssignCategoryButton_) albumAssignCategoryButton_->setEnabled(currentAssetId_ > 0);
                 updatePropertiesPanel();
             });
     connect(closeButton, &QPushButton::clicked, &dialog, &QDialog::accept);
@@ -692,6 +709,9 @@ void MainWindow::loadLibrary() {
     currentAssetPath_.clear();
     currentAssetId_ = 0;
     currentAssetMtimeNs_ = 0;
+    if (albumCopyButton_) albumCopyButton_->setEnabled(false);
+    if (albumMoveButton_) albumMoveButton_->setEnabled(false);
+    if (albumAssignCategoryButton_) albumAssignCategoryButton_->setEnabled(false);
     if (assetModel_) assetModel_->reload();
     const auto count = database_->assetCount();
     if (statsLabel_) statsLabel_->setText(tr("В каталоге: %1").arg(count));
@@ -712,6 +732,7 @@ void MainWindow::showSelectedPreview() {
         currentAssetMtimeNs_ = 0;
         if (albumCopyButton_) albumCopyButton_->setEnabled(false);
         if (albumMoveButton_) albumMoveButton_->setEnabled(false);
+        if (albumAssignCategoryButton_) albumAssignCategoryButton_->setEnabled(false);
         if (previewCanvas_) previewCanvas_->setMessage(tr("Выберите изображение"));
         if (detailLabel_) detailLabel_->setText(tr("Выберите изображение в каталоге"));
         updatePropertiesPanel();
@@ -724,9 +745,101 @@ void MainWindow::showSelectedPreview() {
     showImage(currentAssetPath_);
     if (ocrButton_) ocrButton_->setEnabled(currentAssetId_ > 0 && !ocrWatcher_.isRunning());
     if (albumCopyButton_) albumCopyButton_->setEnabled(true);
-    if (albumMoveButton_) albumMoveButton_->setEnabled(true);
+    if (albumMoveButton_) albumMoveButton_->setEnabled(false);
+    if (albumAssignCategoryButton_) albumAssignCategoryButton_->setEnabled(currentAssetId_ > 0);
     if (statsLabel_) statsLabel_->setText(tr("%1 изображений · 1 выбрано").arg(database_->assetCount()));
     updatePropertiesPanel();
+}
+
+void MainWindow::copySelectedToAlbum() {
+    if (currentAssetPath_.empty()) {
+        statusBar()->showMessage(tr("Сначала выберите или откройте изображение."), 7000);
+        return;
+    }
+    if (!albumFsModel_ || !albumTree_) {
+        statusBar()->showMessage(tr("Рабочая область альбомов недоступна."), 7000);
+        return;
+    }
+    QString destinationFolder = albumFsModel_->filePath(albumTree_->currentIndex());
+    if (destinationFolder.isEmpty()) destinationFolder = albumFsModel_->rootPath();
+    const QFileInfo destinationInfo(destinationFolder);
+    if (!destinationInfo.exists() || !destinationInfo.isDir()) {
+        statusBar()->showMessage(tr("Папка назначения не существует или недоступна."), 9000);
+        return;
+    }
+    const QString sourcePath = iep::core::ImageDecoder::toQString(currentAssetPath_);
+    const QFileInfo sourceInfo(sourcePath);
+    if (!sourceInfo.exists() || !sourceInfo.isFile()) {
+        statusBar()->showMessage(tr("Исходный файл недоступен. Обновите библиотеку."), 9000);
+        return;
+    }
+    const QString destinationPath = QDir(destinationFolder).filePath(sourceInfo.fileName());
+    const auto result = iep::core::SafeFileOps::copyVerified(
+        currentAssetPath_, pathFromQString(destinationPath));
+    if (!result.ok) {
+        const QString message = QString::fromUtf8(result.message.data(),
+                                                   static_cast<qsizetype>(result.message.size()));
+        journal_->log(QStringLiteral("album.copy.failed"), message,
+                      iep::core::SessionLogLevel::Warning);
+        statusBar()->showMessage(tr("Копирование не выполнено: %1").arg(message), 12000);
+        return;
+    }
+    const QString detail = sourcePath + QStringLiteral(" -> ") + destinationPath;
+    journal_->log(QStringLiteral("album.copy.completed"), detail);
+    statusBar()->showMessage(tr("Копия создана и проверена: %1").arg(destinationPath), 10000);
+}
+
+void MainWindow::assignCurrentCategory() {
+    if (currentAssetId_ <= 0) {
+        statusBar()->showMessage(tr("Категорию можно назначить изображению из библиотеки."), 8000);
+        return;
+    }
+    if (!albumCategoryCombo_ || albumCategoryCombo_->currentIndex() <= 0) {
+        statusBar()->showMessage(tr("Выберите категорию перед назначением."), 8000);
+        return;
+    }
+    auto stored = database_->annotationForAsset(currentAssetId_);
+    if (!stored && !database_->lastError().empty()) {
+        statusBar()->showMessage(tr("Не удалось прочитать аннотации: %1")
+            .arg(QString::fromStdString(database_->lastError())), 10000);
+        return;
+    }
+    iep::core::AssetAnnotationRecord annotation =
+        stored.value_or(iep::core::AssetAnnotationRecord{});
+    annotation.assetId = currentAssetId_;
+    QJsonParseError parseError;
+    const QByteArray sourceTags(annotation.tagsJson.data(),
+                                static_cast<qsizetype>(annotation.tagsJson.size()));
+    const QJsonDocument document = QJsonDocument::fromJson(sourceTags, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isArray()) {
+        statusBar()->showMessage(tr("Список тегов повреждён. Аннотации не изменены."), 10000);
+        journal_->log(QStringLiteral("album.category.invalid_tags"), sourceTags,
+                      iep::core::SessionLogLevel::Error);
+        return;
+    }
+    QJsonArray updatedTags;
+    for (const QJsonValue& value : document.array()) {
+        if (value.isString() &&
+            value.toString().startsWith(QStringLiteral("category:"), Qt::CaseInsensitive)) {
+            continue;
+        }
+        updatedTags.append(value);
+    }
+    const QString categoryTag = QStringLiteral("category:") + albumCategoryCombo_->currentText().trimmed();
+    updatedTags.append(categoryTag);
+    annotation.tagsJson = QJsonDocument(updatedTags).toJson(QJsonDocument::Compact).toStdString();
+    if (!database_->upsertAnnotation(annotation)) {
+        statusBar()->showMessage(tr("Не удалось сохранить категорию: %1")
+            .arg(QString::fromStdString(database_->lastError())), 10000);
+        journal_->log(QStringLiteral("album.category.save_failed"),
+                      QString::fromStdString(database_->lastError()),
+                      iep::core::SessionLogLevel::Error);
+        return;
+    }
+    journal_->log(QStringLiteral("album.category.assigned"),
+                  QStringLiteral("asset=%1 tag=%2").arg(currentAssetId_).arg(categoryTag));
+    statusBar()->showMessage(tr("Категория «%1» назначена текущему изображению.")
+        .arg(albumCategoryCombo_->currentText()), 8000);
 }
 
 void MainWindow::showImage(const std::filesystem::path& path) {

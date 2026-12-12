@@ -2,6 +2,7 @@
 #include "iep/core/AssetRecord.h"
 #include <filesystem>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -45,6 +46,7 @@ struct AssetSearchQuery {
     std::string text;          // Searches filename, path, tags and (optionally) current OCR text.
     std::string extension;     // Optional extension, with or without a leading dot.
     std::string rootUtf8;      // Optional exact library root.
+    std::string categoryTag;   // Exact category tag stored as category:<label>.
     int minRating{0};          // 0 = any; 1..5 = minimum rating.
     bool favoritesOnly{false};
     bool excludeFavorites{false};      // Exclude assets marked as favorites.
@@ -80,6 +82,7 @@ public:
     [[nodiscard]] std::vector<RecognitionSearchResult> searchRecognition(
         const std::string& query, int limit = 100);
     [[nodiscard]] bool upsertAnnotation(const AssetAnnotationRecord& annotation);
+    [[nodiscard]] std::optional<AssetAnnotationRecord> annotationForAsset(std::int64_t assetId);
     [[nodiscard]] std::vector<AssetRecord> searchAssets(const AssetSearchQuery& query);
     [[nodiscard]] std::vector<AssetRecord> listAssets(int offset = 0, int limit = 5000);
     [[nodiscard]] std::vector<AssetRecord> listAssetsAfterId(std::int64_t lastId, int limit = 500);

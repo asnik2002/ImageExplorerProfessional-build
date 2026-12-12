@@ -10,6 +10,8 @@
 #include <QImage>
 #include <QColor>
 #include <QFileInfo>
+#include <QFile>
+#include <QSettings>
 #include <QLineEdit>
 #include <QLabel>
 #include <QAction>
@@ -127,6 +129,100 @@ private slots:
             output = QDir::current().filePath(QStringLiteral("ui-comparison-cpp20.png"));
         QVERIFY2(screenshot.save(output), qPrintable(QStringLiteral("Cannot save UI screenshot: %1").arg(output)));
     }
+    void albumCopyAndCategoryAssignmentAreFunctional() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const QString sourcePath = QDir(temporary.path()).filePath(QStringLiteral("source.png"));
+        const QString albumRoot = QDir(temporary.path()).filePath(QStringLiteral("albums"));
+        QVERIFY(QDir().mkpath(albumRoot));
+        QImage source(320, 180, QImage::Format_RGB32);
+        source.fill(QColor(40, 90, 160));
+        QVERIFY(source.save(sourcePath, "PNG"));
+        const QString databasePath = QDir(temporary.path()).filePath(QStringLiteral("album-actions.sqlite3"));
+        const std::filesystem::path nativeDatabasePath(databasePath.toStdWString());
+        const std::filesystem::path nativeSourcePath(sourcePath.toStdWString());
+
+        iep::core::Database seed(nativeDatabasePath);
+        QVERIFY2(seed.open(), seed.lastError().c_str());
+        iep::core::AssetRecord asset;
+        asset.pathUtf8 = sourcePath.toUtf8().toStdString();
+        asset.rootUtf8 = temporary.path().toUtf8().toStdString();
+        asset.nameUtf8 = QFileInfo(sourcePath).fileName().toUtf8().toStdString();
+        asset.extension = ".png";
+        asset.format = "png";
+        asset.mode = "RGB";
+        asset.size = QFileInfo(sourcePath).size();
+        const auto modified = std::filesystem::last_write_time(nativeSourcePath);
+        asset.mtimeNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            modified.time_since_epoch()).count();
+        asset.width = 320;
+        asset.height = 180;
+        asset.frames = 1;
+        asset.bitDepth = 24;
+        QVERIFY2(seed.upsertAsset(asset), seed.lastError().c_str());
+
+        iep::core::AssetAnnotationRecord annotation;
+        annotation.assetId = 1;
+        annotation.favorite = true;
+        annotation.rating = 5;
+        annotation.colorLabel = "blue";
+        annotation.tagsJson = "[\"existing-tag\"]";
+        annotation.albumsJson = "[\"Existing album\"]";
+        QVERIFY2(seed.upsertAnnotation(annotation), seed.lastError().c_str());
+        seed.close();
+
+        QSettings settings;
+        settings.setValue(QStringLiteral("album_root"), albumRoot);
+        settings.sync();
+        {
+            iep::app::MainWindow window(nativeDatabasePath);
+            window.resize(1500, 950);
+            window.show();
+            auto* list = window.findChild<QListView*>(QStringLiteral("IEPThumbnailList"));
+            auto* copyButton = window.findChild<QPushButton*>(QStringLiteral("IEPAlbumCopyButton"));
+            auto* moveButton = window.findChild<QPushButton*>(QStringLiteral("IEPAlbumMoveButton"));
+            auto* categoryCombo = window.findChild<QComboBox*>(QStringLiteral("IEPAlbumCategoryFilter"));
+            auto* categoryButton = window.findChild<QPushButton*>(QStringLiteral("IEPAlbumAssignCategory"));
+            QVERIFY(list && copyButton && moveButton && categoryCombo && categoryButton);
+            QTRY_COMPARE_WITH_TIMEOUT(list->model()->rowCount(), 1, 5000);
+            list->setCurrentIndex(list->model()->index(0, 0));
+            QTRY_VERIFY_WITH_TIMEOUT(copyButton->isEnabled(), 5000);
+            QTRY_VERIFY_WITH_TIMEOUT(categoryButton->isEnabled(), 5000);
+            QVERIFY(!moveButton->isEnabled());
+
+            copyButton->click();
+            const QString copiedPath = QDir(albumRoot).filePath(QStringLiteral("source.png"));
+            QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(copiedPath), 5000);
+            QFile original(sourcePath);
+            QFile copied(copiedPath);
+            QVERIFY(original.open(QIODevice::ReadOnly));
+            QVERIFY(copied.open(QIODevice::ReadOnly));
+            QCOMPARE(copied.readAll(), original.readAll());
+
+            categoryCombo->setCurrentIndex(1);
+            categoryButton->click();
+            QVERIFY(window.statusBar()->currentMessage().contains(QStringLiteral("назначена")));
+
+            iep::core::Database verification(nativeDatabasePath);
+            QVERIFY2(verification.open(), verification.lastError().c_str());
+            const auto saved = verification.annotationForAsset(1);
+            QVERIFY(saved.has_value());
+            QVERIFY(saved->favorite);
+            QCOMPARE(saved->rating, 5);
+            QVERIFY(saved->colorLabel == "blue");
+            QVERIFY(saved->tagsJson.find("existing-tag") != std::string::npos);
+            QVERIFY(saved->tagsJson.find("category:Фотографии") != std::string::npos);
+            QVERIFY(saved->albumsJson.find("Existing album") != std::string::npos);
+            iep::core::AssetSearchQuery categoryQuery;
+            categoryQuery.categoryTag = "category:Фотографии";
+            const auto matches = verification.searchAssets(categoryQuery);
+            QCOMPARE(matches.size(), std::size_t(1));
+            QCOMPARE(matches.front().id, std::int64_t(1));
+        }
+        settings.remove(QStringLiteral("album_root"));
+        settings.sync();
+    }
+
     void fullscreenShowsOnlyImageAndEscapeClosesIt() {
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
