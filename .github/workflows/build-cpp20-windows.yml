@@ -465,7 +465,7 @@ jobs:
               Where-Object { $_.Name -notin @('BUILD_MANIFEST.json', 'acceptance_latest.json', 'SHA256SUMS.txt') } |
               Sort-Object FullName |
               ForEach-Object {
-                $relative = [System.IO.Path]::GetRelativePath($stage, $_.FullName).Replace('\\', '/')
+                $relative = [System.IO.Path]::GetRelativePath($stage, $_.FullName).Replace('\', '/')
                 [ordered]@{
                   path = $relative
                   sizeBytes = [long]$_.Length
@@ -573,7 +573,7 @@ jobs:
               Where-Object { $_.Name -ne 'SHA256SUMS.txt' } |
               Sort-Object FullName |
               ForEach-Object {
-                $relative = [System.IO.Path]::GetRelativePath($stage, $_.FullName).Replace('\\', '/')
+                $relative = [System.IO.Path]::GetRelativePath($stage, $_.FullName).Replace('\', '/')
                 $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
                 "$hash  $relative"
               }
