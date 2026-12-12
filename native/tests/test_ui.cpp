@@ -280,6 +280,37 @@ private slots:
         QVERIFY(details);
         QTRY_VERIFY_WITH_TIMEOUT(details->text().contains(QStringLiteral("×")), 5000);
 
+        // Exercise the user-facing brightness dialog, cancellation and reset.
+        // The shot has a solid centre, so offscreen rendering is deterministic.
+        auto* canvas = window.findChild<QWidget*>(QStringLiteral("IEPPreviewCanvas"));
+        auto* brightness = window.findChild<QToolButton*>(QStringLiteral("IEPQuickBrightness"));
+        auto* reset = window.findChild<QToolButton*>(QStringLiteral("IEPQuickReset"));
+        QVERIFY(canvas && brightness && reset);
+        const auto centreColor = [canvas]() {
+            const QImage capture = canvas->grab().toImage();
+            return capture.pixelColor(capture.width() / 2, capture.height() / 2);
+        };
+        const QColor before = centreColor();
+        bool sliderFound = false;
+        QColor adjusted;
+        QTimer::singleShot(0, &window, [&]() {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            auto* slider = dialog->findChild<QSlider*>();
+            if (slider) {
+                sliderFound = true;
+                slider->setValue(50);
+                adjusted = centreColor();
+            }
+            dialog->reject();
+        });
+        brightness->click();
+        QVERIFY(sliderFound);
+        QVERIFY(adjusted.blue() < before.blue());
+        QCOMPARE(centreColor(), before);
+        reset->click();
+        QCOMPARE(centreColor(), before);
+
         auto* fullscreenAction = window.findChild<QAction*>(QStringLiteral("IEPFullscreenAction"));
         auto* fullscreenButton = window.findChild<QToolButton*>(QStringLiteral("IEPFullscreenButton"));
         QVERIFY(fullscreenAction);

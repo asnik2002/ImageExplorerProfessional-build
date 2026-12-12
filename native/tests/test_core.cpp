@@ -2,6 +2,7 @@
 #include "iep/app/AssetListModel.h"
 #include "iep/core/FileScanner.h"
 #include "iep/core/ImageDecoder.h"
+#include "iep/core/PreviewAdjustments.h"
 #include "iep/core/PreviewCache.h"
 #include "iep/core/OcrEngine.h"
 #include "iep/core/SafeFileOps.h"
@@ -99,6 +100,7 @@ class NativeCoreTests final : public QObject {
     Q_OBJECT
 private slots:
     void imageProbeAndPreview();
+    void previewEditsPreserveSourceAndAlpha();
     void decoderRegistryListsInstalledFormats();
     void decoderMatrixDecodesInstalledFormats();
     void decoderRejectsOversizedImageHeaders();
@@ -128,6 +130,28 @@ private slots:
     void atomicWriteConcurrentWritersNeverOverwrite();
     void sessionJournalIsTimestampedBoundedAndVolatile();
 };
+
+void NativeCoreTests::previewEditsPreserveSourceAndAlpha() {
+    QImage image(2, 1, QImage::Format_ARGB32);
+    image.setPixel(0, 0, qRgba(20, 40, 60, 90));
+    image.setPixel(1, 0, qRgba(80, 100, 120, 150));
+    const QImage original = image.copy();
+    iep::core::PreviewAdjustments edit;
+    edit.brightness = 200;
+    edit.mirror = true;
+    edit.quarterTurns = 1;
+    auto rendered = edit.render(image);
+    QCOMPARE(rendered.size(), QSize(1, 2));
+    QCOMPARE(rendered.pixel(0, 0), qRgba(160, 200, 240, 150));
+    QCOMPARE(rendered.pixel(0, 1), qRgba(40, 80, 120, 90));
+    edit = {};
+    edit.contrast = 0;
+    rendered = edit.render(image);
+    QCOMPARE(qRed(rendered.pixel(0, 0)), qRed(rendered.pixel(1, 0)));
+    QCOMPARE(qAlpha(rendered.pixel(0, 0)), 90);
+    QCOMPARE(image, original);
+    QCOMPARE(iep::core::PreviewAdjustments{}.render(image), original);
+}
 
 void NativeCoreTests::imageProbeAndPreview() {
     QTemporaryDir temporary;

@@ -34,6 +34,7 @@ add_library(iep_core
     src/core/Database.cpp
     src/core/SafeFileOps.cpp
     src/core/SessionJournal.cpp
+    src/core/PreviewAdjustments.cpp
     src/core/PreviewCache.cpp
     src/core/OcrEngine.cpp
 )

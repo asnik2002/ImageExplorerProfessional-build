@@ -18,7 +18,7 @@ public:
     explicit PreviewCanvas(QWidget* parent = nullptr);
 
     void setMessage(const QString& message);
-    void setImage(const QImage& image);
+    void setImage(const QImage& image, bool resetView = true);
     void setZoom(int value);
     int zoom() const noexcept { return zoom_; }
     void setZoomChangedCallback(std::function<void(int)> callback);

@@ -7,6 +7,7 @@
 #include "iep/core/ImageDecoder.h"
 #include "iep/core/OcrEngine.h"
 #include "iep/core/PreviewCache.h"
+#include "iep/core/PreviewAdjustments.h"
 #include "iep/core/SessionJournal.h"
 
 #include <QFutureWatcher>
@@ -93,6 +94,8 @@ private:
     void updateStatus(const iep::core::ScanSummary& summary);
     void showJournal();
     void showPlaceholderDialog(const QString& title, const QString& description);
+    enum class QuickControl { Brightness, Contrast, Rotate, Mirror, Reset };
+    void adjustPreview(QuickControl control);
     void showCodecRegistry(bool runSamples);
     void showSettingsDialog();
     void showHelpDialog();
@@ -121,6 +124,7 @@ private:
     std::uint64_t previewRequestId_{0};
     std::vector<QFutureWatcher<PreviewTaskResult>*> previewWatchers_;
     QImage currentPreview_;
+    iep::core::PreviewAdjustments adjustments_;
     int zoomPercent_{100};
 
     // Main 0.4.5-compatible workspace

@@ -987,6 +987,7 @@ void MainWindow::applyPreview(const std::filesystem::path& path,
         return;
     }
 
+    adjustments_ = {};
     currentPreview_ = result.image;
     if (previewCanvas_) previewCanvas_->setImage(currentPreview_);
     journal_->log(QStringLiteral("image.preview.ready"),

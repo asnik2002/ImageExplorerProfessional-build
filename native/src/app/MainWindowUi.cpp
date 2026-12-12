@@ -220,31 +220,29 @@ void MainWindow::buildUi() {
     previewTitle_->setStyleSheet(QStringLiteral("font-weight:600; letter-spacing:1px;"));
     previewHeader->addWidget(previewTitle_, 1);
 
-    // 0.4.5 Ultimate preview quick controls. These are visual placeholders
-    // in this UI-comparison build; they do not modify image pixels.
     auto* brightnessButton = makeToolButton(previewPanel_, tr("☀ Яркость"),
         tr("Яркость только в просмотре."),
-        [this]() { showPlaceholderDialog(tr("Яркость"), tr("Элемент интерфейса версии 0.4.5. Реальная коррекция будет подключена отдельным этапом.")); });
+        [this]() { adjustPreview(QuickControl::Brightness); });
 
     brightnessButton->setObjectName(QStringLiteral("IEPQuickBrightness"));
     auto* contrastButton = makeToolButton(previewPanel_, tr("◐ Контраст"),
         tr("Контраст только в просмотре."),
-        [this]() { showPlaceholderDialog(tr("Контраст"), tr("Элемент интерфейса версии 0.4.5. Реальная коррекция будет подключена отдельным этапом.")); });
+        [this]() { adjustPreview(QuickControl::Contrast); });
 
     contrastButton->setObjectName(QStringLiteral("IEPQuickContrast"));
     auto* rotateButton = makeToolButton(previewPanel_, tr("↻ 90°"),
         tr("Поворот направо на 90°."),
-        [this]() { showPlaceholderDialog(tr("Поворот"), tr("Элемент интерфейса версии 0.4.5. Операция поворота будет подключена отдельным этапом.")); });
+        [this]() { adjustPreview(QuickControl::Rotate); });
 
     rotateButton->setObjectName(QStringLiteral("IEPQuickRotate"));
     auto* mirrorButton = makeToolButton(previewPanel_, tr("⇆ Отразить"),
         tr("Отражение по горизонтали."),
-        [this]() { showPlaceholderDialog(tr("Отражение"), tr("Элемент интерфейса версии 0.4.5. Операция отражения будет подключена отдельным этапом.")); });
+        [this]() { adjustPreview(QuickControl::Mirror); });
 
     mirrorButton->setObjectName(QStringLiteral("IEPQuickMirror"));
     auto* resetViewButton = makeToolButton(previewPanel_, tr("↺ Сброс"),
         tr("Сброс визуальных поправок."),
-        [this]() { showPlaceholderDialog(tr("Сброс поправок"), tr("Элемент интерфейса версии 0.4.5. Сброс визуальных поправок будет подключён отдельным этапом.")); });
+        [this]() { adjustPreview(QuickControl::Reset); });
 
     resetViewButton->setObjectName(QStringLiteral("IEPQuickReset"));
     previewHeader->addWidget(brightnessButton);
@@ -1266,9 +1264,9 @@ void MainWindow::showHelpDialog() {
         {tr("Автопросмотр"), tr("Заглушка: таймерная смена изображений ещё не реализована.")},
         {tr("Полноэкранный просмотр"), tr("Работает: показывает только изображение; Esc закрывает полноэкранный режим.")},
         {tr("Масштаб"), tr("Работает: ползунок задаёт масштаб от 10% до 1000%; область просмотра поддерживает масштабирование.")},
-        {tr("Яркость и контраст"), tr("Заглушки: кнопки показывают соответствующие диалоги, но не изменяют изображение.")},
-        {tr("Поворот и отражение"), tr("Заглушки: кнопки присутствуют для визуального соответствия, но пока не меняют изображение.")},
-        {tr("Сброс обработки"), tr("Заглушка: сброс состояния редактора будет подключён вместе с рабочими инструментами обработки.")},
+        {tr("Яркость и контраст"), tr("Ползунок задаёт 0–200%. Отмена возвращает прежнее значение. Поправки действуют в обычном и полноэкранном просмотре.")},
+        {tr("Поворот и отражение"), tr("Поверните изображение на 90° или отразите его по горизонтали. Изменения применяются к предпросмотру.")},
+        {tr("Сброс обработки"), tr("Возвращает исходный вид, масштаб 100% и центрирует изображение.")},
         {tr("Размер миниатюр и интервал"), tr("Работают: ползунки меняют размер значков и расстояние между миниатюрами.")},
         {tr("Положение миниатюр"), tr("Работает: переносит панель вниз или вправо и обновляет подпись кнопки положения.")},
         {tr("Копировать фото сюда"), tr("Работает: создаёт безопасную копию выбранного изображения в текущую папку альбома. Проверяет исходный файл и SHA-256, запрещает перезапись существующего назначения и сохраняет оригинал.")},
@@ -1345,6 +1343,53 @@ void MainWindow::showHelpDialog() {
     dialog.exec();
 }
 
+void MainWindow::adjustPreview(QuickControl control) {
+    if (currentPreview_.isNull()) return;
+    const auto before = adjustments_;
+    const auto request = previewRequestId_;
+    const auto redraw = [this](bool resetView = false) {
+        previewCanvas_->setImage(adjustments_.render(currentPreview_), resetView);
+    };
+    switch (control) {
+    case QuickControl::Brightness:
+    case QuickControl::Contrast: {
+        const bool brightness = control == QuickControl::Brightness;
+        QDialog dialog(this);
+        dialog.setWindowTitle(brightness ? tr("Яркость") : tr("Контраст"));
+        auto* layout = new QVBoxLayout(&dialog);
+        auto* percent = new QLabel(&dialog);
+        auto* slider = new QSlider(Qt::Horizontal, &dialog);
+        slider->setRange(0, 200);
+        slider->setValue(brightness ? adjustments_.brightness : adjustments_.contrast);
+        percent->setText(QStringLiteral("%1%").arg(slider->value()));
+        layout->addWidget(percent);
+        layout->addWidget(slider);
+        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+        layout->addWidget(buttons);
+        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        connect(slider, &QSlider::valueChanged, &dialog, [=, this](int value) {
+            if (request != previewRequestId_) return;
+            (brightness ? adjustments_.brightness : adjustments_.contrast) = value;
+            percent->setText(QStringLiteral("%1%").arg(value));
+            redraw();
+        });
+        const auto decision = dialog.exec();
+        if (request != previewRequestId_) return;
+        if (decision != QDialog::Accepted) adjustments_ = before;
+        break;
+    }
+    case QuickControl::Rotate: adjustments_.quarterTurns = (adjustments_.quarterTurns + 1) % 4; break;
+    case QuickControl::Mirror: adjustments_.mirror = !adjustments_.mirror; break;
+    case QuickControl::Reset: adjustments_ = {}; break;
+    }
+    redraw(control == QuickControl::Reset);
+    journal_->log(QStringLiteral("preview.adjust"),
+        QStringLiteral("brightness=%1 contrast=%2 angle=%3 mirror=%4")
+            .arg(adjustments_.brightness).arg(adjustments_.contrast)
+            .arg(adjustments_.quarterTurns * 90).arg(adjustments_.mirror ? 1 : 0));
+}
+
 void MainWindow::showCodecRegistry(bool runSamples) {
     QDialog dialog(this);
     dialog.setWindowTitle(tr("Графические форматы этой сборки"));
@@ -1389,7 +1434,7 @@ void MainWindow::showFullscreenPreview() {
     // Show the cached preview immediately, then replace it with a fresh decode
     // sized for the actual display. This keeps fullscreen responsive and avoids
     // enlarging the 2048 px library thumbnail on 4K/5K monitors.
-    image->setPixmap(QPixmap::fromImage(currentPreview_).scaled(
+    image->setPixmap(QPixmap::fromImage(adjustments_.render(currentPreview_)).scaled(
         screenSize, Qt::KeepAspectRatio, Qt::SmoothTransformation));
     layout->addWidget(image);
 
@@ -1409,9 +1454,10 @@ void MainWindow::showFullscreenPreview() {
         }
         fullResolutionWatcher->deleteLater();
     });
-    fullResolutionWatcher->setFuture(QtConcurrent::run([sourcePath, screenSize]() {
-        const auto decoded = iep::core::ImageDecoder::decodePreview(sourcePath, screenSize);
-        return decoded.ok() ? decoded.image : QImage();
+    fullResolutionWatcher->setFuture(QtConcurrent::run([sourcePath, screenSize, settings = adjustments_]() {
+        const auto decoded = iep::core::ImageDecoder::decodePreview(
+            sourcePath, (settings.quarterTurns % 2) ? screenSize.transposed() : screenSize);
+        return decoded.ok() ? settings.render(decoded.image) : QImage();
     }));
 
     auto* escape = new QShortcut(QKeySequence(Qt::Key_Escape), &fullscreen);
