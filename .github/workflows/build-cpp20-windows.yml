@@ -174,6 +174,11 @@ jobs:
           if (Get-ChildItem -Path $imagePluginDir -Filter '*d.dll' -ErrorAction SilentlyContinue) {
             throw 'Debug-only Qt image plugins must not be included in the Release package.'
           }
+          $platformDir = Join-Path $stage 'platforms'
+          New-Item -ItemType Directory -Force $platformDir | Out-Null
+          $offscreenPlugin = Join-Path $env:QT_ROOT_DIR 'plugins/platforms/qoffscreen.dll'
+          if (!(Test-Path $offscreenPlugin)) { throw "Qt offscreen platform plugin is missing: $offscreenPlugin" }
+          Copy-Item -LiteralPath $offscreenPlugin -Destination (Join-Path $platformDir 'qoffscreen.dll') -Force
 
       - name: Smoke test the actual native Qt EXE
         shell: pwsh
@@ -210,6 +215,46 @@ jobs:
             if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
           }
 
+      - name: Capture actual C++20 executable UI screenshot
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path 'dist/native/ImageExplorerProfessional.exe').Path
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
+          $env:QT_PLUGIN_PATH = (Resolve-Path 'dist/native').Path
+          $env:QT_QPA_PLATFORM_PLUGIN_PATH = (Resolve-Path 'dist/native/platforms').Path
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $env:IEP_DATA_DIR = Join-Path $env:RUNNER_TEMP 'iep-cpp20-ui-snapshot-data'
+          $env:IEP_UI_SNAPSHOT = Join-Path $env:RUNNER_TEMP 'iep-ui-comparison-cpp20.png'
+          $env:IEP_SMOKE_MARKER = Join-Path $env:RUNNER_TEMP 'iep-ui-comparison-cpp20.txt'
+          $env:IEP_SMOKE_ERROR = Join-Path $env:RUNNER_TEMP 'iep-ui-comparison-cpp20-error.txt'
+          Remove-Item $env:IEP_SMOKE_MARKER, $env:IEP_SMOKE_ERROR, $env:IEP_UI_SNAPSHOT -ErrorAction SilentlyContinue
+          $proc = Start-Process -FilePath $exe -ArgumentList '--ui-snapshot' -PassThru
+          try {
+            if (!$proc.WaitForExit(60000)) {
+              Stop-Process -Id $proc.Id -Force
+              throw 'C++20 UI screenshot capture timed out.'
+            }
+            $proc.Refresh()
+            if ($proc.ExitCode -ne 0) {
+              if (Test-Path $env:IEP_SMOKE_ERROR) { Get-Content $env:IEP_SMOKE_ERROR -Raw | Write-Host }
+              throw "C++20 EXE UI screenshot mode returned exit code $($proc.ExitCode)"
+            }
+            if (!(Test-Path $env:IEP_UI_SNAPSHOT)) {
+              if (Test-Path $env:IEP_SMOKE_ERROR) { Get-Content $env:IEP_SMOKE_ERROR -Raw | Write-Host }
+              throw 'C++20 UI screenshot was not created.'
+            }
+            $marker = (Get-Content $env:IEP_SMOKE_MARKER -Raw).Trim()
+            if ($marker -ne 'ok|0.4.6|cpp20-native-qt|ui-snapshot|reference=0.4.5') {
+              throw "Unexpected UI screenshot marker: $marker"
+            }
+            Copy-Item -LiteralPath $env:IEP_UI_SNAPSHOT -Destination 'dist/native/UI_COMPARISON_CPP20.png' -Force
+            Write-Host "Captured C++20 UI comparison screenshot: $env:IEP_UI_SNAPSHOT"
+          }
+          finally {
+            if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          }
+
       - name: Record build manifest and SHA-256
         shell: pwsh
         run: |
@@ -238,10 +283,12 @@ jobs:
           $ctestFailures = @($ctestDocument.SelectNodes('//testcase/failure')).Count + @($ctestDocument.SelectNodes('//testcase/error')).Count
           $ctestSkipped = @($ctestDocument.SelectNodes('//testcase/skipped')).Count
           $ctestNames = @($ctestCases | ForEach-Object { $_.GetAttribute('name') })
-          if ($ctestFailures -ne 0 -or $ctestSkipped -ne 0 -or $ctestCases.Count -lt 2) {
+          if ($ctestFailures -ne 0 -or $ctestSkipped -ne 0 -or $ctestCases.Count -lt 3) {
             throw "CTest gate failed: $ctestFailures failed, $ctestSkipped skipped, $($ctestCases.Count) test cases."
           }
           if ($ctestNames -notcontains 'iep_catalog_100k') { throw 'The 100k catalogue benchmark is missing from CTest results.' }
+          if ($ctestNames -notcontains 'iep_ui_layout') { throw 'The 0.4.5-compatible UI layout test is missing from CTest results.' }
+          if (!(Test-Path 'dist/native/UI_COMPARISON_CPP20.png')) { throw 'The actual C++20 EXE UI screenshot is missing.' }
 
           $exeSize = (Get-Item $exe).Length
           $tessdataHashes = @{}
@@ -251,6 +298,10 @@ jobs:
           $manifest = [ordered]@{
             product = 'Image Explorer Professional'
             version = '0.4.6'
+            buildType = 'UI_COMPARISON_ONLY'
+            uiParityTarget = '0.4.5'
+            productionReleaseEligible = $false
+            uiScreenshot = 'UI_COMPARISON_CPP20.png'
             language = 'C++20'
             compiler = $compilerVersion
             qt = '6.8.3'
@@ -269,6 +320,8 @@ jobs:
             catalogBenchmark = 'PASS'
             exeSmokeTest = 'PASS'
             ocrEngineSmokeTest = 'PASS'
+            uiLayoutTest = 'PASS'
+            uiScreenshotCapture = 'PASS'
             exeSizeBytes = $exeSize
             exeSha256 = $exeHash
             ocrSmokeFixtureSha256 = (Get-FileHash 'dist/native/ocr-smoke/ocr_en.png' -Algorithm SHA256).Hash.ToLower()
@@ -279,7 +332,10 @@ jobs:
             product = 'Image Explorer Professional'
             version = '0.4.6'
             sourceCommit = '${{ github.sha }}'
-            status = 'PASS'
+            status = 'UI_COMPARISON_ONLY'
+            productionReleaseEligible = $false
+            uiParityTarget = '0.4.5'
+            uiScreenshot = 'UI_COMPARISON_CPP20.png'
             builtAtUtc = (Get-Date).ToUniversalTime().ToString('o')
             compiler = $compilerVersion
             qt = '6.8.3'
@@ -292,6 +348,8 @@ jobs:
               ctestSkipped = $ctestSkipped
               catalog100kBenchmark = 'PASS'
               ocrEngine = 'PASS'
+              uiLayout = 'PASS'
+              uiScreenshot = 'PASS'
               ocrLanguages = @('eng', 'rus')
             }
             exe = [ordered]@{
@@ -301,20 +359,35 @@ jobs:
             }
           }
           $acceptance | ConvertTo-Json -Depth 6 | Set-Content 'dist/native/acceptance_latest.json' -Encoding utf8
-          Compress-Archive -Path 'dist/native/*' -DestinationPath 'IEP_0.4.6_CPP20_WINDOWS_X64.zip' -Force
-          $zipHash = (Get-FileHash 'IEP_0.4.6_CPP20_WINDOWS_X64.zip' -Algorithm SHA256).Hash.ToLower()
-          "$zipHash  IEP_0.4.6_CPP20_WINDOWS_X64.zip" | Set-Content 'IEP_0.4.6_CPP20_WINDOWS_X64_SHA256.txt'
+          @'
+          # Image Explorer Professional 0.4.6 — UI Comparison Build
+
+          This package exists only to compare the native C++20 interface with the original PySide6 0.4.5 interface.
+
+          - UI reference: 0.4.5
+          - Native UI: Qt 6 Widgets / C++20
+          - Temporary placeholders are expected for commands whose business logic has not yet been ported.
+          - This package is not a production release and must not replace the 0.4.5 working build.
+          - Production acceptance requires functional parity, full regression, code review and a separate Release Gate.
+
+          Screenshots:
+          - UI_REFERENCE_0.4.5.png — original 0.4.5 interface reference.
+          - UI_COMPARISON_CPP20.png — actual native C++20 executable.
+          '@ | Set-Content 'dist/native/UI_COMPARISON_REPORT_RU.md' -Encoding utf8
+          Compress-Archive -Path 'dist/native/*' -DestinationPath 'IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64.zip' -Force
+          $zipHash = (Get-FileHash 'IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64.zip' -Algorithm SHA256).Hash.ToLower()
+          "$zipHash  IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64.zip" | Set-Content 'IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64_SHA256.txt'
           Get-Item $exe | Select-Object Name,Length | Format-Table
           Get-Content 'dist/native/ImageExplorerProfessional.exe.sha256.txt'
-          Get-Content 'IEP_0.4.6_CPP20_WINDOWS_X64_SHA256.txt'
+          Get-Content 'IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64_SHA256.txt'
 
       - name: Upload native C++20 candidate
         uses: actions/upload-artifact@v4
         with:
-          name: ImageExplorerProfessional-0.4.6-Cpp20-Windows-x64
+          name: ImageExplorerProfessional-0.4.6-UI-COMPARISON-Windows-x64
           path: |
             dist/native/**
-            IEP_0.4.6_CPP20_WINDOWS_X64.zip
-            IEP_0.4.6_CPP20_WINDOWS_X64_SHA256.txt
+            IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64.zip
+            IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64_SHA256.txt
           if-no-files-found: error
           retention-days: 30
