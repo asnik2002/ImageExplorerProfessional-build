@@ -114,11 +114,26 @@ jobs:
           if (Test-Path $testStdout) { Get-Content $testStdout -Raw | Write-Host }
           if (Test-Path $testStderr) { Get-Content $testStderr -Raw | Write-Host }
           if ($proc.ExitCode -ne 0) { throw 'Native C++20 QtTest executable failed; captured reports are printed above.' }
+
+          # Run the GUI test directly as well as through CTest. This preserves
+          # QtTest's assertion/geometry diagnostics when a headless UI check fails.
+          $uiTestExe = (Resolve-Path 'build/native/iep_ui_smoke_tests.exe').Path
+          $uiTestReport = Join-Path $env:RUNNER_TEMP 'iep-ui-qttest.txt'
+          $uiTestStdout = Join-Path $env:RUNNER_TEMP 'iep-ui-qttest-stdout.txt'
+          $uiTestStderr = Join-Path $env:RUNNER_TEMP 'iep-ui-qttest-stderr.txt'
+          Remove-Item $uiTestReport, $uiTestStdout, $uiTestStderr -ErrorAction SilentlyContinue
+          $uiProc = Start-Process -FilePath $uiTestExe -ArgumentList @('-v2', '-o', "$uiTestReport,txt") -PassThru -Wait -NoNewWindow -RedirectStandardOutput $uiTestStdout -RedirectStandardError $uiTestStderr
+          Write-Host "Native UI QtTest process exit code: $($uiProc.ExitCode)"
+          if (Test-Path $uiTestReport) { Get-Content $uiTestReport -Raw | Write-Host }
+          if (Test-Path $uiTestStdout) { Get-Content $uiTestStdout -Raw | Write-Host }
+          if (Test-Path $uiTestStderr) { Get-Content $uiTestStderr -Raw | Write-Host }
+
           $ctestReport = Join-Path $env:RUNNER_TEMP 'iep-ctest.txt'
           $ctestXml = Join-Path $env:GITHUB_WORKSPACE 'build/native/ctest-results.xml'
           ctest --test-dir build/native --output-on-failure --verbose --output-junit $ctestXml *> $ctestReport
           $ctestExitCode = $LASTEXITCODE
           if (Test-Path $ctestReport) { Get-Content $ctestReport -Raw | Write-Host }
+          if ($uiProc.ExitCode -ne 0) { throw 'Native C++20 UI QtTest executable failed; captured UI diagnostics are printed above.' }
           if ($ctestExitCode -ne 0) { throw 'Native C++20 CTest gate failed.' }
 
       - name: Upload native test diagnostics
@@ -130,6 +145,9 @@ jobs:
             ${{ runner.temp }}/iep-native-qttest.txt
             ${{ runner.temp }}/iep-native-qttest-stdout.txt
             ${{ runner.temp }}/iep-native-qttest-stderr.txt
+            ${{ runner.temp }}/iep-ui-qttest.txt
+            ${{ runner.temp }}/iep-ui-qttest-stdout.txt
+            ${{ runner.temp }}/iep-ui-qttest-stderr.txt
             ${{ runner.temp }}/iep-ctest.txt
             build/native/ctest-results.xml
           if-no-files-found: ignore
