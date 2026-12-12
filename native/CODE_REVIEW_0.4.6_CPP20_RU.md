@@ -91,3 +91,10 @@
 ## CI pipeline review — устранение повторной установки vcpkg
 
 В логах C++20 workflow зафиксировано, что Tesseract устанавливался дважды: в bootstrap step и повторно внутри CMake toolchain manifest install. Повторная установка занимала около 2,9 минуты. В workflow добавлены проверки наличия sqlite3 и tesseract в целевом triplet, а CMake получает VCPKG_MANIFEST_INSTALL=OFF для использования уже установленных пакетов. Проверить по новому run, что CMake configure сокращён и targets корректно находят оба пакета.
+
+
+## vcpkg manifest install-root correction — 12.12.2026
+
+Run #178 failed after vcpkg had successfully installed both dependencies. The verification command used vcpkg list without the manifest install root and therefore inspected a different classic-mode directory. The workflow now specifies a shared absolute build/native/vcpkg_installed path for both vcpkg install --x-install-root and CMake VCPKG_INSTALLED_DIR. Verification checks actual SQLite/Tesseract headers and package metadata under the selected triplet. CMake manifest auto-install remains disabled to avoid repeating installation.
+
+Await a new complete run before marking this CI correction as validated.

@@ -105,3 +105,17 @@ CI PASS относится только к указанному commit и про
 В workflow добавлена проверка наличия SQLite и Tesseract для целевого triplet и параметр VCPKG_MANIFEST_INSTALL=OFF при CMake configure. Это должно использовать уже установленные пакеты и исключить повторную установку.
 
 **Статус:** изменение CI отправлено; экономия времени и корректность конфигурации должны быть подтверждены новым run. Это оптимизация CI, а не результат сборки приложения.
+
+
+## Исправление ложного отказа vcpkg verification — 12.12.2026
+
+Run #178 подтвердил, что установка SQLite и Tesseract завершалась успешно, однако дополнительная проверка вызывала команду vcpkg list без указания install root. В manifest mode эта команда читала классическую директорию Visual Studio и возвращала "No packages are installed", хотя зависимости находились в manifest install tree.
+
+В workflow устранена ошибочная проверка:
+- задан единый абсолютный install root: build/native/vcpkg_installed;
+- vcpkg install получает этот путь через --x-install-root;
+- наличие SQLite и Tesseract проверяется по фактическим заголовкам и share metadata в triplet-каталоге;
+- тот же путь передаётся CMake через VCPKG_INSTALLED_DIR;
+- VCPKG_MANIFEST_INSTALL=OFF сохраняется, чтобы CMake не запускал вторую установку.
+
+**Статус:** изменение CI подготовлено и отправляется; успешность подтверждается только новым полным run.
