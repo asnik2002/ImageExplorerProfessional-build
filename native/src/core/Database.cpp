@@ -158,7 +158,7 @@ int Database::userVersion() {
 }
 
 bool Database::backupBeforeMigration(int currentVersion) {
-    if (currentVersion >= 4) return true;
+    if (currentVersion >= 5) return true;
     std::error_code error;
     const bool databaseExists = std::filesystem::exists(databasePath_, error);
     if (error) {
@@ -304,6 +304,7 @@ bool Database::initializeSchema() {
         CREATE TABLE IF NOT EXISTS asset_annotations (
             asset_id INTEGER PRIMARY KEY, favorite INTEGER NOT NULL DEFAULT 0,
             rating INTEGER, color_label TEXT NOT NULL DEFAULT '',
+            category TEXT NOT NULL DEFAULT '',
             tags_json TEXT NOT NULL DEFAULT '[]', albums_json TEXT NOT NULL DEFAULT '[]',
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY(asset_id) REFERENCES assets(id) ON DELETE CASCADE
@@ -341,6 +342,11 @@ bool Database::initializeSchema() {
             (void)execute("ROLLBACK;");
             return false;
         }
+    }
+
+    if (!ensureColumn("asset_annotations", "category", "TEXT NOT NULL DEFAULT ''")) {
+        (void)execute("ROLLBACK;");
+        return false;
     }
 
     const char* catalogFtsSchema = R"SQL(
@@ -408,7 +414,7 @@ bool Database::initializeSchema() {
         CREATE INDEX IF NOT EXISTS idx_recognition_regions_result
             ON recognition_regions(result_id, ordinal);
     )SQL";
-    if (!execute(indexes) || !execute("PRAGMA user_version=4;") || !execute("COMMIT;")) {
+    if (!execute(indexes) || !execute("PRAGMA user_version=5;") || !execute("COMMIT;")) {
         (void)execute("ROLLBACK;");
         return false;
     }
@@ -706,9 +712,10 @@ bool Database::upsertAnnotation(const AssetAnnotationRecord& annotation) {
     std::scoped_lock lock(mutex_);
     if (db_ == nullptr) { setError("Database is not open."); return false; }
     if (annotation.assetId <= 0 || annotation.rating < 0 || annotation.rating > 5 ||
-        annotation.colorLabel.size() > 256 || annotation.tagsJson.size() > 65536 ||
-        annotation.albumsJson.size() > 65536 ||
+        annotation.colorLabel.size() > 256 || annotation.category.size() > 64 ||
+        annotation.tagsJson.size() > 65536 || annotation.albumsJson.size() > 65536 ||
         annotation.colorLabel.find('\0') != std::string::npos ||
+        annotation.category.find('\0') != std::string::npos ||
         annotation.tagsJson.find('\0') != std::string::npos ||
         annotation.albumsJson.find('\0') != std::string::npos) {
         setError("Annotation contains an invalid asset id, rating or oversized text field.");
@@ -718,12 +725,13 @@ bool Database::upsertAnnotation(const AssetAnnotationRecord& annotation) {
 
     sqlite3_stmt* statement = nullptr;
     const char* sql = R"SQL(
-        INSERT INTO asset_annotations(asset_id,favorite,rating,color_label,tags_json,albums_json,updated_at)
-        VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP)
+        INSERT INTO asset_annotations(asset_id,favorite,rating,color_label,category,tags_json,albums_json,updated_at)
+        VALUES(?,?,?,?,?,?,?,CURRENT_TIMESTAMP)
         ON CONFLICT(asset_id) DO UPDATE SET
             favorite=excluded.favorite,
             rating=excluded.rating,
             color_label=excluded.color_label,
+            category=excluded.category,
             tags_json=excluded.tags_json,
             albums_json=excluded.albums_json,
             updated_at=CURRENT_TIMESTAMP;
@@ -744,9 +752,11 @@ bool Database::upsertAnnotation(const AssetAnnotationRecord& annotation) {
     ok = ok &&
         sqlite3_bind_text(statement, 4, annotation.colorLabel.c_str(),
                           static_cast<int>(annotation.colorLabel.size()), SQLITE_TRANSIENT) == SQLITE_OK &&
-        sqlite3_bind_text(statement, 5, annotation.tagsJson.c_str(),
+        sqlite3_bind_text(statement, 5, annotation.category.c_str(),
+                          static_cast<int>(annotation.category.size()), SQLITE_TRANSIENT) == SQLITE_OK &&
+        sqlite3_bind_text(statement, 6, annotation.tagsJson.c_str(),
                           static_cast<int>(annotation.tagsJson.size()), SQLITE_TRANSIENT) == SQLITE_OK &&
-        sqlite3_bind_text(statement, 6, annotation.albumsJson.c_str(),
+        sqlite3_bind_text(statement, 7, annotation.albumsJson.c_str(),
                           static_cast<int>(annotation.albumsJson.size()), SQLITE_TRANSIENT) == SQLITE_OK;
     if (ok && sqlite3_step(statement) != SQLITE_DONE) ok = false;
     if (!ok) setError(sqlite3_errmsg(db_));
@@ -763,6 +773,42 @@ bool Database::upsertAnnotation(const AssetAnnotationRecord& annotation) {
     return true;
 }
 
+AssetAnnotationRecord Database::getAnnotation(std::int64_t assetId) {
+    std::scoped_lock lock(mutex_);
+    AssetAnnotationRecord annotation;
+    annotation.assetId = assetId;
+    if (db_ == nullptr) { setError("Database is not open."); return annotation; }
+    if (assetId <= 0) { setError("Annotation lookup requires a valid asset id."); return annotation; }
+    lastError_.clear();
+
+    sqlite3_stmt* statement = nullptr;
+    const char* sql =
+        "SELECT favorite,COALESCE(rating,0),color_label,category,tags_json,albums_json "
+        "FROM asset_annotations WHERE asset_id=?;";
+    if (sqlite3_prepare_v2(db_, sql, -1, &statement, nullptr) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_));
+        return annotation;
+    }
+    if (sqlite3_bind_int64(statement, 1, assetId) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_));
+        sqlite3_finalize(statement);
+        return annotation;
+    }
+    const int stepResult = sqlite3_step(statement);
+    if (stepResult == SQLITE_ROW) {
+        annotation.favorite = sqlite3_column_int(statement, 0) != 0;
+        annotation.rating = sqlite3_column_int(statement, 1);
+        annotation.colorLabel = columnText(statement, 2);
+        annotation.category = columnText(statement, 3);
+        annotation.tagsJson = columnText(statement, 4);
+        annotation.albumsJson = columnText(statement, 5);
+    } else if (stepResult != SQLITE_DONE) {
+        setError(sqlite3_errmsg(db_));
+    }
+    sqlite3_finalize(statement);
+    return annotation;
+}
+
 std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
     std::scoped_lock lock(mutex_);
     std::vector<AssetRecord> assets;
@@ -771,6 +817,12 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
 
     if (query.text.size() > 4096 || query.text.find('\0') != std::string::npos ||
         query.rootUtf8.size() > 32768 || query.rootUtf8.find('\0') != std::string::npos ||
+        query.category.size() > 64 || query.category.find('\0') != std::string::npos ||
+        query.afterName.size() > 32768 || query.afterPath.size() > 32768 ||
+        query.afterName.find('\0') != std::string::npos ||
+        query.afterPath.find('\0') != std::string::npos || query.afterId < 0 ||
+        ((query.afterName.empty() || query.afterPath.empty() || query.afterId <= 0) &&
+         (!query.afterName.empty() || !query.afterPath.empty() || query.afterId > 0)) ||
         query.minRating < 0 || query.minRating > 5 ||
         query.minSizeBytes < 0 || query.maxSizeBytes < 0 ||
         (query.maxSizeBytes > 0 && query.minSizeBytes > query.maxSizeBytes) ||
@@ -810,12 +862,17 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
     )SQL";
     if (!extension.empty()) sql += " AND lower(a.extension)=?";
     if (!query.rootUtf8.empty()) sql += " AND a.root=?";
+    if (!query.category.empty()) sql += " AND COALESCE(an.category,'')=?";
     if (query.minRating > 0) sql += " AND COALESCE(an.rating,0)>=?";
     if (query.favoritesOnly) sql += " AND COALESCE(an.favorite,0)=1";
     if (query.minSizeBytes > 0) sql += " AND a.size>=?";
     if (query.maxSizeBytes > 0) sql += " AND a.size<=?";
     if (query.modifiedAfterNs > 0) sql += " AND a.mtime_ns>=?";
     if (query.modifiedBeforeNs > 0) sql += " AND a.mtime_ns<=?";
+    if (query.afterId > 0) {
+        sql += " AND (a.name COLLATE NOCASE > ? OR "
+               "(a.name COLLATE NOCASE = ? AND (a.path > ? OR (a.path = ? AND a.id > ?))))";
+    }
     if (!textExpression.empty()) {
         sql += R"SQL(
             AND (
@@ -866,11 +923,16 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
 
     if (!extension.empty()) bound = bindText(extension);
     if (bound && !query.rootUtf8.empty()) bound = bindText(query.rootUtf8);
+    if (bound && !query.category.empty()) bound = bindText(query.category);
     if (bound && query.minRating > 0) bound = bindInt(query.minRating);
     if (bound && query.minSizeBytes > 0) bound = bindInt64(query.minSizeBytes);
     if (bound && query.maxSizeBytes > 0) bound = bindInt64(query.maxSizeBytes);
     if (bound && query.modifiedAfterNs > 0) bound = bindInt64(query.modifiedAfterNs);
     if (bound && query.modifiedBeforeNs > 0) bound = bindInt64(query.modifiedBeforeNs);
+    if (bound && query.afterId > 0) {
+        bound = bindText(query.afterName) && bindText(query.afterName) &&
+                bindText(query.afterPath) && bindText(query.afterPath) && bindInt64(query.afterId);
+    }
     if (bound && !textExpression.empty()) {
         bound = bindText(textExpression) && bindText(textExpression);
         if (bound && query.includeOcr) bound = bindText(textExpression);
