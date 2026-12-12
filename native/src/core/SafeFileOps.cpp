@@ -185,7 +185,8 @@ FileOperationResult SafeFileOps::copyVerified(
     }
     const auto sourceStatusBeforeCommit = std::filesystem::symlink_status(source, error);
     if (error || std::filesystem::is_symlink(sourceStatusBeforeCommit) ||
-        isReparsePoint(source) || !std::filesystem::is_regular_file(sourceStatusBeforeCommit) ||
+        isReparsePoint(source) || containsReparsePoint(source.parent_path()) ||
+        !std::filesystem::is_regular_file(sourceStatusBeforeCommit) ||
         sourceSizeBeforeCommit != sourceSizeBefore ||
         sourceMtimeBeforeCommit != sourceMtimeBefore) {
         cleanupTemporary();

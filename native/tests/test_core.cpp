@@ -680,7 +680,7 @@ void NativeCoreTests::verifiedCopyConcurrentWritersNeverOverwrite() {
         [](const FileOperationResult& result) { return result.ok; });
     QCOMPARE(successes, 1);
 
-    QFile copied(QString::fromStdWString(destination.native()));
+    QFile copied(QString::fromStdWString(destination.wstring()));
     QVERIFY(copied.open(QIODevice::ReadOnly));
     const QByteArray actual = copied.readAll();
     const bool matchesWinner = std::any_of(payloads.begin(), payloads.end(),

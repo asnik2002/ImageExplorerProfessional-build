@@ -228,13 +228,19 @@ jobs:
           if (!$qtTotals.Success) { throw 'QtTest summary is missing from the captured report.' }
           $qtPassed = [int]$qtTotals.Groups[1].Value
           $qtFailed = [int]$qtTotals.Groups[2].Value
-          if ($qtFailed -ne 0) { throw "QtTest reports $qtFailed failed tests." }
+          $qtSkipped = [int]$qtTotals.Groups[3].Value
+          if ($qtFailed -ne 0 -or $qtSkipped -ne 0) {
+            throw "QtTest gate failed: $qtFailed failed, $qtSkipped skipped."
+          }
 
           $ctestDocument = [xml](Get-Content 'build/native/ctest-results.xml' -Raw)
           $ctestCases = @($ctestDocument.SelectNodes('//testcase'))
           $ctestFailures = @($ctestDocument.SelectNodes('//testcase/failure')).Count + @($ctestDocument.SelectNodes('//testcase/error')).Count
+          $ctestSkipped = @($ctestDocument.SelectNodes('//testcase/skipped')).Count
           $ctestNames = @($ctestCases | ForEach-Object { $_.GetAttribute('name') })
-          if ($ctestFailures -ne 0 -or $ctestCases.Count -lt 2) { throw 'CTest did not report a clean native suite and 100k catalogue benchmark.' }
+          if ($ctestFailures -ne 0 -or $ctestSkipped -ne 0 -or $ctestCases.Count -lt 2) {
+            throw "CTest gate failed: $ctestFailures failed, $ctestSkipped skipped, $($ctestCases.Count) test cases."
+          }
           if ($ctestNames -notcontains 'iep_catalog_100k') { throw 'The 100k catalogue benchmark is missing from CTest results.' }
 
           $exeSize = (Get-Item $exe).Length
@@ -257,7 +263,9 @@ jobs:
             sourceCommit = '${{ github.sha }}'
             nativeTests = 'PASS'
             nativeTestPassedCount = $qtPassed
+            nativeTestSkippedCount = $qtSkipped
             ctestTestCaseCount = $ctestCases.Count
+            ctestSkippedCount = $ctestSkipped
             catalogBenchmark = 'PASS'
             exeSmokeTest = 'PASS'
             ocrEngineSmokeTest = 'PASS'
@@ -278,8 +286,10 @@ jobs:
             tests = [ordered]@{
               qtTestPassed = $qtPassed
               qtTestFailed = $qtFailed
+              qtTestSkipped = $qtSkipped
               ctestTestCases = $ctestCases.Count
               ctestFailures = $ctestFailures
+              ctestSkipped = $ctestSkipped
               catalog100kBenchmark = 'PASS'
               ocrEngine = 'PASS'
               ocrLanguages = @('eng', 'rus')
