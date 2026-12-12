@@ -625,8 +625,17 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
 
     auto* searchForm = new QFormLayout;
     albumCategoryCombo_ = new QComboBox(searchTab);
-    albumCategoryCombo_->addItems({tr("Все категории"), tr("Фотографии"), tr("Документы"), tr("Чертежи"), tr("Счета"), tr("Другое")});
+    albumCategoryCombo_->setObjectName(QStringLiteral("IEPAlbumCategoryFilter"));
+    albumCategoryCombo_->addItem(tr("Все категории"), QString());
+    albumCategoryCombo_->addItem(tr("Фотографии"), QStringLiteral("photo"));
+    albumCategoryCombo_->addItem(tr("Документы"), QStringLiteral("document"));
+    albumCategoryCombo_->addItem(tr("Чертежи"), QStringLiteral("drawing"));
+    albumCategoryCombo_->addItem(tr("Счета"), QStringLiteral("invoice"));
+    albumCategoryCombo_->addItem(tr("Другое"), QStringLiteral("other"));
     searchForm->addRow(tr("Категория"), albumCategoryCombo_);
+    albumFavoritesOnlyCheck_ = new QCheckBox(tr("Только избранное"), searchTab);
+    albumFavoritesOnlyCheck_->setObjectName(QStringLiteral("IEPAlbumFavoritesOnly"));
+    searchForm->addRow(QString(), albumFavoritesOnlyCheck_);
     albumFormatCombo_ = new QComboBox(searchTab);
     albumFormatCombo_->addItem(tr("Все форматы"), QString());
     for (const QString& ext : {QStringLiteral("JPG"), QStringLiteral("PNG"), QStringLiteral("WEBP"),
@@ -678,11 +687,12 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
         showPlaceholderDialog(tr("Похожие на текущее фото"), tr("Параметры поиска похожих изображений доступны в этой UI-сборке."));
     });
     connect(albumAssignCategoryButton_, &QPushButton::clicked, this, [this]() {
-        showPlaceholderDialog(tr("Категория изображения"), tr("Назначение категорий будет подключено вместе с модулем альбомов."));
+        editCurrentAnnotation();
     });
     connect(albumResetSearchButton_, &QPushButton::clicked, this, [this]() {
         albumSearchInput_->clear();
         albumCategoryCombo_->setCurrentIndex(0);
+        if (albumFavoritesOnlyCheck_) albumFavoritesOnlyCheck_->setChecked(false);
         albumFormatCombo_->setCurrentIndex(0);
         albumRatingCombo_->setCurrentIndex(0);
         albumScopeCombo_->setCurrentIndex(0);
