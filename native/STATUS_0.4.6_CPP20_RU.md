@@ -230,3 +230,8 @@ Run #186 на коммите 9d5ede2 завершился успешно: QtTest
 ## Run #190 — UI test finding and correction
 
 Run #190 failed one UI integration assertion: the second selected image was not copied. Root cause: selected rows with expectedMtime <= 0 were discarded. Zero is a valid "unknown timestamp" sentinel and must not silently remove a selected asset. The copy path now includes all selected indexed assets, compares mtime only when a nonzero baseline exists, and still requires SafeFileOps in-copy source stability and SHA-256 verification. Partial-copy summaries now include the first failure reason. The UI test explicitly sets the second asset's mtime baseline to zero and includes the status-bar message in its failure diagnostic. Re-run required; no PASS is claimed yet.
+
+
+## UI comparison geometry calibration
+
+Run #186's 87.29% exact-pixel result compared the empty-library shell. Visual inspection showed the C++ bottom thumbnails dock started at y=570 while the 0.4.5 reference started at y=548. The comparator also used stale region rectangles and incorrectly included the right dock in the thumbnail region. Corrected the reference geometry to main bottom y=538, thumbnail top y=548, right properties width 136px, and separated the right dock from the thumbnail region. C++ UI snapshot mode now clears saved window state and applies the measured 220px thumbnail dock / 120px properties width after resizing to 1280x800. The next UI comparison must be reviewed visually; this does not yet constitute populated-state parity.

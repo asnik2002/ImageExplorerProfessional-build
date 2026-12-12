@@ -7,6 +7,8 @@
 #include <QFont>
 #include <QFontDatabase>
 #include <QMessageBox>
+#include <QDockWidget>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QImage>
 #include <QTimer>
@@ -91,6 +93,14 @@ int main(int argc, char* argv[]) {
     const std::filesystem::path databasePath =
         std::filesystem::path(QDir(dataDir).filePath(QStringLiteral("iep.sqlite3")).toStdWString());
 
+    if (uiSnapshot) {
+        QSettings snapshotSettings;
+        snapshotSettings.remove(QStringLiteral("window_state"));
+        snapshotSettings.remove(QStringLiteral("window_geometry"));
+        snapshotSettings.remove(QStringLiteral("thumbnail_dock_area"));
+        snapshotSettings.sync();
+    }
+
     try {
         auto ocrEngine = std::make_shared<iep::core::OcrEngine>();
         if (smokeTest) {
@@ -143,6 +153,10 @@ int main(int argc, char* argv[]) {
         if (uiSnapshot) {
             // Capture at the common hosted-runner viewport used by both implementations.
             window.resize(1280, 800);
+            if (auto* thumbnails = window.findChild<QDockWidget*>(QStringLiteral("IEPThumbDock")))
+                window.resizeDocks({thumbnails}, {220}, Qt::Vertical);
+            if (auto* properties = window.findChild<QDockWidget*>(QStringLiteral("IEPInfoDock")))
+                window.resizeDocks({properties}, {120}, Qt::Horizontal);
         }
         window.show();
         if (startupBenchmark) {

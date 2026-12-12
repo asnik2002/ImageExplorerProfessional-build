@@ -139,23 +139,23 @@ int main(int argc, char* argv[]) {
     const int width = reference.width();
     const int height = reference.height();
 
-    // These boundaries follow the measured 0.4.5 layout at the common
-    // 1280x800 CI viewport: 230 px library, 140 px properties, 98 px
-    // top controls, 231 px thumbnail dock and 33 px status bar.
+    // Measured 0.4.5 geometry at the common 1280x800 CI viewport:
+    // main bottom y=538, thumbnails start y=548, properties x=1144..1279.
+    // The right dock spans the full work area and is excluded from thumbnails.
     const int topHeight = std::min(98, height);
-    const int statusTop = std::max(0, height - 33);
-    const int thumbnailTop = std::max(topHeight, height - 264);
-    const int mainBottom = std::max(topHeight, thumbnailTop - 13);
+    const int statusTop = std::max(topHeight, height - 33);
+    const int thumbnailTop = std::max(topHeight, height - 252);
+    const int mainBottom = std::max(topHeight, thumbnailTop - 10);
     const int mainHeight = std::max(0, mainBottom - topHeight);
     const int leftWidth = std::min(230, width);
-    const int rightWidth = std::min(140, std::max(0, width - leftWidth));
+    const int rightWidth = std::min(136, std::max(0, width - leftWidth));
     const int previewWidth = std::max(0, width - leftWidth - rightWidth);
     const std::array<std::pair<QString, QRect>, 6> regions{{
         {QStringLiteral("top_toolbar"), QRect(0, 0, width, topHeight)},
         {QStringLiteral("left_library"), QRect(0, topHeight, leftWidth, mainHeight)},
         {QStringLiteral("preview"), QRect(leftWidth, topHeight, previewWidth, mainHeight)},
-        {QStringLiteral("right_properties"), QRect(leftWidth + previewWidth, topHeight, rightWidth, mainHeight)},
-        {QStringLiteral("thumbnails"), QRect(0, thumbnailTop, width, std::max(0, statusTop - thumbnailTop))},
+        {QStringLiteral("right_properties"), QRect(leftWidth + previewWidth, topHeight, rightWidth, std::max(0, statusTop - topHeight))},
+        {QStringLiteral("thumbnails"), QRect(0, thumbnailTop, std::max(0, width - rightWidth), std::max(0, statusTop - thumbnailTop))},
         {QStringLiteral("status"), QRect(0, statusTop, width, std::max(0, height - statusTop))}
     }};
 
@@ -176,6 +176,15 @@ int main(int argc, char* argv[]) {
         regionArray.append(region);
     }
     root.insert(QStringLiteral("regions"), regionArray);
+    QJsonObject referenceGeometry;
+    referenceGeometry.insert(QStringLiteral("topHeight"), topHeight);
+    referenceGeometry.insert(QStringLiteral("mainBottom"), mainBottom);
+    referenceGeometry.insert(QStringLiteral("thumbnailTop"), thumbnailTop);
+    referenceGeometry.insert(QStringLiteral("statusTop"), statusTop);
+    referenceGeometry.insert(QStringLiteral("libraryWidth"), leftWidth);
+    referenceGeometry.insert(QStringLiteral("propertiesWidth"), rightWidth);
+    referenceGeometry.insert(QStringLiteral("previewWidth"), previewWidth);
+    root.insert(QStringLiteral("referenceGeometry"), referenceGeometry);
 
     QFile report(arguments.at(3));
     if (!report.open(QIODevice::WriteOnly | QIODevice::Truncate)) {

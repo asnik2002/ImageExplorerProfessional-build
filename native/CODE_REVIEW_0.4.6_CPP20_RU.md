@@ -159,3 +159,8 @@ UI regression расширен двумя разными исходниками,
 ## Review correction — unknown mtime in batch copy
 
 Run #190 exposed a correctness issue in the new multi-select copy path: selected rows with mtime baseline 0 were excluded before copy. Treat 0 as "unknown", not "invalid"; include the row, require the source to be readable, and let SafeFileOps validate stability and SHA-256 during copy. Compare timestamps only when the catalogue has a nonzero baseline. The UI test now exercises this sentinel and includes the current status message in its failure diagnostic. Pending full CI rerun.
+
+
+## UI comparison review — dock geometry
+
+The first C++20 screenshot was visually close but the bottom thumbnail dock began 22px too low. The old comparator's hard-coded regions were also inaccurate: thumbnails included the right properties dock, and right-properties metrics covered only the upper main area. The comparator now uses measured 0.4.5 coordinates (98px top chrome, main bottom 538px, thumbnails top 548px, 136px right dock) and emits the reference geometry in JSON. Screenshot mode clears persisted dock state and applies deterministic target sizes after the 1280x800 resize. Still only empty-state comparison; populated preview/metadata scenario remains future work.

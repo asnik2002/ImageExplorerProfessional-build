@@ -106,7 +106,7 @@ void MainWindow::buildUi() {
     const int screenWidth = QGuiApplication::primaryScreen()
         ? QGuiApplication::primaryScreen()->geometry().width() : 1280;
     const int desiredLibraryWidth = screenWidth >= 1500 ? 232 : 220;
-    const int desiredPropertiesWidth = screenWidth >= 1500 ? 127 : 122;
+    const int desiredPropertiesWidth = screenWidth >= 1500 ? 127 : 120;
     setWindowTitle(tr("Image Explorer Professional — 0.4.5 Ultimate"));
     setMinimumSize(1280, 800);
     resize(1700, 1050);
@@ -418,6 +418,11 @@ void MainWindow::buildUi() {
     updateThumbPositionButton();
     // Keep the original properties-dock target; the dock's own minimum size
     // and platform style determine its final visible width.
+    if (savedState.isEmpty() && thumbnailsDock_ &&
+        dockWidgetArea(thumbnailsDock_) == Qt::BottomDockWidgetArea) {
+        // The Python 0.4.5 reference uses a 220px bottom thumbnail dock at 1280x800.
+        resizeDocks({thumbnailsDock_}, {220}, Qt::Vertical);
+    }
     if (infoDock_) resizeDocks({infoDock_}, {desiredPropertiesWidth}, Qt::Horizontal);
     applyThumbnailSettings();
     applyTheme(savedTheme);
