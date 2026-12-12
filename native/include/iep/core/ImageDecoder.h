@@ -7,6 +7,12 @@
 #include <QStringList>
 
 namespace iep::core {
+struct CodecCapability {
+    QString format;
+    bool readable{false};
+    bool writable{false};
+    QString sampleResult;
+};
 struct ImageInfo {
     bool ok{false};
     int width{0};
@@ -32,6 +38,7 @@ public:
     );
     [[nodiscard]] static QString toQString(const std::filesystem::path& path);
     [[nodiscard]] static QStringList supportedFormats();
+    [[nodiscard]] static QList<CodecCapability> codecCapabilities(bool testSample);
     // Key changes when the canonical path, file size or last-write timestamp changes.
     [[nodiscard]] static std::string cacheKey(const std::filesystem::path& path);
 };

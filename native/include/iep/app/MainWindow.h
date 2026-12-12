@@ -93,6 +93,7 @@ private:
     void updateStatus(const iep::core::ScanSummary& summary);
     void showJournal();
     void showPlaceholderDialog(const QString& title, const QString& description);
+    void showCodecRegistry(bool runSamples);
     void showSettingsDialog();
     void showHelpDialog();
     void showFullscreenPreview();

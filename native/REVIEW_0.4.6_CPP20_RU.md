@@ -99,3 +99,11 @@ This is an automated CI/code-path review, not a substitute for interactive Windo
 - Header probing does not guarantee full-file integrity for every codec; P0-04 requires a broader decode corpus and decoder isolation.
 - The UI model still retains fetched records; the 100k benchmark verifies page access, not a strict process RSS budget. The thumbnail queue is bounded, but memory/RSS and real-folder UI latency still require dedicated profiling.
 - Physical interactive acceptance on a Windows 11 workstation remains necessary after CI.
+
+## 12 декабря — реестр кодеков, предпросмотр и журнал
+
+Проверен дифф относительно 7c61b4d. В строке 889 MainWindow.cpp MSVC C2280 возникала при передаче QByteArray как QString. Диагностика хранит ID изображения и описание ошибки JSON. Отмена фонового превью при сбросе выбора инвалидирует идентификатор запроса. Просмотр использует совместное неизменяемое хранилище QImage. Масштабирование ограничено размерами оригинала и учитывает поворот EXIF при расчёте границ.
+
+Обе команды форматов открывают реестр Qt. Проба кодирует и открывает собственный образец 16×16 в памяти. Строки для односторонних кодеков показывают отсутствие пробы. Для PNG проверяется результат round-trip в QtTest, для JPEG и PNG — сохранение размеров маленького оригинала.
+
+Фильтр журнала применяется к записям RAM. Проверены обработчики ввода и очистки. Проверка сборки, запуска EXE и артефактов передана существующему Windows workflow.

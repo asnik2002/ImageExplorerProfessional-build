@@ -1,5 +1,7 @@
 #include "iep/core/ImageDecoder.h"
+#include <QBuffer>
 #include <QImageReader>
+#include <QImageWriter>
 #include <QImageIOHandler>
 
 #include <algorithm>
@@ -41,6 +43,43 @@ QStringList ImageDecoder::supportedFormats() {
     return formats;
 }
 
+QList<CodecCapability> ImageDecoder::codecCapabilities(bool testSample) {
+    const QStringList readers = supportedFormats();
+    QStringList writers;
+    for (const auto& format : QImageWriter::supportedImageFormats())
+        writers.append(QString::fromLatin1(format).toLower());
+    QStringList formats = readers + writers;
+    formats.removeDuplicates();
+    formats.sort();
+
+    QImage sample(16, 16, QImage::Format_RGB32);
+    sample.fill(Qt::darkBlue);
+    QList<CodecCapability> capabilities;
+    for (const auto& format : formats) {
+        CodecCapability row{format, readers.contains(format), writers.contains(format), {}};
+        if (testSample && row.writable && row.readable) {
+            QByteArray encoded;
+            QBuffer output(&encoded);
+            output.open(QIODevice::WriteOnly);
+            QImageWriter writer(&output, format.toLatin1());
+            if (!writer.write(sample)) {
+                row.sampleResult = writer.errorString();
+            } else {
+                output.close();
+                QBuffer input(&encoded);
+                input.open(QIODevice::ReadOnly);
+                QImageReader reader(&input, format.toLatin1());
+                const QImage decoded = reader.read();
+                row.sampleResult = decoded.isNull() ? reader.errorString()
+                    : decoded.size() == sample.size() ? QStringLiteral("PASS")
+                    : QStringLiteral("Size mismatch");
+            }
+        }
+        capabilities.append(row);
+    }
+    return capabilities;
+}
+
 std::string ImageDecoder::cacheKey(const std::filesystem::path& path) {
     std::error_code error;
     auto normalized = std::filesystem::weakly_canonical(path, error);
@@ -66,6 +105,7 @@ std::string ImageDecoder::cacheKey(const std::filesystem::path& path) {
 }
 
 ImageInfo ImageDecoder::probe(const std::filesystem::path& path) {
+    enforceDecoderAllocationLimit();
     ImageInfo info;
     QImageReader reader(toQString(path));
     reader.setDecideFormatFromContent(true);
@@ -123,7 +163,14 @@ PreviewResult ImageDecoder::decodePreview(const std::filesystem::path& path, con
     const auto originalPixels = static_cast<std::uint64_t>(original.width()) *
                                 static_cast<std::uint64_t>(original.height());
     QSize target = original;
-    target.scale(maximumSize, Qt::KeepAspectRatio);
+    // Qt applies EXIF orientation after codec scaling. Express the display
+    // bounds in encoded coordinates before asking the reader to downsample.
+    const bool swapsAxes = reader.transformation().testFlag(QImageIOHandler::TransformationRotate90);
+    const QSize encodedBounds = swapsAxes ? maximumSize.transposed() : maximumSize;
+    if (target.width() > encodedBounds.width() || target.height() > encodedBounds.height()) {
+        target.scale(encodedBounds, Qt::KeepAspectRatio);
+        target = target.expandedTo(QSize(1, 1));
+    }
     const bool needsScaling = target.isValid() && target != original;
     const bool canScaleBeforeDecode = reader.supportsOption(QImageIOHandler::ScaledSize);
 

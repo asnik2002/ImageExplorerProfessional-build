@@ -29,7 +29,7 @@ void PreviewCanvas::setMessage(const QString& message) {
 }
 
 void PreviewCanvas::setImage(const QImage& image) {
-    image_ = image.isNull() ? QImage() : image.copy();
+    image_ = image;  // QImage shares immutable pixel storage until a writer detaches.
     message_ = tr("Предварительный просмотр недоступен");
     offset_ = QPoint();
     zoom_ = 100;

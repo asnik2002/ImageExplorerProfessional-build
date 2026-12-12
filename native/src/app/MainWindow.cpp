@@ -712,6 +712,9 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
 }
 
 void MainWindow::loadLibrary() {
+    if (activePreviewCancel_) activePreviewCancel_->store(true, std::memory_order_relaxed);
+    ++previewRequestId_;
+    currentPreview_ = QImage();
     currentAssetPath_.clear();
     currentAssetId_ = 0;
     currentAssetMtimeNs_ = 0;
@@ -734,6 +737,9 @@ void MainWindow::loadLibrary() {
 void MainWindow::showSelectedPreview() {
     const QModelIndex current = assetList_->currentIndex();
     if (!current.isValid()) {
+        if (activePreviewCancel_) activePreviewCancel_->store(true, std::memory_order_relaxed);
+        ++previewRequestId_;
+        currentPreview_ = QImage();
         currentAssetPath_.clear();
         currentAssetId_ = 0;
         currentAssetMtimeNs_ = 0;
@@ -887,7 +893,7 @@ void MainWindow::assignCurrentCategory() {
     if (parseError.error != QJsonParseError::NoError || !document.isArray()) {
         statusBar()->showMessage(tr("Список тегов повреждён. Аннотации не изменены."), 10000);
         journal_->log(QStringLiteral("album.category.invalid_tags"),
-                      QString::fromUtf8(sourceTags.constData(), sourceTags.size()),
+                      QStringLiteral("asset=%1 parse=%2").arg(currentAssetId_).arg(parseError.errorString()),
                       iep::core::SessionLogLevel::Error);
         return;
     }
@@ -917,6 +923,7 @@ void MainWindow::assignCurrentCategory() {
 }
 
 void MainWindow::showImage(const std::filesystem::path& path) {
+    currentPreview_ = QImage();
     if (ocrText_) ocrText_->clear();
     if (activePreviewCancel_) activePreviewCancel_->store(true, std::memory_order_relaxed);
     const auto cancel = std::make_shared<std::atomic_bool>(false);
@@ -1022,10 +1029,19 @@ void MainWindow::showJournal() {
     dialog.setWindowTitle(tr("Журнал текущего сеанса"));
     dialog.resize(900, 560);
     auto* layout = new QVBoxLayout(&dialog);
+    auto* filter = new QLineEdit(&dialog);
+    filter->setPlaceholderText(tr("Поиск по времени, событию или сообщению"));
+    filter->setClearButtonEnabled(true);
+    layout->addWidget(filter);
     auto* output = new QPlainTextEdit(&dialog);
     output->setReadOnly(true);
     output->setLineWrapMode(QPlainTextEdit::NoWrap);
-    output->setPlainText(journal_->formattedEntries().join(QStringLiteral("\n")));
+    const auto refresh = [this, output, filter]() {
+        const auto rows = journal_->formattedEntries();
+        output->setPlainText(rows.filter(filter->text(), Qt::CaseInsensitive).join(QChar(u'\n')));
+    };
+    connect(filter, &QLineEdit::textChanged, &dialog, refresh);
+    refresh();
     layout->addWidget(output, 1);
 
     auto* buttons = new QHBoxLayout;
@@ -1035,11 +1051,10 @@ void MainWindow::showJournal() {
     buttons->addStretch();
     buttons->addWidget(closeButton);
     layout->addLayout(buttons);
-    connect(clearButton, &QPushButton::clicked, &dialog, [this, output]() {
+    connect(clearButton, &QPushButton::clicked, &dialog, [this, refresh]() {
         journal_->clear();
-        output->clear();
         journal_->log(QStringLiteral("journal.cleared"));
-        output->setPlainText(journal_->formattedEntries().join(QStringLiteral("\n")));
+        refresh();
     });
     connect(closeButton, &QPushButton::clicked, &dialog, &QDialog::accept);
     dialog.exec();

@@ -146,6 +146,20 @@ void NativeCoreTests::imageProbeAndPreview() {
     QVERIFY2(preview.ok(), qPrintable(preview.error));
     QCOMPARE(preview.image.size(), QSize(100, 56));
 
+    // A preview request provides an upper bound, including when the decoder
+    // offers native scaling. Small originals must retain their pixel size.
+    const auto largeViewport = ImageDecoder::decodePreview(
+        std::filesystem::path(imagePath.toStdWString()), QSize(2400, 1600));
+    QVERIFY2(largeViewport.ok(), qPrintable(largeViewport.error));
+    QCOMPARE(largeViewport.image.size(), source.size());
+
+    const QString jpegPath = temporary.filePath(QStringLiteral("small.jpg"));
+    QVERIFY(source.save(jpegPath, "JPEG"));
+    const auto jpeg = ImageDecoder::decodePreview(
+        std::filesystem::path(jpegPath.toStdWString()), QSize(2400, 1600));
+    QVERIFY2(jpeg.ok(), qPrintable(jpeg.error));
+    QCOMPARE(jpeg.image.size(), source.size());
+
     const auto invalidBounds = ImageDecoder::decodePreview(
         std::filesystem::path(imagePath.toStdWString()), QSize(0, 100));
     QVERIFY(!invalidBounds.ok());
@@ -153,6 +167,13 @@ void NativeCoreTests::imageProbeAndPreview() {
 }
 
 void NativeCoreTests::decoderRegistryListsInstalledFormats() {
+    const auto rows = ImageDecoder::codecCapabilities(true);
+    const auto png = std::find_if(rows.begin(), rows.end(), [](const auto& row) {
+        return row.format == QStringLiteral("png");
+    });
+    QVERIFY(png != rows.end());
+    QVERIFY(png->readable && png->writable);
+    QCOMPARE(png->sampleResult, QStringLiteral("PASS"));
     const QStringList formats = ImageDecoder::supportedFormats();
     for (const QString& required : {
              QStringLiteral("png"), QStringLiteral("jpeg"),

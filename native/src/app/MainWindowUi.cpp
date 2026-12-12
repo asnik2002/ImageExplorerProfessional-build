@@ -953,7 +953,7 @@ void MainWindow::buildMenus() {
     addMenuAction(toolsMenu_, tr("Сравнить выбранные изображения"), this,
         [this]() { showPlaceholderDialog(tr("Сравнение изображений"), tr("Рабочая область сравнения версии 0.4.5.")); });
     addMenuAction(toolsMenu_, tr("Реестр графических форматов"), this,
-        [this]() { showPlaceholderDialog(tr("Реестр графических форматов"), tr("Каталог форматов, декодеров и возможностей кодирования.")); });
+        [this]() { showCodecRegistry(false); });
     addMenuAction(toolsMenu_, tr("Распознавание содержимого…"), this,
         [this]() { recognitionDock_->show(); if (currentAssetId_ > 0) recognizeSelected(); });
     addMenuAction(toolsMenu_, tr("Голосовое управление…"), this,
@@ -968,7 +968,7 @@ void MainWindow::buildMenus() {
         [this]() { slideshowButton_->setText(tr("▶")); statusBar()->showMessage(tr("Автопросмотр остановлен."), 5000); });
     addMenuAction(toolsMenu_, tr("Журнал действий сеанса…"), this, [this]() { showJournal(); });
     addMenuAction(toolsMenu_, tr("Проверить графические форматы…"), this,
-        [this]() { showPlaceholderDialog(tr("Проверка графических форматов"), tr("Диагностика доступных графических декодеров и кодировщиков.")); });
+        [this]() { showCodecRegistry(true); });
     addMenuAction(toolsMenu_, tr("Хронологическая лента"), this,
         [this]() { showPlaceholderDialog(tr("Хронологическая лента"), tr("Просмотр изображений по временной шкале.")); });
     toolsMenu_->addSeparator();
@@ -1345,6 +1345,29 @@ void MainWindow::showHelpDialog() {
     dialog.exec();
 }
 
+void MainWindow::showCodecRegistry(bool runSamples) {
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Графические форматы этой сборки"));
+    dialog.resize(680, 540);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* table = new QTreeWidget(&dialog);
+    table->setRootIsDecorated(false);
+    table->setHeaderLabels({tr("Формат"), tr("Чтение"), tr("Запись"), tr("Образец 16 × 16")});
+    const auto capabilities = iep::core::ImageDecoder::codecCapabilities(runSamples);
+    for (const auto& row : capabilities) {
+        new QTreeWidgetItem(table, {row.format, row.readable ? tr("Да") : tr("—"),
+            row.writable ? tr("Да") : tr("—"),
+            row.sampleResult.isEmpty() ? tr("Без проверки") : row.sampleResult});
+    }
+    layout->addWidget(table);
+    auto* close = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    connect(close, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(close);
+    journal_->log(runSamples ? QStringLiteral("formats.sample") : QStringLiteral("formats.list"),
+                  QString::number(capabilities.size()));
+    dialog.exec();
+}
+
 void MainWindow::showFullscreenPreview() {
     if (currentPreview_.isNull() || currentAssetPath_.empty()) {
         statusBar()->showMessage(tr("Сначала выберите изображение для полноэкранного просмотра."), 5000);
@@ -1506,8 +1529,8 @@ void MainWindow::updatePropertiesPanel() {
         }
     }
     if (!currentPreview_.isNull()) {
-        addProperty(tr("Разрешение"), QStringLiteral("%1 × %2 px").arg(currentPreview_.width()).arg(currentPreview_.height()));
-        addProperty(tr("Пикселей"), QString::number(static_cast<qint64>(currentPreview_.width()) * currentPreview_.height()));
+        addProperty(tr("Размер предпросмотра"), QStringLiteral("%1 × %2 px").arg(currentPreview_.width()).arg(currentPreview_.height()));
+        addProperty(tr("Пикселей в предпросмотре"), QString::number(static_cast<qint64>(currentPreview_.width()) * currentPreview_.height()));
     }
     auto* metadata = new QTreeWidgetItem(metadataTree_, QStringList{tr("EXIF"), tr("Временная заглушка — чтение метаданных будет перенесено.")});
     metadata->setExpanded(true);
