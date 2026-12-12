@@ -35,3 +35,8 @@ Target: Windows x64 / MSVC 2022 / Qt 6.12.1 / C++20.
 - Disk-full and real power-loss recovery still require dedicated runner/VM tests; current deterministic hooks cover operation boundaries and partial writes, not physical media failure.
 - The existing album move workflow updates SQLite before source deletion. If the final handle-based move check fails, both files are preserved; manual reconciliation of the catalog may still be needed. This is explicitly not treated as a successful move.
 - Do not merge the candidate branch or publish an installer until CI is green and the generated acceptance report has been inspected.
+
+
+## Build-definition consistency
+
+IEP_ENABLE_TEST_HOOKS is propagated PUBLIC from iep_core only when IEP_BUILD_TESTS=ON. This keeps the conditional SafeFileOps test declarations identical in the application, core library and test translation units, avoiding an ODR mismatch. Production configurations with tests disabled do not define the macro.
