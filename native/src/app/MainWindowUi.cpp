@@ -452,6 +452,17 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
         rootsTree_->addTopLevelItem(item);
     }
     rootsTree_->setCurrentItem(allImages);
+    const QString lastRoot = settings_.value(QStringLiteral("last_root")).toString();
+    if (!lastRoot.isEmpty()) {
+        for (int i = 1; i < rootsTree_->topLevelItemCount(); ++i) {
+            auto* item = rootsTree_->topLevelItem(i);
+            if (item->data(0, Qt::UserRole).toString() == lastRoot) {
+                rootsTree_->setCurrentItem(item);
+                currentRoot_ = lastRoot;
+                break;
+            }
+        }
+    }
     libraryLayout->addWidget(rootsTree_, 1);
 
     auto* addFolderButton = new QPushButton(tr("＋ Добавить папку"), libraryPanel);
