@@ -160,7 +160,7 @@ void MainWindow::buildUi() {
     mainToolbar_->addSeparator();
     searchEdit_ = new QLineEdit(mainToolbar_);
     searchEdit_->setObjectName(QStringLiteral("IEPLibrarySearch"));
-    searchEdit_->setPlaceholderText(tr("Поиск по библиотеке… Например: найди чеки за март"));
+    searchEdit_->setPlaceholderText(tr("Поиск… fav:1 rating:4+ tag:invoice album:2026 ext:png ocr:1"));
     searchEdit_->setToolTip(tr("Поиск по имени, пути, метаданным и ранее распознанному тексту. Поддерживаются фильтры fav:1, rating:4+, tag:invoice, album:2026, ext:png и ocr:1."));
     searchEdit_->setClearButtonEnabled(true);
     searchEdit_->setMaximumWidth(330);
@@ -465,17 +465,39 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
     }
     libraryLayout->addWidget(rootsTree_, 1);
 
-    auto* addFolderButton = new QPushButton(tr("＋ Добавить папку"), libraryPanel);
+    auto* rootButtons = new QHBoxLayout;
+    rootButtons->setSpacing(4);
+    auto* addFolderButton = new QPushButton(tr("Добавить папку"), libraryPanel);
     addFolderButton->setObjectName(QStringLiteral("IEPAddLibraryFolder"));
     addFolderButton->setToolTip(tr("Добавить каталог изображений в библиотеку."));
+    auto* removeFolderButton = new QPushButton(tr("Убрать папку"), libraryPanel);
+    removeFolderButton->setObjectName(QStringLiteral("IEPRemoveLibraryFolder"));
+    removeFolderButton->setToolTip(tr("Убрать выбранную папку из списка библиотек. Файлы на диске не удаляются."));
+    removeFolderButton->setEnabled(false);
+    rootButtons->addWidget(addFolderButton);
+    rootButtons->addWidget(removeFolderButton);
+    libraryLayout->addLayout(rootButtons);
     connect(addFolderButton, &QPushButton::clicked, this, [this]() { chooseFolderAndScan(); });
-    libraryLayout->addWidget(addFolderButton);
-    connect(rootsTree_, &QTreeWidget::itemSelectionChanged, this, [this]() {
+    connect(removeFolderButton, &QPushButton::clicked, this, [this]() {
+        auto* item = rootsTree_ ? rootsTree_->currentItem() : nullptr;
+        if (!item) return;
+        const QString root = item->data(0, Qt::UserRole).toString();
+        if (root.isEmpty()) return;
+        QStringList roots = settings_.value(QStringLiteral("library_roots")).toStringList();
+        roots.removeAll(root);
+        settings_.setValue(QStringLiteral("library_roots"), roots);
+        if (currentRoot_ == root) currentRoot_.clear();
+        delete item;
+        if (rootsTree_->topLevelItemCount() > 0) rootsTree_->setCurrentItem(rootsTree_->topLevelItem(0));
+        loadLibrary();
+    });
+    connect(rootsTree_, &QTreeWidget::itemSelectionChanged, this, [this, removeFolderButton]() {
         const auto* item = rootsTree_ ? rootsTree_->currentItem() : nullptr;
         if (!item) return;
         const QString root = item->data(0, Qt::UserRole).toString();
         currentRoot_ = root;
         settings_.setValue(QStringLiteral("last_root"), root);
+        removeFolderButton->setEnabled(!root.isEmpty());
     });
     connect(rootsTree_, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint& position) {
         auto* item = rootsTree_ ? rootsTree_->itemAt(position) : nullptr;
