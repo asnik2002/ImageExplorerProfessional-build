@@ -1,5 +1,6 @@
 #include <QCoreApplication>
 #include <QFile>
+#include <QFileInfo>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -115,6 +116,26 @@ int main(int argc, char* argv[]) {
 
     reference = reference.convertToFormat(QImage::Format_RGB32);
     candidate = candidate.convertToFormat(QImage::Format_RGB32);
+    QImage difference(reference.size(), QImage::Format_RGB32);
+    for (int y = 0; y < reference.height(); ++y) {
+        const auto* refLine = reinterpret_cast<const QRgb*>(reference.constScanLine(y));
+        const auto* candidateLine = reinterpret_cast<const QRgb*>(candidate.constScanLine(y));
+        auto* diffLine = reinterpret_cast<QRgb*>(difference.scanLine(y));
+        for (int x = 0; x < reference.width(); ++x) {
+            const QRgb a = refLine[x];
+            const QRgb b = candidateLine[x];
+            diffLine[x] = qRgb(
+                std::min(255, std::abs(qRed(a) - qRed(b)) * 4),
+                std::min(255, std::abs(qGreen(a) - qGreen(b)) * 4),
+                std::min(255, std::abs(qBlue(a) - qBlue(b)) * 4));
+        }
+    }
+    const QString diffPath = QFileInfo(arguments.at(3)).absolutePath() +
+                             QStringLiteral("/UI_COMPARISON_DIFF.png");
+    if (!difference.save(diffPath, "PNG")) {
+        QTextStream(stderr) << "Unable to write visual difference image.\\n";
+        return 6;
+    }
     const int width = reference.width();
     const int height = reference.height();
     const std::array<std::pair<QString, QRect>, 6> regions{{
@@ -132,6 +153,8 @@ int main(int argc, char* argv[]) {
     root.insert(QStringLiteral("width"), width);
     root.insert(QStringLiteral("height"), height);
     root.insert(QStringLiteral("method"), QStringLiteral("exact RGB pixels, mean absolute RGB error, global per-channel SSIM"));
+    root.insert(QStringLiteral("diffImage"), QStringLiteral("UI_COMPARISON_DIFF.png"));
+    root.insert(QStringLiteral("diffAmplification"), 4);
     root.insert(QStringLiteral("global"), toJson(compareRegion(reference, candidate, reference.rect())));
     QJsonArray regionArray;
     for (const auto& entry : regions) {
