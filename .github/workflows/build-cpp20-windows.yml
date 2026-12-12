@@ -301,6 +301,34 @@ jobs:
           Write-Host "Normal-mode startup median: $median ms; observed p95: $p95 ms"
           if ($p95 -gt 2500) { throw "Startup benchmark exceeded 2500 ms: observed p95 $p95 ms." }
 
+      - name: Capture 100k catalogue benchmark metrics
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
+          $benchmarkExe = (Resolve-Path 'build/native/iep_catalog_benchmark.exe').Path
+          $benchmarkLog = Join-Path $env:RUNNER_TEMP 'iep-catalog-benchmark.txt'
+          & $benchmarkExe -v1 *> $benchmarkLog
+          $benchmarkExit = $LASTEXITCODE
+          $benchmarkText = Get-Content $benchmarkLog -Raw
+          Write-Host $benchmarkText
+          if ($benchmarkExit -ne 0) { throw "100k catalogue benchmark returned exit code $benchmarkExit." }
+          $match = [regex]::Match($benchmarkText, 'IEP_CATALOG_BENCHMARK rows=(\d+) batch_size=(\d+) page_size=(\d+) pages=(\d+) insert_ms=(\d+) query_ms=(\d+) initial_model_rows=(\d+)')
+          if (!$match.Success) { throw '100k catalogue benchmark metrics were not emitted.' }
+          $benchmark = [ordered]@{
+            rows = [int]$match.Groups[1].Value
+            batchSize = [int]$match.Groups[2].Value
+            pageSize = [int]$match.Groups[3].Value
+            pages = [int]$match.Groups[4].Value
+            insertMs = [long]$match.Groups[5].Value
+            queryMs = [long]$match.Groups[6].Value
+            initialModelRows = [int]$match.Groups[7].Value
+            pagingStrategy = 'keyset by monotonically increasing asset id'
+            source = 'iep_catalog_benchmark.exe -v1'
+          }
+          if ($benchmark.rows -ne 100000 -or $benchmark.pages -ne 100) { throw '100k catalogue benchmark did not process all expected rows/pages.' }
+          $benchmark | ConvertTo-Json -Depth 4 | Set-Content 'dist/native/CATALOG_BENCHMARK.json' -Encoding utf8
+
       - name: Capture actual C++20 executable UI screenshot
         shell: pwsh
         run: |
@@ -453,6 +481,10 @@ jobs:
           $uiComparison = Get-Content 'dist/native/UI_COMPARISON_METRICS.json' -Raw | ConvertFrom-Json
           $uiGlobal = $uiComparison.global
           $startupBenchmark = Get-Content 'dist/native/STARTUP_BENCHMARK.json' -Raw | ConvertFrom-Json
+          $catalogBenchmark = Get-Content 'dist/native/CATALOG_BENCHMARK.json' -Raw | ConvertFrom-Json
+          if ($catalogBenchmark.rows -ne 100000 -or $catalogBenchmark.pages -ne 100) {
+            throw 'Catalogue benchmark report is missing or incomplete.'
+          }
           if ($startupBenchmark.result -ne 'PASS' -or $startupBenchmark.sampleCount -ne 20) {
             throw 'Normal-mode startup benchmark is missing or did not pass.'
           }
@@ -497,6 +529,11 @@ jobs:
             ctestTestCaseCount = $ctestCases.Count
             ctestSkippedCount = $ctestSkipped
             catalogBenchmark = 'PASS'
+            catalogBenchmarkMetrics = 'RECORDED'
+            catalogRows = $catalogBenchmark.rows
+            catalogInsertMs = $catalogBenchmark.insertMs
+            catalogQueryMs = $catalogBenchmark.queryMs
+            catalogInitialModelRows = $catalogBenchmark.initialModelRows
             exeSmokeTest = 'PASS'
             ocrEngineSmokeTest = 'PASS'
             uiLayoutTest = 'PASS'
@@ -541,6 +578,10 @@ jobs:
               ctestFailures = $ctestFailures
               ctestSkipped = $ctestSkipped
               catalog100kBenchmark = 'PASS'
+              catalogBenchmarkMetrics = 'RECORDED'
+              catalogInsertMs = $catalogBenchmark.insertMs
+              catalogQueryMs = $catalogBenchmark.queryMs
+              catalogInitialModelRows = $catalogBenchmark.initialModelRows
               ocrEngine = 'PASS'
               uiLayout = 'PASS'
               uiScreenshot = 'PASS'
