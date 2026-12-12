@@ -769,12 +769,14 @@ void MainWindow::editCurrentAnnotation() {
     }
 
     QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("IEPAnnotationEditor"));
     dialog.setWindowTitle(tr("Свойства и категория изображения"));
     dialog.resize(520, 460);
     auto* layout = new QVBoxLayout(&dialog);
     auto* form = new QFormLayout;
 
     auto* category = new QComboBox(&dialog);
+    category->setObjectName(QStringLiteral("IEPAnnotationCategory"));
     category->addItem(tr("Без категории"), QString());
     category->addItem(tr("Фотографии"), QStringLiteral("photo"));
     category->addItem(tr("Документы"), QStringLiteral("document"));
@@ -788,6 +790,7 @@ void MainWindow::editCurrentAnnotation() {
     form->addRow(tr("Категория"), category);
 
     auto* rating = new QComboBox(&dialog);
+    rating->setObjectName(QStringLiteral("IEPAnnotationRating"));
     rating->addItem(tr("Без оценки"), 0);
     for (int value = 1; value <= 5; ++value)
         rating->addItem(tr("%1 звёзд").arg(value), value);
@@ -796,6 +799,7 @@ void MainWindow::editCurrentAnnotation() {
     form->addRow(tr("Рейтинг"), rating);
 
     auto* favorite = new QCheckBox(tr("Добавить в избранное"), &dialog);
+    favorite->setObjectName(QStringLiteral("IEPAnnotationFavorite"));
     favorite->setChecked(existing.favorite);
     form->addRow(QString(), favorite);
 
@@ -806,6 +810,7 @@ void MainWindow::editCurrentAnnotation() {
     form->addRow(tr("Цветовая метка"), color);
 
     auto* tags = new QPlainTextEdit(&dialog);
+    tags->setObjectName(QStringLiteral("IEPAnnotationTags"));
     tags->setPlaceholderText(tr("Каждый тег — с новой строки"));
     tags->setPlainText(tagLines.join(QLatin1Char('\n')));
     tags->setMaximumBlockCount(100);
