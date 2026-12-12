@@ -267,7 +267,6 @@ void MainWindow::buildUi() {
     zoomSlider_->setRange(10, 1000);
     zoomSlider_->setValue(100);
     zoomSlider_->setMaximumWidth(150);
-    zoomSlider_->setMinimumWidth(90);
     connect(zoomSlider_, &QSlider::valueChanged, this, [this](int value) {
         zoomPercent_ = value;
         if (zoomLabel_) zoomLabel_->setText(QStringLiteral("%1%").arg(value));
@@ -791,6 +790,7 @@ void MainWindow::buildDockPanels() {
     groupsTree_ = new QTreeWidget(groupsContainer);
     groupsTree_->setObjectName(QStringLiteral("IEPGroupsTree"));
     setTreeColumns(groupsTree_, {tr("Группа / файл"), tr("Сходство"), tr("Путь")});
+    groupsTree_->header()->setSectionResizeMode(1, QHeaderView::Interactive);
     groupsTree_->setRootIsDecorated(true);
     groupsLayout->addWidget(groupsTree_, 1);
     groupsDock_->setWidget(groupsContainer);
@@ -818,6 +818,7 @@ void MainWindow::buildDockPanels() {
     recognitionTree_ = new QTreeWidget(recognitionDock_);
     recognitionTree_->setObjectName(QStringLiteral("IEPRecognitionTree"));
     setTreeColumns(recognitionTree_, {tr("Файл"), tr("Найдено"), tr("Распознанный текст")});
+    recognitionTree_->header()->setSectionResizeMode(1, QHeaderView::Interactive);
     recognitionDock_->setWidget(recognitionTree_);
     addDockWidget(Qt::RightDockWidgetArea, recognitionDock_);
     recognitionDock_->hide();
@@ -1356,14 +1357,19 @@ void MainWindow::addLibraryRoot(const QString& path) {
         }
     }
     const QFileInfo info(path);
-    auto* item = new QTreeWidgetItem(QStringList{info.fileName().isEmpty() ? path : info.fileName()});
+    const QString rootName = info.fileName().isEmpty() ? path : info.fileName();
+    auto* item = new QTreeWidgetItem(QStringList{QStringLiteral("%1 (0)").arg(rootName)});
     item->setData(0, Qt::UserRole, path);
     item->setToolTip(0, path);
     rootsTree_->addTopLevelItem(item);
     QStringList roots = settings_.value(QStringLiteral("library_roots")).toStringList();
     if (!roots.contains(path)) roots.append(path);
     settings_.setValue(QStringLiteral("library_roots"), roots);
+    settings_.setValue(QStringLiteral("last_root"), path);
+    currentRoot_ = path;
     rootsTree_->setCurrentItem(item);
+    settings_.setValue(QStringLiteral("last_root"), path);
+    currentRoot_ = path;
 }
 
 } // namespace iep::app

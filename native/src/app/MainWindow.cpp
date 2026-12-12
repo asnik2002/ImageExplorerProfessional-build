@@ -18,6 +18,10 @@
 #include <QPixmap>
 #include <QPushButton>
 #include <QAction>
+#include <QDockWidget>
+#include <QFileInfo>
+#include <QTreeWidget>
+#include <QTreeWidgetItem>
 #include <QProgressBar>
 #include <QResizeEvent>
 #include <QSplitter>
@@ -257,8 +261,9 @@ void MainWindow::recognizeSelected() {
     const auto databasePath = databasePath_;
     const auto journal = journal_;
     const auto tessdataPath = pathFromQString(QCoreApplication::applicationDirPath()) / "tessdata";
-    ocrButton_->setEnabled(false);
-    ocrText_->setPlainText(tr("Распознавание выполняется в фоновом потоке..."));
+    if (ocrButton_) ocrButton_->setEnabled(false);
+    if (ocrText_) ocrText_->setPlainText(tr("Распознавание выполняется в фоновом потоке..."));
+    if (recognitionDock_) recognitionDock_->show();
     statusBar()->showMessage(tr("OCR: распознавание русского и английского текста..."));
 
     ocrWatcher_.setFuture(QtConcurrent::run([engine, databasePath, journal, tessdataPath,
@@ -336,7 +341,7 @@ void MainWindow::recognizeSelected() {
 }
 
 void MainWindow::applyOcrResult(const OcrTaskResult& result) {
-    ocrButton_->setEnabled(currentAssetId_ > 0 && !ocrWatcher_.isRunning());
+    if (ocrButton_) ocrButton_->setEnabled(currentAssetId_ > 0 && !ocrWatcher_.isRunning());
     if (result.assetId > 0 && result.assetId != currentAssetId_) {
         statusBar()->showMessage(tr("OCR завершён для ранее выбранного изображения; результат сохранён в каталоге."), 10000);
         journal_->log(QStringLiteral("ocr.ui.result_for_previous_selection"),
@@ -352,8 +357,28 @@ void MainWindow::applyOcrResult(const OcrTaskResult& result) {
     }
     const QString recognized = QString::fromUtf8(
         result.result.text.data(), static_cast<qsizetype>(result.result.text.size()));
-    ocrText_->setPlainText(recognized.trimmed().isEmpty()
-        ? tr("Текст не обнаружен.") : recognized);
+    const QString displayText = recognized.trimmed().isEmpty()
+        ? tr("Текст не обнаружен.") : recognized;
+    if (ocrText_) ocrText_->setPlainText(displayText);
+    if (recognitionTree_) {
+        for (int i = recognitionTree_->topLevelItemCount() - 1; i >= 0; --i) {
+            auto* existing = recognitionTree_->topLevelItem(i);
+            if (existing->data(0, Qt::UserRole + 1).toLongLong() == result.assetId)
+                delete recognitionTree_->takeTopLevelItem(i);
+        }
+        const QString path = iep::core::ImageDecoder::toQString(currentAssetPath_);
+        auto* row = new QTreeWidgetItem(recognitionTree_, QStringList{
+            QFileInfo(path).fileName(),
+            QString::number(result.result.regions.size()),
+            displayText.left(320).replace(QChar::LineFeed, QChar::Space)
+        });
+        row->setData(0, Qt::UserRole, path);
+        row->setData(0, Qt::UserRole + 1, QVariant::fromValue<qlonglong>(result.assetId));
+        row->setData(0, Qt::UserRole + 2, QVariant::fromValue<qlonglong>(currentAssetMtimeNs_));
+        row->setToolTip(2, displayText);
+        recognitionTree_->setCurrentItem(row);
+        if (recognitionDock_) recognitionDock_->show();
+    }
     const QString indexStatus = result.persisted
         ? tr("сохранено в поисковый индекс")
         : (result.persistenceError.isEmpty()
@@ -432,7 +457,7 @@ void MainWindow::searchOcr() {
                 currentAssetMtimeNs_ = item->data(Qt::UserRole + 2).toLongLong();
                 dialog.accept();
                 showImage(currentAssetPath_);
-                ocrButton_->setEnabled(currentAssetId_ > 0 && !ocrWatcher_.isRunning());
+                if (ocrButton_) ocrButton_->setEnabled(currentAssetId_ > 0 && !ocrWatcher_.isRunning());
             });
     connect(closeButton, &QPushButton::clicked, &dialog, &QDialog::accept);
     journal_->log(QStringLiteral("ocr.search.completed"),
