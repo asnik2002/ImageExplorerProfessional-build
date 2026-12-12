@@ -8,6 +8,7 @@ on:
     paths:
       - 'native/**'
       - '.github/workflows/build-cpp20-windows.yml'
+      - '.github/workflows/build-native-windows.yml'
 
 concurrency:
   group: iep-cpp20-${{ github.ref }}

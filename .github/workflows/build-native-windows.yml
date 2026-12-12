@@ -11,6 +11,7 @@ on:
     paths:
       - 'IEP_0.2.0_NATIVE_SOURCE.zip'
       - '.github/workflows/build-native-windows.yml'
+      - '.github/workflows/build-cpp20-windows.yml'
       - 'apply_iep_0_3_patch.py'
       - 'apply_iep_0_4_patch.py'
       - 'v04/**'
