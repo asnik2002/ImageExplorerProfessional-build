@@ -46,25 +46,47 @@ jobs:
       - name: Cache vcpkg binary packages
         uses: actions/cache@v4
         with:
-          path: ${{ runner.temp }}/vcpkg-binary-cache
+          path: |
+            ${{ runner.temp }}/vcpkg-binary-cache
+            ${{ runner.temp }}/vcpkg-downloads
           key: vcpkg-win2022-x64-dc0f219e-${{ hashFiles('native/vcpkg.json') }}
           restore-keys: |
             vcpkg-win2022-x64-dc0f219e-
 
+      - name: Checkout pinned vcpkg baseline
+        uses: actions/checkout@v4
+        with:
+          repository: microsoft/vcpkg
+          ref: dc0f219e397cea305777b0f86782fbcdb7ac8850
+          path: .tools/vcpkg
+          fetch-depth: 1
+          persist-credentials: false
+
       - name: Bootstrap pinned vcpkg baseline
         shell: pwsh
+        timeout-minutes: 30
         run: |
           $ErrorActionPreference = 'Stop'
-          $env:VCPKG_ROOT = Join-Path $env:RUNNER_TEMP 'vcpkg'
+          $env:VCPKG_ROOT = Join-Path $env:GITHUB_WORKSPACE '.tools/vcpkg'
           $env:VCPKG_DEFAULT_BINARY_CACHE = Join-Path $env:RUNNER_TEMP 'vcpkg-binary-cache'
+          $env:VCPKG_DOWNLOADS = Join-Path $env:RUNNER_TEMP 'vcpkg-downloads'
           New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
-          git clone https://github.com/microsoft/vcpkg.git $env:VCPKG_ROOT
-          git -C $env:VCPKG_ROOT checkout dc0f219e397cea305777b0f86782fbcdb7ac8850
+          New-Item -ItemType Directory -Force $env:VCPKG_DOWNLOADS | Out-Null
+          if (!(Test-Path (Join-Path $env:VCPKG_ROOT 'bootstrap-vcpkg.bat'))) {
+            throw "Pinned vcpkg checkout is incomplete: $env:VCPKG_ROOT"
+          }
+          $actualBaseline = (git -C $env:VCPKG_ROOT rev-parse HEAD).Trim()
+          $expectedBaseline = 'dc0f219e397cea305777b0f86782fbcdb7ac8850'
+          if ($actualBaseline -ne $expectedBaseline) {
+            throw "Unexpected vcpkg baseline. Expected $expectedBaseline; got $actualBaseline."
+          }
+          Write-Host "Pinned vcpkg baseline: $actualBaseline"
           & (Join-Path $env:VCPKG_ROOT 'bootstrap-vcpkg.bat') -disableMetrics
           if ($LASTEXITCODE -ne 0) { throw 'vcpkg bootstrap failed.' }
           & (Join-Path $env:VCPKG_ROOT 'vcpkg.exe') install --triplet x64-windows-static-md --x-manifest-root=native
           if ($LASTEXITCODE -ne 0) { throw 'Pinned vcpkg dependencies failed to install.' }
           "VCPKG_ROOT=$env:VCPKG_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "VCPKG_DOWNLOADS=$env:VCPKG_DOWNLOADS" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Configure CMake
         shell: pwsh
