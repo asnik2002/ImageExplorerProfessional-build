@@ -15,6 +15,11 @@
 #include <QGroupBox>
 #include <QGuiApplication>
 #include <QHeaderView>
+#include <QHash>
+#include <QDir>
+#include <QList>
+#include <QVariant>
+#include <QVariantList>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QKeySequence>
@@ -1144,7 +1149,6 @@ void MainWindow::showHelpDialog() {
         item->setData(0, Qt::UserRole, topic.second);
     }
     actions->setExpanded(true);
-    auto* history = new QListWidget(&dialog);
     QStringList visited;
     auto showTopic = [browser, &visited](QTreeWidgetItem* item) {
         if (!item) return;

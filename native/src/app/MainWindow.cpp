@@ -17,6 +17,8 @@
 #include <QMessageBox>
 #include <QPixmap>
 #include <QPushButton>
+#include <QAction>
+#include <QProgressBar>
 #include <QResizeEvent>
 #include <QSplitter>
 #include <QStatusBar>
