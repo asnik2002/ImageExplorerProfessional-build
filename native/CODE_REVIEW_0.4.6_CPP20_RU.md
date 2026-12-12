@@ -137,3 +137,8 @@ CI показал две ошибки MSVC C2027 в MainWindow.cpp: вызовы
 ## Проверка ясности 0.4.5 reference / 0.4.6 candidate
 
 Legacy Python/PySide6 workflow запускается на ветке cpp20-migration-0.4.6 намеренно: он собирает Python 0.4.5 из закреплённого source archive + патчей для эталонного UI screenshot. C++20 workflow использует screenshot для visual comparison. Это не сборка текущего C++20-кода. Имена workflow и artifact обновлены, чтобы исключить трактовку как откат версии.
+
+
+## CI orchestration review — reusable 0.4.5 baseline
+
+The Python 0.4.5 UI baseline is immutable with respect to native C++ source changes. Rebuilding it on every C++ commit caused redundant work and, together with cancel-in-progress, repeatedly canceled both the reference and C++ jobs. The legacy workflow now watches only its own Python source archive/patch inputs; the C++20 workflow finds the latest successful, unexpired reference artifact and records run ID, reference commit, artifact ID/digest and screenshot SHA-256 in the acceptance manifest. The active C++20 run is allowed to finish while only the newest pending run is retained. Verify this behaviour in the next full CI before marking the pipeline correction PASS.

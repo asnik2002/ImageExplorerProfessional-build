@@ -12,7 +12,8 @@ on:
 
 concurrency:
   group: iep-cpp20-${{ github.ref }}
-  cancel-in-progress: true
+  # Finish the active verification run; newer commits replace only the pending run.
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -505,7 +506,7 @@ jobs:
             if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
           }
 
-      - name: Wait for Python 0.4.5 UI reference baseline
+      - name: Reuse latest successful Python 0.4.5 UI reference baseline
         id: legacy-ui
         shell: pwsh
         env:
@@ -517,24 +518,39 @@ jobs:
             Accept = 'application/vnd.github+json'
             'X-GitHub-Api-Version' = '2022-11-28'
           }
-          $uri = "https://api.github.com/repos/${{ github.repository }}/actions/workflows/build-native-windows.yml/runs?branch=${{ github.ref_name }}&per_page=20"
+          $runsUri = "https://api.github.com/repos/${{ github.repository }}/actions/workflows/build-native-windows.yml/runs?branch=${{ github.ref_name }}&per_page=30"
+          $artifactName = 'ImageExplorerProfessional-0.4.5-Python-UI-REFERENCE-Windows-x64'
           $legacyRun = $null
+          $legacyArtifact = $null
           for ($attempt = 1; $attempt -le 60; $attempt++) {
-            $runs = Invoke-RestMethod -Headers $headers -Uri $uri
-            $legacyRun = $runs.workflow_runs |
-              Where-Object { $_.head_sha -eq '${{ github.sha }}' } |
-              Sort-Object created_at -Descending |
-              Select-Object -First 1
-            if ($legacyRun -and $legacyRun.status -eq 'completed') { break }
-            Write-Host "Waiting for the 0.4.5 UI reference workflow ($attempt/60)..."
+            $runs = Invoke-RestMethod -Headers $headers -Uri $runsUri
+            $successfulRuns = @($runs.workflow_runs |
+              Where-Object { $_.status -eq 'completed' -and $_.conclusion -eq 'success' } |
+              Sort-Object created_at -Descending)
+            foreach ($candidate in $successfulRuns) {
+              $artifactsUri = "https://api.github.com/repos/${{ github.repository }}/actions/runs/$($candidate.id)/artifacts?per_page=100"
+              $artifactResponse = Invoke-RestMethod -Headers $headers -Uri $artifactsUri
+              $candidateArtifact = $artifactResponse.artifacts |
+                Where-Object { $_.name -eq $artifactName -and $_.expired -eq $false } |
+                Select-Object -First 1
+              if ($candidateArtifact) {
+                $legacyRun = $candidate
+                $legacyArtifact = $candidateArtifact
+                break
+              }
+            }
+            if ($legacyRun -and $legacyArtifact) { break }
+            Write-Host "Waiting for a successful reusable 0.4.5 reference artifact ($attempt/60)..."
             Start-Sleep -Seconds 10
           }
-          if (!$legacyRun) { throw 'The original 0.4.5 UI reference workflow was not found for this commit.' }
-          if ($legacyRun.conclusion -ne 'success') {
-            throw "The original 0.4.5 UI reference workflow did not pass: $($legacyRun.conclusion)"
+          if (!$legacyRun -or !$legacyArtifact) {
+            throw "No unexpired successful 0.4.5 reference artifact '$artifactName' was found on this branch."
           }
           "run_id=$($legacyRun.id)" | Add-Content $env:GITHUB_OUTPUT
-          Write-Host "Using 0.4.5 reference run $($legacyRun.id)."
+          "head_sha=$($legacyRun.head_sha)" | Add-Content $env:GITHUB_OUTPUT
+          "artifact_id=$($legacyArtifact.id)" | Add-Content $env:GITHUB_OUTPUT
+          "artifact_digest=$($legacyArtifact.digest)" | Add-Content $env:GITHUB_OUTPUT
+          Write-Host "Using 0.4.5 reference run $($legacyRun.id), commit $($legacyRun.head_sha), artifact $($legacyArtifact.id)."
 
       - name: Download Python 0.4.5 UI reference screenshot
         uses: actions/download-artifact@v4
@@ -578,6 +594,11 @@ jobs:
 
       - name: Record build manifest and SHA-256
         shell: pwsh
+        env:
+          UI_REFERENCE_RUN_ID: ${{ steps.legacy-ui.outputs.run_id }}
+          UI_REFERENCE_COMMIT: ${{ steps.legacy-ui.outputs.head_sha }}
+          UI_REFERENCE_ARTIFACT_ID: ${{ steps.legacy-ui.outputs.artifact_id }}
+          UI_REFERENCE_ARTIFACT_DIGEST: ${{ steps.legacy-ui.outputs.artifact_digest }}
         run: |
           $ErrorActionPreference = 'Stop'
           $stage = Join-Path $env:GITHUB_WORKSPACE 'dist/native'
@@ -675,6 +696,11 @@ jobs:
             productionReleaseEligible = $false
             uiScreenshot = 'UI_COMPARISON_CPP20.png'
             uiReferenceScreenshot = 'UI_REFERENCE_0.4.5.png'
+            uiReferenceRunId = $env:UI_REFERENCE_RUN_ID
+            uiReferenceCommit = $env:UI_REFERENCE_COMMIT
+            uiReferenceArtifactId = $env:UI_REFERENCE_ARTIFACT_ID
+            uiReferenceArtifactDigest = $env:UI_REFERENCE_ARTIFACT_DIGEST
+            uiReferenceScreenshotSha256 = (Get-FileHash 'dist/native/UI_REFERENCE_0.4.5.png' -Algorithm SHA256).Hash.ToLowerInvariant()
             language = 'C++20'
             compiler = $compilerVersion
             releaseOptimization = 'MSVC /GL + /LTCG (CMake IPO)'
@@ -730,6 +756,11 @@ jobs:
             uiParityTarget = '0.4.5'
             uiScreenshot = 'UI_COMPARISON_CPP20.png'
             uiReferenceScreenshot = 'UI_REFERENCE_0.4.5.png'
+            uiReferenceRunId = $env:UI_REFERENCE_RUN_ID
+            uiReferenceCommit = $env:UI_REFERENCE_COMMIT
+            uiReferenceArtifactId = $env:UI_REFERENCE_ARTIFACT_ID
+            uiReferenceArtifactDigest = $env:UI_REFERENCE_ARTIFACT_DIGEST
+            uiReferenceScreenshotSha256 = (Get-FileHash 'dist/native/UI_REFERENCE_0.4.5.png' -Algorithm SHA256).Hash.ToLowerInvariant()
             builtAtUtc = (Get-Date).ToUniversalTime().ToString('o')
             compiler = $compilerVersion
             releaseOptimization = 'MSVC /GL + /LTCG (CMake IPO)'

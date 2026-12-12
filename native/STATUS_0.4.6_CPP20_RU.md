@@ -194,3 +194,16 @@ Run #286 (тот же исходный commit 7c61b4d) — отдельная Py
 - Исправлены устаревшие пункты справки: копирование в альбом, назначение категории, избранное/рейтинг и общий поиск уже подключены; перемещение оригинала остаётся отключённым.
 
 **Статус:** исправления внесены в исходный кандидат. Требуется новый полный C++20 CI; до него сборка, тесты и EXE остаются неподтверждёнными.
+
+
+## CI orchestration review — reuse reference baseline and avoid cancellation churn
+
+Runs #183, #184 and #185 were cancelled when newer commits (#004bade, #d1b4e55 and #9d5ede2) reached the same branch while their builds were active. This is the configured cancel-in-progress behaviour, not a compiler/test failure. The 0.4.5 Python reference was also rebuilt for every C++ source change because the legacy workflow watched native/** and build-cpp20-windows.yml.
+
+Pipeline correction:
+- The 0.4.5 Python reference workflow now runs only when its pinned Python source archive, patch scripts, v04/** or build-payload/** changes (or by manual dispatch). It no longer rebuilds on every native C++ commit.
+- The C++20 workflow reuses the latest successful, unexpired Python 0.4.5 reference artifact on the same branch, regardless of the C++ commit SHA.
+- The final manifest and acceptance report record the reference workflow run, source commit, artifact ID/digest and screenshot SHA-256.
+- C++20 concurrency no longer cancels the active build on every new commit. One active verification can finish while newer commits replace the pending run.
+
+The currently running Python baseline run #290 is expected to create the first reusable artifact with the explicit reference name. The next full C++20 run must validate artifact lookup, compilation, QtTest, CTest, EXE smoke, benchmarks, UI comparison and SHA-256. No Release Gate PASS is inferred from the workflow changes alone.

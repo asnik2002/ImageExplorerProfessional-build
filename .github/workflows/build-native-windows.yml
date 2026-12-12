@@ -11,13 +11,10 @@ on:
       - cpp20-migration-0.4.6
     paths:
       - 'IEP_0.2.0_NATIVE_SOURCE.zip'
-      - '.github/workflows/build-native-windows.yml'
-      - '.github/workflows/build-cpp20-windows.yml'
       - 'apply_iep_0_3_patch.py'
       - 'apply_iep_0_4_patch.py'
       - 'v04/**'
       - 'build-payload/**'
-      - 'native/**'
 
 concurrency:
   group: iep-legacy-${{ github.ref }}
@@ -284,4 +281,4 @@ jobs:
             source/ImageExplorerProfessional/PHASE2_P1_REPORT_RU.md
             source/ImageExplorerProfessional/PROJECT_STATE_0.4.0.md
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 90
