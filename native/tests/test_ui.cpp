@@ -25,6 +25,7 @@
 #include <QItemSelectionModel>
 #include <QMenuBar>
 #include <QSlider>
+#include <QScrollArea>
 #include <QSplitter>
 #include <QTabWidget>
 #include <QTemporaryDir>
