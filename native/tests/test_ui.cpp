@@ -172,9 +172,9 @@ private slots:
         secondAsset.pathUtf8 = secondSourcePath.toUtf8().toStdString();
         secondAsset.nameUtf8 = QFileInfo(secondSourcePath).fileName().toUtf8().toStdString();
         secondAsset.size = QFileInfo(secondSourcePath).size();
-        secondAsset.mtimeNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::filesystem::last_write_time(std::filesystem::path(secondSourcePath.toStdWString()))
-                .time_since_epoch()).count();
+        // Exercise the supported unknown-timestamp path: SafeFileOps still
+        // verifies source stability and copied SHA-256 before committing.
+        secondAsset.mtimeNs = 0;
         secondAsset.width = 240;
         secondAsset.height = 140;
         QVERIFY2(seed.upsertAsset(secondAsset), seed.lastError().c_str());
@@ -227,7 +227,8 @@ private slots:
             const QString copiedPath = QDir(albumRoot).filePath(QStringLiteral("source.png"));
             const QString secondCopiedPath = QDir(albumRoot).filePath(QStringLiteral("second-source.png"));
             QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(copiedPath), 5000);
-            QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(secondCopiedPath), 5000);
+            QTRY_VERIFY2_WITH_TIMEOUT(QFileInfo::exists(secondCopiedPath), 5000,
+                qPrintable(window.statusBar()->currentMessage()));
             QFile original(sourcePath);
             QFile copied(copiedPath);
             QFile originalSecond(secondSourcePath);

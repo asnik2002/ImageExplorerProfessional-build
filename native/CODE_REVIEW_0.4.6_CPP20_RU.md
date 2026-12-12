@@ -154,3 +154,8 @@ UI regression расширен двумя разными исходниками,
 ## Code review — bulk category assignment
 
 Пакетная операция получает уникальные положительные asset ID из selectedIndexes, а при отсутствии множественного выделения использует текущий asset. Для каждого ID отдельно читает аннотацию, проверяет JSON-массив тегов, удаляет прежнюю category:* метку и записывает выбранную. Другие поля AssetAnnotationRecord не изменяются. Ошибка одной записи не останавливает остальные; журнал фиксирует ID и причину. UI regression проверяет две выбранные записи и поиск по категории, ожидает CI.
+
+
+## Review correction — unknown mtime in batch copy
+
+Run #190 exposed a correctness issue in the new multi-select copy path: selected rows with mtime baseline 0 were excluded before copy. Treat 0 as "unknown", not "invalid"; include the row, require the source to be readable, and let SafeFileOps validate stability and SHA-256 during copy. Compare timestamps only when the catalogue has a nonzero baseline. The UI test now exercises this sentinel and includes the current status message in its failure diagnostic. Pending full CI rerun.

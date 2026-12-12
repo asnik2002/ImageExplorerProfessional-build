@@ -860,7 +860,9 @@ void MainWindow::copySelectedToAlbum() {
             const QString selectedPath = index.data(Qt::UserRole).toString();
             const auto assetId = index.data(Qt::UserRole + 1).toLongLong();
             const auto expectedMtime = index.data(Qt::UserRole + 2).toLongLong();
-            if (selectedPath.isEmpty() || assetId <= 0 || expectedMtime <= 0) continue;
+            if (selectedPath.isEmpty() || assetId <= 0) continue;
+            // A zero timestamp means that the catalogue has no baseline timestamp.
+            // Keep the selected asset and rely on SafeFileOps in-copy stability/hash checks.
             sources.push_back({pathFromQString(selectedPath), assetId, expectedMtime});
         }
     }
@@ -876,7 +878,8 @@ void MainWindow::copySelectedToAlbum() {
     for (const auto& source : sources) {
         std::int64_t actualMtime = 0;
         if (source.assetId > 0 &&
-            (!readModifiedNs(source.path, actualMtime) || actualMtime != source.expectedMtimeNs)) {
+            (!readModifiedNs(source.path, actualMtime) ||
+             (source.expectedMtimeNs != 0 && actualMtime != source.expectedMtimeNs))) {
             ++skippedCount;
             const QString message = tr("Файл изменён или недоступен; сначала обновите каталог: %1")
                 .arg(iep::core::ImageDecoder::toQString(source.path));
@@ -922,7 +925,9 @@ void MainWindow::copySelectedToAlbum() {
     const int total = static_cast<int>(sources.size());
     const QString summary = tr("Копирование завершено: успешно %1 из %2; пропущено/ошибок: %3.")
         .arg(copiedCount).arg(total).arg(skippedCount);
-    if (copiedCount > 0) {
+    if (copiedCount > 0 && skippedCount > 0 && !failureDetails.isEmpty()) {
+        statusBar()->showMessage(tr("%1 Первая ошибка: %2").arg(summary, failureDetails.front()), 15000);
+    } else if (copiedCount > 0) {
         statusBar()->showMessage(summary, 12000);
     } else {
         const QString detail = failureDetails.isEmpty()

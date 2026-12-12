@@ -221,3 +221,12 @@ UI-тест расширен до двух разных изображений: 
 Назначение категории теперь обрабатывает все выделенные в панели миниатюр изображения. Для каждого asset ID аннотация читается отдельно, JSON-теги проверяются, старая category:<...> метка заменяется новой. Избранное, рейтинг, цветовая метка, пользовательские теги и альбомы сохраняются. Ошибка чтения/JSON/записи одного файла не прерывает обработку остальных; итог показывает успешное число и ошибки.
 
 UI regression использует два выделенных изображения, проверяет наличие категории у обоих и сохранность исходных полей первой аннотации. Изменение ожидает полного Windows CI.
+
+
+## Run #186 — первый полный C++20 Release PASS
+
+Run #186 на коммите 9d5ede2 завершился успешно: QtTest 32/32, CTest 3/3, Windows EXE smoke PASS, OCR rus/eng PASS, startup median 155 ms / P95 176.61 ms, каталог 100 000 записей: insert 6.57 s, query 89 ms. UI empty-state screenshot exact pixels 87.29%, global per-channel SSIM 0.9194. Это сравнение пустого состояния окна, не полная визуальная приёмка populated UI. EXE: 7,006,720 bytes; SHA-256 8e6061498fc1ac72e23e4477c2d6c9b7f33819b8afa5314657d0e011b146d45f. Python 0.4.5 reference EXE: 181,883,643 bytes. C++ EXE примерно в 25.96 раза меньше; дистрибутив по-прежнему включает Qt/Tesseract runtime.
+
+## Run #190 — UI test finding and correction
+
+Run #190 failed one UI integration assertion: the second selected image was not copied. Root cause: selected rows with expectedMtime <= 0 were discarded. Zero is a valid "unknown timestamp" sentinel and must not silently remove a selected asset. The copy path now includes all selected indexed assets, compares mtime only when a nonzero baseline exists, and still requires SafeFileOps in-copy source stability and SHA-256 verification. Partial-copy summaries now include the first failure reason. The UI test explicitly sets the second asset's mtime baseline to zero and includes the status-bar message in its failure diagnostic. Re-run required; no PASS is claimed yet.
