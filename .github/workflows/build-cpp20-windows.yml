@@ -15,6 +15,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   build-native:
@@ -254,6 +255,56 @@ jobs:
           finally {
             if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
           }
+
+      - name: Wait for original 0.4.5 UI reference artifact
+        id: legacy-ui
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{
+            Authorization = "Bearer $env:GH_TOKEN"
+            Accept = 'application/vnd.github+json'
+            'X-GitHub-Api-Version' = '2022-11-28'
+          }
+          $uri = "https://api.github.com/repos/${{ github.repository }}/actions/workflows/build-native-windows.yml/runs?branch=${{ github.ref_name }}&per_page=20"
+          $legacyRun = $null
+          for ($attempt = 1; $attempt -le 60; $attempt++) {
+            $runs = Invoke-RestMethod -Headers $headers -Uri $uri
+            $legacyRun = $runs.workflow_runs |
+              Where-Object { $_.head_sha -eq '${{ github.sha }}' } |
+              Sort-Object created_at -Descending |
+              Select-Object -First 1
+            if ($legacyRun -and $legacyRun.status -eq 'completed') { break }
+            Write-Host "Waiting for the 0.4.5 UI reference workflow ($attempt/60)..."
+            Start-Sleep -Seconds 10
+          }
+          if (!$legacyRun) { throw 'The original 0.4.5 UI reference workflow was not found for this commit.' }
+          if ($legacyRun.conclusion -ne 'success') {
+            throw "The original 0.4.5 UI reference workflow did not pass: $($legacyRun.conclusion)"
+          }
+          "run_id=$($legacyRun.id)" | Add-Content $env:GITHUB_OUTPUT
+          Write-Host "Using 0.4.5 reference run $($legacyRun.id)."
+
+      - name: Download original 0.4.5 UI reference screenshot
+        uses: actions/download-artifact@v4
+        with:
+          name: ImageExplorerProfessional-0.4.5-Ultimate-Windows-x64
+          run-id: ${{ steps.legacy-ui.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/iep-045-ui-reference
+
+      - name: Include original UI reference in comparison package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $reference = Get-ChildItem -Path "${{ runner.temp }}/iep-045-ui-reference" -Filter 'UI_REFERENCE_0.4.5.png' -Recurse | Select-Object -First 1
+          if (!$reference) { throw 'The original 0.4.5 UI screenshot is missing from the legacy artifact.' }
+          Copy-Item -LiteralPath $reference.FullName -Destination 'dist/native/UI_REFERENCE_0.4.5.png' -Force
+          $hash = (Get-FileHash 'dist/native/UI_REFERENCE_0.4.5.png' -Algorithm SHA256).Hash.ToLower()
+          "$hash  UI_REFERENCE_0.4.5.png" | Set-Content 'dist/native/UI_REFERENCE_0.4.5_SHA256.txt'
+          Write-Host "Included reference screenshot: $($reference.FullName)"
 
       - name: Record build manifest and SHA-256
         shell: pwsh
