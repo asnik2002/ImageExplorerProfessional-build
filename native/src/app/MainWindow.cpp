@@ -467,7 +467,6 @@ void MainWindow::loadLibrary() {
     currentAssetPath_.clear();
     currentAssetId_ = 0;
     currentAssetMtimeNs_ = 0;
-    if (ocrButton_) ocrButton_->setEnabled(false);
     if (assetModel_) assetModel_->reload();
     const auto count = database_->assetCount();
     if (statsLabel_) statsLabel_->setText(tr("В каталоге: %1").arg(count));
@@ -486,7 +485,6 @@ void MainWindow::showSelectedPreview() {
         currentAssetPath_.clear();
         currentAssetId_ = 0;
         currentAssetMtimeNs_ = 0;
-        if (ocrButton_) ocrButton_->setEnabled(false);
         if (albumCopyButton_) albumCopyButton_->setEnabled(false);
         if (albumMoveButton_) albumMoveButton_->setEnabled(false);
         if (previewCanvas_) previewCanvas_->setMessage(tr("Выберите изображение"));
