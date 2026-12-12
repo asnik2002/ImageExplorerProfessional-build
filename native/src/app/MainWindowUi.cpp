@@ -197,7 +197,7 @@ void MainWindow::buildUi() {
 
     auto* leftPanel = new QWidget(mainSplitter_);
     leftPanel->setObjectName(QStringLiteral("IEPLeftWorkspace"));
-    leftPanel->setMinimumWidth(220);
+    leftPanel->setMinimumWidth(232);
     buildAlbumWorkspace(leftPanel);
     mainSplitter_->addWidget(leftPanel);
 
