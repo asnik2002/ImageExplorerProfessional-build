@@ -236,6 +236,71 @@ jobs:
             if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
           }
 
+      - name: Benchmark normal-mode startup (20 fresh processes)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path 'dist/native/ImageExplorerProfessional.exe').Path
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
+          $env:QT_PLUGIN_PATH = (Resolve-Path 'dist/native').Path
+          $env:QT_QPA_PLATFORM_PLUGIN_PATH = (Resolve-Path 'dist/native/platforms').Path
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $measurements = [System.Collections.Generic.List[double]]::new()
+          for ($i = 1; $i -le 20; $i++) {
+            $sampleName = "iep-startup-$i"
+            $env:IEP_DATA_DIR = Join-Path $env:RUNNER_TEMP "$sampleName-data"
+            $env:IEP_SMOKE_MARKER = Join-Path $env:RUNNER_TEMP "$sampleName.txt"
+            $env:IEP_SMOKE_ERROR = Join-Path $env:RUNNER_TEMP "$sampleName-error.txt"
+            Remove-Item $env:IEP_SMOKE_MARKER, $env:IEP_SMOKE_ERROR -ErrorAction SilentlyContinue
+            $timer = [System.Diagnostics.Stopwatch]::StartNew()
+            $proc = Start-Process -FilePath $exe -ArgumentList '--startup-benchmark' -PassThru
+            try {
+              if (!$proc.WaitForExit(30000)) {
+                Stop-Process -Id $proc.Id -Force
+                throw "Startup benchmark sample $i timed out."
+              }
+              $proc.Refresh()
+              $timer.Stop()
+              if ($proc.ExitCode -ne 0) {
+                if (Test-Path $env:IEP_SMOKE_ERROR) { Get-Content $env:IEP_SMOKE_ERROR -Raw | Write-Host }
+                throw "Startup benchmark sample $i returned exit code $($proc.ExitCode)."
+              }
+              if (!(Test-Path $env:IEP_SMOKE_MARKER)) {
+                if (Test-Path $env:IEP_SMOKE_ERROR) { Get-Content $env:IEP_SMOKE_ERROR -Raw | Write-Host }
+                throw "Startup benchmark sample $i did not create its marker."
+              }
+              $marker = (Get-Content $env:IEP_SMOKE_MARKER -Raw).Trim()
+              if ($marker -ne 'ok|0.4.6|cpp20-native-qt|startup-ready|ocr=lazy') {
+                throw "Unexpected startup marker in sample $i: $marker"
+              }
+              $measurements.Add([Math]::Round($timer.Elapsed.TotalMilliseconds, 2))
+            }
+            finally {
+              if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+              if ($timer.IsRunning) { $timer.Stop() }
+            }
+          }
+          $sorted = @($measurements | Sort-Object)
+          $median = [Math]::Round(($sorted[9] + $sorted[10]) / 2, 2)
+          $p95 = [Math]::Round($sorted[[Math]::Ceiling($sorted.Count * 0.95) - 1], 2)
+          $report = [ordered]@{
+            measurement = 'process launch to first shown window marker'
+            sampleCount = $measurements.Count
+            samplesMs = @($measurements)
+            minMs = $sorted[0]
+            medianMs = $median
+            p95ObservedMs = $p95
+            maxMs = $sorted[-1]
+            postShowDelayMs = 50
+            osCache = 'warm after first sample; fresh process and fresh empty database per sample'
+            ocrInitialization = 'lazy; excluded from normal startup'
+            thresholdMs = 2500
+            result = $(if ($p95 -le 2500) { 'PASS' } else { 'FAIL' })
+          }
+          $report | ConvertTo-Json -Depth 5 | Set-Content 'dist/native/STARTUP_BENCHMARK.json' -Encoding utf8
+          Write-Host "Normal-mode startup median: $median ms; observed p95: $p95 ms"
+          if ($p95 -gt 2500) { throw "Startup benchmark exceeded 2500 ms: observed p95 $p95 ms." }
+
       - name: Capture actual C++20 executable UI screenshot
         shell: pwsh
         run: |
@@ -365,6 +430,10 @@ jobs:
           if (!(Test-Path 'dist/native/UI_REFERENCE_0.4.5.png')) { throw 'The original 0.4.5 UI reference screenshot is missing.' }
 
           $exeSize = (Get-Item $exe).Length
+          $startupBenchmark = Get-Content 'dist/native/STARTUP_BENCHMARK.json' -Raw | ConvertFrom-Json
+          if ($startupBenchmark.result -ne 'PASS' -or $startupBenchmark.sampleCount -ne 20) {
+            throw 'Normal-mode startup benchmark is missing or did not pass.'
+          }
           $tessdataHashes = @{}
           foreach ($file in (Get-ChildItem -Path (Join-Path $stage 'tessdata') -Filter '*.traineddata')) {
             $tessdataHashes[$file.BaseName] = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -397,6 +466,11 @@ jobs:
             ocrEngineSmokeTest = 'PASS'
             uiLayoutTest = 'PASS'
             uiScreenshotCapture = 'PASS'
+            startupBenchmark = 'PASS'
+            startupBenchmarkSampleCount = $startupBenchmark.sampleCount
+            startupMedianMs = $startupBenchmark.medianMs
+            startupP95ObservedMs = $startupBenchmark.p95ObservedMs
+            startupBenchmarkFile = 'STARTUP_BENCHMARK.json'
             exeSizeBytes = $exeSize
             exeSha256 = $exeHash
             ocrSmokeFixtureSha256 = (Get-FileHash 'dist/native/ocr-smoke/ocr_en.png' -Algorithm SHA256).Hash.ToLower()
@@ -427,12 +501,18 @@ jobs:
               uiLayout = 'PASS'
               uiScreenshot = 'PASS'
               uiReferenceScreenshot = 'PASS'
+              startupBenchmark = 'PASS'
+              startupMedianMs = $startupBenchmark.medianMs
+              startupP95ObservedMs = $startupBenchmark.p95ObservedMs
               ocrLanguages = @('eng', 'rus')
             }
             exe = [ordered]@{
               sizeBytes = $exeSize
               sha256 = $exeHash
               smokeTest = 'PASS'
+              startupBenchmark = 'PASS'
+              startupMedianMs = $startupBenchmark.medianMs
+              startupP95ObservedMs = $startupBenchmark.p95ObservedMs
             }
           }
           $acceptance | ConvertTo-Json -Depth 6 | Set-Content 'dist/native/acceptance_latest.json' -Encoding utf8
