@@ -665,7 +665,7 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
     layout->addWidget(loadMoreButton);
     layout->addWidget(closeButton);
     connect(loadMoreButton, &QPushButton::clicked, &dialog,
-            [this, &query, &displayedResults, list, summary, loadMoreButton, appendResults, updateSummary]() {
+            [this, &query, &displayedResults, loadMoreButton, appendResults, updateSummary]() {
                 if (displayedResults.empty()) return;
                 const auto& last = displayedResults.back();
                 query.afterName = last.nameUtf8;
