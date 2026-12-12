@@ -70,6 +70,11 @@ private slots:
         auto* ocrCancelButton = window.findChild<QPushButton*>(QStringLiteral("IEPOcrCancelButton"));
         QVERIFY(ocrCancelButton);
         QVERIFY(!ocrCancelButton->isVisible());
+        auto* slideshowButton = window.findChild<QToolButton*>(QStringLiteral("IEPSlideshowButton"));
+        auto* slideshowTimer = window.findChild<QTimer*>(QStringLiteral("IEPSlideshowTimer"));
+        QVERIFY(slideshowButton && slideshowTimer);
+        QCOMPARE(slideshowButton->text(), QStringLiteral("▶"));
+        QVERIFY(!slideshowTimer->isActive());
         auto* infoDock = window.findChild<QDockWidget*>(QStringLiteral("IEPInfoDock"));
         auto* mainSplitter = window.findChild<QSplitter*>(QStringLiteral("IEPMainSplitter"));
         auto* leftWorkspace = window.findChild<QWidget*>(QStringLiteral("IEPLeftWorkspace"));
@@ -395,6 +400,22 @@ private slots:
             QVERIFY(firstMoveAnnotation->tagsJson.find("existing-tag") != std::string::npos);
             QVERIFY(secondMoveAnnotation->colorLabel == "red");
             QVERIFY(secondMoveAnnotation->tagsJson.find("second-existing-tag") != std::string::npos);
+
+            // Slideshow must advance through the current library and wrap at its end.
+            auto* slideshowButton = window.findChild<QToolButton*>(QStringLiteral("IEPSlideshowButton"));
+            auto* slideshowTimer = window.findChild<QTimer*>(QStringLiteral("IEPSlideshowTimer"));
+            QVERIFY(slideshowButton && slideshowTimer);
+            QTRY_COMPARE_WITH_TIMEOUT(list->model()->rowCount(), 2, 5000);
+            slideshowTimer->setInterval(200);
+            list->setCurrentIndex(list->model()->index(0, 0));
+            slideshowButton->click();
+            QVERIFY(slideshowTimer->isActive());
+            QCOMPARE(slideshowButton->text(), QStringLiteral("Ⅱ"));
+            QTRY_COMPARE_WITH_TIMEOUT(list->currentIndex().row(), 1, 2000);
+            QTRY_COMPARE_WITH_TIMEOUT(list->currentIndex().row(), 0, 2000);
+            slideshowButton->click();
+            QVERIFY(!slideshowTimer->isActive());
+            QCOMPARE(slideshowButton->text(), QStringLiteral("▶"));
         }
         settings.remove(QStringLiteral("album_root"));
         settings.sync();

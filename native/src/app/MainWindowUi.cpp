@@ -274,7 +274,14 @@ void MainWindow::buildUi() {
     previousButton_->setObjectName(QStringLiteral("IEPPreviousImage"));
     slideshowButton_ = makeToolButton(previewPanel_, tr("▶"),
         tr("Автопросмотр: запуск / пауза."),
-        [this]() { showPlaceholderDialog(tr("Автопросмотр"), tr("Настройки автоматического просмотра изображений. Интерфейс будет подключён отдельным пакетом.")); });
+        [this]() { toggleSlideshow(); });
+    slideshowButton_->setObjectName(QStringLiteral("IEPSlideshowButton"));
+    slideshowTimer_ = new QTimer(this);
+    slideshowTimer_->setObjectName(QStringLiteral("IEPSlideshowTimer"));
+    slideshowTimer_->setTimerType(Qt::CoarseTimer);
+    slideshowTimer_->setInterval(std::clamp(
+        settings_.value(QStringLiteral("slideshow_interval_ms"), 3000).toInt(), 1000, 60000));
+    connect(slideshowTimer_, &QTimer::timeout, this, &MainWindow::advanceSlideshow);
     nextButton_ = makeToolButton(previewPanel_, tr("Вперёд ▶"),
         tr("Вперёд (стрелка вправо)."),
         [this]() {
@@ -1012,8 +1019,20 @@ void MainWindow::buildMenus() {
         [this]() { showPlaceholderDialog(tr("Слои и ретушь"), tr("Рабочая область растровых слоёв и ретуши.")); });
     addMenuAction(toolsMenu_, tr("Разделить рабочую область…"), this,
         [this]() { showPlaceholderDialog(tr("Рабочие области"), tr("Разделение окна на 1–4 независимые области просмотра.")); });
-    addMenuAction(toolsMenu_, tr("Остановить автопросмотр"), this,
-        [this]() { slideshowButton_->setText(tr("▶")); statusBar()->showMessage(tr("Автопросмотр остановлен."), 5000); });
+    addMenuAction(toolsMenu_, tr("Интервал автопросмотра…"), this, [this]() {
+        bool accepted = false;
+        const int currentSeconds = slideshowTimer_ ? slideshowTimer_->interval() / 1000 : 3;
+        const int seconds = QInputDialog::getInt(this, tr("Интервал автопросмотра"),
+            tr("Время показа одного изображения (секунды):"), currentSeconds, 1, 60, 1, &accepted);
+        if (!accepted) return;
+        if (slideshowTimer_) slideshowTimer_->setInterval(seconds * 1000);
+        settings_.setValue(QStringLiteral("slideshow_interval_ms"), seconds * 1000);
+        statusBar()->showMessage(tr("Интервал автопросмотра: %1 с.").arg(seconds), 5000);
+    });
+    addMenuAction(toolsMenu_, tr("Остановить автопросмотр"), this, [this]() {
+        stopSlideshow();
+        statusBar()->showMessage(tr("Автопросмотр остановлен."), 5000);
+    });
     addMenuAction(toolsMenu_, tr("Журнал действий сеанса…"), this, [this]() { showJournal(); });
     addMenuAction(toolsMenu_, tr("Проверить графические форматы…"), this,
         [this]() { showCodecRegistry(true); });

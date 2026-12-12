@@ -1,6 +1,8 @@
 # Image Explorer Professional 0.4.6 — известные ограничения
 
-**Сборка:** UI_COMPARISON_ONLY; run #182 на commit 7c61b4d завершился compile failure C2280 (QByteArray → QString). Исправление внесено в следующий кандидат и ожидает полного CI.  
+**Текущая контрольная сборка:** Run #212 PASS, commit 2082d4af9fe0e96688928a237e8497c83bdca1fa; Windows x64 / MSVC 2022 / Qt 6.12.1 / C++20 Release.  
+**Артефакт:** `IEP-0.4.6-cpp20-native-candidate`; EXE 7 181 312 байт; SHA-256 `4e61a73f8eedf966b597405601e995077723e899ae17d7041bac86efde477bed`.  
+**Тесты:** 37 core + 7 UI + 3 CTest; 0 failed, 0 skipped. Startup median 153.33 ms / observed P95 177.82 ms (warm OS cache); 100k catalogue insert 6.987 s, 100 pages query 106 ms. UI empty-workspace comparison: 91.77% exact pixels, SSIM 0.93989; this is not a full-screen-by-screen parity claim.  
 **Эталон:** Python/PySide6 0.4.5  
 **Язык:** C++20 / Qt 6 Widgets
 
@@ -58,12 +60,12 @@
 
 В этой сравнительной сборке визуально восстановлены, но ещё не реализованы полностью следующие группы функций:
 
-- точные дубликаты, поиск похожих изображений и сравнение;
+- глобальные группы дубликатов и расширенные отчёты качества; базовый поиск похожих/точных дубликатов от выбранного изображения и сравнение пары реализованы;
 - редактор: экспорт и долговременная история правок. Пять быстрых поправок предпросмотра подключены к обработке пикселей;
 - карантин, пакетная конвертация и пакетная обработка;
-- безопасное перемещение оригиналов в альбомы (копирование уже реализовано);
+- расширенная защита файловых операций от TOCTOU через handle-based Windows API и полный fault-injection набор; базовое проверяемое перемещение с обновлением SQLite реализовано;
 - фильтры по EXIF, автоматические/интеллектуальные категории и естественные даты (ручное назначение категории уже реализовано);
-- автопросмотр/слайд-шоу и голосовое управление;
+- голосовое управление;
 - уменьшение размера файлов и слои/ретушь. Реестр кодеков показывает доступные Qt-плагины и результат пробы в памяти;
 - независимые рабочие области, контактные листы, коллажи и гистограммы;
 - редактирование EXIF/IPTC/XMP и хронологическая лента.
@@ -131,7 +133,7 @@ Windows may deny deletion while another process still holds the source file with
 ## Similarity-search implementation status
 
 - SHA-256, pHash and dHash calculation/cache are implemented and covered by core tests in P0-05.
-- The search button and background progress/results workflow are still pending. Do not claim that users can search for duplicates in the current candidate until the UI integration stage passes.
+- The user-facing search button, background progress/results workflow and pair comparison are implemented and covered by UI regression tests. Search is relative to the selected image; global duplicate-group browsing and richer quality reports remain future work.
 - Cached hashes are invalidated when the indexed file modification timestamp changes. Files whose on-disk mtime differs from the catalog are not safe candidates for matching until re-indexed.
 
 

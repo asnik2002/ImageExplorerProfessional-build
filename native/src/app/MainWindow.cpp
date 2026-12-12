@@ -7,6 +7,7 @@
 #include <windows.h>
 #endif
 
+#include <QAbstractItemModel>
 #include <QCloseEvent>
 #include <QCoreApplication>
 #include <QMenuBar>
@@ -166,6 +167,7 @@ MainWindow::MainWindow(std::filesystem::path databasePath, QWidget* parent,
 }
 
 void MainWindow::requestWorkerStop() {
+    stopSlideshow();
     if (ocrCancel_) ocrCancel_->store(true, std::memory_order_relaxed);
     if (scanCancel_) scanCancel_->store(true, std::memory_order_relaxed);
     if (activePreviewCancel_) activePreviewCancel_->store(true);
@@ -339,6 +341,79 @@ void MainWindow::chooseAndOpenImage() {
         refreshCurrentAnnotationControls();
         showImage(currentAssetPath_);
     }
+}
+
+void MainWindow::toggleSlideshow() {
+    if (!slideshowTimer_) return;
+    if (slideshowTimer_->isActive()) {
+        stopSlideshow();
+        statusBar()->showMessage(tr("Автопросмотр приостановлен."), 5000);
+        if (journal_) journal_->log(QStringLiteral("slideshow.paused"));
+        return;
+    }
+    if (!assetList_ || !assetList_->model()) {
+        statusBar()->showMessage(tr("Сначала откройте библиотеку изображений."), 6000);
+        return;
+    }
+
+    QAbstractItemModel* model = assetList_->model();
+    if (model->rowCount() == 0 && model->canFetchMore(QModelIndex()))
+        model->fetchMore(QModelIndex());
+    if (model->rowCount() == 0) {
+        statusBar()->showMessage(tr("В текущем списке нет изображений для автопросмотра."), 6000);
+        return;
+    }
+    if (!assetList_->currentIndex().isValid())
+        assetList_->setCurrentIndex(model->index(0, 0));
+
+    slideshowTimer_->start();
+    if (slideshowButton_) {
+        slideshowButton_->setText(QStringLiteral("Ⅱ"));
+        slideshowButton_->setToolTip(tr("Пауза автопросмотра."));
+    }
+    statusBar()->showMessage(
+        tr("Автопросмотр запущен. Интервал: %1 с.")
+            .arg(static_cast<double>(slideshowTimer_->interval()) / 1000.0, 0, 'f', 1), 5000);
+    if (journal_) journal_->log(QStringLiteral("slideshow.started"),
+        QStringLiteral("interval_ms=%1").arg(slideshowTimer_->interval()));
+}
+
+void MainWindow::stopSlideshow() {
+    if (slideshowTimer_) slideshowTimer_->stop();
+    if (slideshowButton_) {
+        slideshowButton_->setText(QStringLiteral("▶"));
+        slideshowButton_->setToolTip(tr("Автопросмотр: запуск / пауза."));
+    }
+}
+
+void MainWindow::advanceSlideshow() {
+    if (!slideshowTimer_ || !slideshowTimer_->isActive()) return;
+    if (!assetList_ || !assetList_->model()) {
+        stopSlideshow();
+        return;
+    }
+
+    QAbstractItemModel* model = assetList_->model();
+    int count = model->rowCount();
+    if (count == 0 && model->canFetchMore(QModelIndex())) {
+        model->fetchMore(QModelIndex());
+        count = model->rowCount();
+    }
+    if (count == 0) {
+        stopSlideshow();
+        statusBar()->showMessage(tr("Автопросмотр остановлен: список изображений пуст."), 6000);
+        return;
+    }
+
+    const int currentRow = assetList_->currentIndex().row();
+    int nextRow = currentRow < 0 ? 0 : currentRow + 1;
+    if (nextRow >= count && model->canFetchMore(QModelIndex())) {
+        model->fetchMore(QModelIndex());
+        count = model->rowCount();
+    }
+    if (nextRow >= count) nextRow = 0;
+    const QModelIndex nextIndex = model->index(nextRow, 0);
+    if (nextIndex.isValid()) assetList_->setCurrentIndex(nextIndex);
 }
 
 void MainWindow::recognizeSelected() {

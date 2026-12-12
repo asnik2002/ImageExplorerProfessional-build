@@ -102,6 +102,9 @@ private:
     void chooseFolderAndScan();
     void chooseAndOpenImage();
     void recognizeSelected();
+    void toggleSlideshow();
+    void advanceSlideshow();
+    void stopSlideshow();
     void applyOcrResult(const OcrTaskResult& result);
     void searchOcr();
     void searchLibrary(const QString& rawQuery = QString(), bool useAlbumFilters = false);
@@ -174,6 +177,7 @@ private:
     QAction* fullscreenAction_{nullptr};
     QLineEdit* searchEdit_{nullptr};
     QTimer* searchTimer_{nullptr};
+    QTimer* slideshowTimer_{nullptr};
 
     QSplitter* mainSplitter_{nullptr};
     QSplitter* albumSplitter_{nullptr};
