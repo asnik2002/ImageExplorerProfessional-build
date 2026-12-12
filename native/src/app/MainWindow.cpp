@@ -580,6 +580,10 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
     query.text = textTerms.join(QLatin1Char(' ')).toUtf8().toStdString();
 
     if (useAlbumFilters) {
+        if (albumCategoryCombo_ && !albumCategoryCombo_->currentData().toString().isEmpty())
+            query.category = albumCategoryCombo_->currentData().toString().toStdString();
+        if (albumFavoritesOnlyCheck_)
+            query.favoritesOnly = albumFavoritesOnlyCheck_->isChecked();
         if (albumFormatCombo_ && !albumFormatCombo_->currentData().toString().isEmpty())
             query.extension = albumFormatCombo_->currentData().toString().toStdString();
         if (albumRatingCombo_) {
@@ -597,8 +601,8 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
     }
 
     if (query.text.empty() && query.extension.empty() && query.rootUtf8.empty() &&
-        query.minRating == 0 && !query.favoritesOnly && query.minSizeBytes == 0 &&
-        query.maxSizeBytes == 0) {
+        query.category.empty() && query.minRating == 0 && !query.favoritesOnly &&
+        query.minSizeBytes == 0 && query.maxSizeBytes == 0) {
         statusBar()->showMessage(tr("Поиск не содержит текста или активных фильтров."), 7000);
         return;
     }
