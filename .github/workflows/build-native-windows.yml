@@ -1,4 +1,4 @@
-name: Build Native Windows EXE — IEP 0.4.5 candidate validation
+name: Build Python 0.4.5 UI reference baseline — comparison only
 
 on:
   workflow_dispatch:
@@ -7,6 +7,7 @@ on:
       - professional-0.4.0
       - professional-0.4.4-album-workspace
       - professional-0.4.5-search-index
+      # Intentional: 0.4.6 uses this Python build only as the 0.4.5 visual reference.
       - cpp20-migration-0.4.6
     paths:
       - 'IEP_0.2.0_NATIVE_SOURCE.zip'
@@ -260,7 +261,7 @@ jobs:
       - name: Upload native Windows release candidate
         uses: actions/upload-artifact@v4
         with:
-          name: ImageExplorerProfessional-0.4.5-Ultimate-Windows-x64
+          name: ImageExplorerProfessional-0.4.5-Python-UI-REFERENCE-Windows-x64
           path: |
             source/ImageExplorerProfessional/dist/ImageExplorerProfessional.exe
             source/ImageExplorerProfessional/dist/ImageExplorerProfessional.exe.sha256.txt

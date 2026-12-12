@@ -122,3 +122,18 @@ CI показал две ошибки MSVC C2027 в MainWindow.cpp: вызовы
 ## Review: annotation editing
 
 Добавлено редактирование favorite/rating через отдельную операцию saveCurrentAnnotation(). Перед записью читается существующая аннотация; меняются только favorite и rating. Поля colorLabel/tagsJson/albumsJson остаются нетронутыми. Сохранение использует существующую транзакционную Database::upsertAnnotation() с валидацией диапазона рейтинга. Контролы сбрасываются и отключаются для файлов, не связанных с записью каталога; ошибка чтения не маскируется значениями по умолчанию. UI-тест проверяет начальную загрузку и сохранение изменений вместе с категорией.
+
+
+## CI failure review — run #182
+
+Проверен полный log run #182 на commit 7c61b4d. Настройка MSVC, Qt 6.12.1, pinned vcpkg и CMake configure завершились успешно. Компиляция остановилась на одной диагностике MSVC C2280 в MainWindow.cpp:889: удалённый QString::QString(const QByteArray&). Ошибка вызвана передачей QByteArray sourceTags в SessionJournal::log(QString, QString, ...). Добавлено явное UTF-8 преобразование QString::fromUtf8(sourceTags.constData(), sourceTags.size()).
+
+После compile failure тесты и запуск EXE не выполнялись, поэтому исправление не считается подтверждённым до нового полного run. Артефакт C++20-кандидата run #182 отсутствует.
+
+## Release artifact gate review
+
+Ранее Generate native build manifest и Upload native C++20 candidate package имели if: always(). При отказе компиляции manifest корректно обнаруживал отсутствие EXE и завершался без пакета, но upload step мог отображаться как success при отсутствии файлов (if-no-files-found: warn). Изменено на if: success() и if-no-files-found: error. Benchmark diagnostics остаются always(), чтобы не терять причины отказа.
+
+## Проверка ясности 0.4.5 reference / 0.4.6 candidate
+
+Legacy Python/PySide6 workflow запускается на ветке cpp20-migration-0.4.6 намеренно: он собирает Python 0.4.5 из закреплённого source archive + патчей для эталонного UI screenshot. C++20 workflow использует screenshot для visual comparison. Это не сборка текущего C++20-кода. Имена workflow и artifact обновлены, чтобы исключить трактовку как откат версии.

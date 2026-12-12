@@ -395,7 +395,7 @@ jobs:
           $benchmark | ConvertTo-Json -Depth 4 | Set-Content 'dist/native/CATALOG_BENCHMARK.json' -Encoding utf8
 
       - name: Generate native build manifest
-        if: always()
+        if: success()
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -435,12 +435,12 @@ jobs:
           Write-Host "Native EXE size: $($exe.bytes) bytes; SHA-256: $($exe.sha256); package files: $($files.Count)"
 
       - name: Upload native C++20 candidate package
-        if: always()
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: IEP-0.4.6-cpp20-native-candidate
           path: dist/native/**
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 14
 
       - name: Upload native benchmark diagnostics
@@ -505,7 +505,7 @@ jobs:
             if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
           }
 
-      - name: Wait for original 0.4.5 UI reference artifact
+      - name: Wait for Python 0.4.5 UI reference baseline
         id: legacy-ui
         shell: pwsh
         env:
@@ -536,10 +536,10 @@ jobs:
           "run_id=$($legacyRun.id)" | Add-Content $env:GITHUB_OUTPUT
           Write-Host "Using 0.4.5 reference run $($legacyRun.id)."
 
-      - name: Download original 0.4.5 UI reference screenshot
+      - name: Download Python 0.4.5 UI reference screenshot
         uses: actions/download-artifact@v4
         with:
-          name: ImageExplorerProfessional-0.4.5-Ultimate-Windows-x64
+          name: ImageExplorerProfessional-0.4.5-Python-UI-REFERENCE-Windows-x64
           run-id: ${{ steps.legacy-ui.outputs.run_id }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/iep-045-ui-reference

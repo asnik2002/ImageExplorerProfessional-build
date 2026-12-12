@@ -886,7 +886,8 @@ void MainWindow::assignCurrentCategory() {
     const QJsonDocument document = QJsonDocument::fromJson(sourceTags, &parseError);
     if (parseError.error != QJsonParseError::NoError || !document.isArray()) {
         statusBar()->showMessage(tr("Список тегов повреждён. Аннотации не изменены."), 10000);
-        journal_->log(QStringLiteral("album.category.invalid_tags"), sourceTags,
+        journal_->log(QStringLiteral("album.category.invalid_tags"),
+                      QString::fromUtf8(sourceTags.constData(), sourceTags.size()),
                       iep::core::SessionLogLevel::Error);
         return;
     }
