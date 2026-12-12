@@ -32,6 +32,7 @@ add_library(iep_core
     src/core/FileScanner.cpp
     src/core/ImageDecoder.cpp
     src/core/ImageMetadataReader.cpp
+    src/core/ImageSimilarity.cpp
     src/core/Database.cpp
     src/core/SafeFileOps.cpp
     src/core/SessionJournal.cpp

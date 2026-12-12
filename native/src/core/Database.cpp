@@ -429,14 +429,16 @@ bool Database::upsertAssets(const std::vector<AssetRecord>& assets) {
 
     const char* sql = R"SQL(
         INSERT INTO assets (path,root,name,extension,size,mtime_ns,width,height,format,mode,
-                            frames,bit_depth,sha256,metadata_json,status,error)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                            frames,bit_depth,sha256,phash,dhash,metadata_json,status,error)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(path) DO UPDATE SET
             root=excluded.root, name=excluded.name, extension=excluded.extension,
             size=excluded.size, mtime_ns=excluded.mtime_ns, width=excluded.width,
             height=excluded.height, format=excluded.format, mode=excluded.mode,
             frames=excluded.frames, bit_depth=excluded.bit_depth,
-            sha256=COALESCE(excluded.sha256,assets.sha256),
+            sha256=CASE WHEN excluded.mtime_ns!=assets.mtime_ns THEN excluded.sha256 ELSE COALESCE(excluded.sha256,assets.sha256) END,
+            phash=CASE WHEN excluded.mtime_ns!=assets.mtime_ns THEN excluded.phash ELSE COALESCE(excluded.phash,assets.phash) END,
+            dhash=CASE WHEN excluded.mtime_ns!=assets.mtime_ns THEN excluded.dhash ELSE COALESCE(excluded.dhash,assets.dhash) END,
             metadata_json=excluded.metadata_json, status=excluded.status, error=excluded.error;
     )SQL";
 
@@ -448,6 +450,11 @@ bool Database::upsertAssets(const std::vector<AssetRecord>& assets) {
     }
 
     const auto bindText = [statement](int index, const std::string& value) {
+        return sqlite3_bind_text(statement, index, value.c_str(),
+                                 static_cast<int>(value.size()), SQLITE_TRANSIENT);
+    };
+    const auto bindOptionalText = [statement](int index, const std::string& value) {
+        if (value.empty()) return sqlite3_bind_null(statement, index);
         return sqlite3_bind_text(statement, index, value.c_str(),
                                  static_cast<int>(value.size()), SQLITE_TRANSIENT);
     };
@@ -471,8 +478,11 @@ bool Database::upsertAssets(const std::vector<AssetRecord>& assets) {
             bindText(9, asset.format) == SQLITE_OK && bindText(10, asset.mode) == SQLITE_OK &&
             sqlite3_bind_int(statement, 11, asset.frames) == SQLITE_OK &&
             sqlite3_bind_int(statement, 12, asset.bitDepth) == SQLITE_OK &&
-            bindText(13, asset.sha256) == SQLITE_OK && bindText(14, asset.metadataJson) == SQLITE_OK &&
-            bindText(15, asset.status) == SQLITE_OK && bindText(16, asset.error) == SQLITE_OK;
+            bindOptionalText(13, asset.sha256) == SQLITE_OK &&
+            bindOptionalText(14, asset.phash) == SQLITE_OK &&
+            bindOptionalText(15, asset.dhash) == SQLITE_OK &&
+            bindText(16, asset.metadataJson) == SQLITE_OK &&
+            bindText(17, asset.status) == SQLITE_OK && bindText(18, asset.error) == SQLITE_OK;
 
         if (ok && sqlite3_step(statement) != SQLITE_DONE) ok = false;
         if (!ok) {
@@ -844,7 +854,7 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
 
     std::string sql = R"SQL(
         SELECT a.id,a.path,a.root,a.name,a.extension,a.size,a.mtime_ns,a.width,a.height,
-               a.format,a.mode,a.frames,a.bit_depth,COALESCE(a.sha256,''),
+               a.format,a.mode,a.frames,a.bit_depth,COALESCE(a.sha256,''),COALESCE(a.phash,''),COALESCE(a.dhash,''),
                a.metadata_json,a.status,COALESCE(a.error,'')
         FROM assets a
         LEFT JOIN asset_annotations an ON an.asset_id=a.id
@@ -946,9 +956,11 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
         record.frames = sqlite3_column_int(statement, 11);
         record.bitDepth = sqlite3_column_int(statement, 12);
         record.sha256 = columnText(statement, 13);
-        record.metadataJson = columnText(statement, 14);
-        record.status = columnText(statement, 15);
-        record.error = columnText(statement, 16);
+        record.phash = columnText(statement, 14);
+        record.dhash = columnText(statement, 15);
+        record.metadataJson = columnText(statement, 16);
+        record.status = columnText(statement, 17);
+        record.error = columnText(statement, 18);
         assets.push_back(std::move(record));
     }
     if (stepResult != SQLITE_DONE) setError(sqlite3_errmsg(db_));
@@ -999,7 +1011,7 @@ std::optional<AssetRecord> Database::assetById(std::int64_t assetId) {
     sqlite3_stmt* statement = nullptr;
     const char* sql = R"SQL(
         SELECT id,path,root,name,extension,size,mtime_ns,width,height,format,mode,frames,bit_depth,
-               COALESCE(sha256,''),metadata_json,status,COALESCE(error,'')
+               COALESCE(sha256,''),COALESCE(phash,''),COALESCE(dhash,''),metadata_json,status,COALESCE(error,'')
         FROM assets WHERE id=? AND status='ok';
     )SQL";
     if (sqlite3_prepare_v2(db_, sql, -1, &statement, nullptr) != SQLITE_OK) {
@@ -1029,13 +1041,84 @@ std::optional<AssetRecord> Database::assetById(std::int64_t assetId) {
         record.frames = sqlite3_column_int(statement, 11);
         record.bitDepth = sqlite3_column_int(statement, 12);
         record.sha256 = columnText(statement, 13);
-        record.metadataJson = columnText(statement, 14);
-        record.status = columnText(statement, 15);
-        record.error = columnText(statement, 16);
+        record.phash = columnText(statement, 14);
+        record.dhash = columnText(statement, 15);
+        record.metadataJson = columnText(statement, 16);
+        record.status = columnText(statement, 17);
+        record.error = columnText(statement, 18);
         result = std::move(record);
     } else if (stepResult != SQLITE_DONE) setError(sqlite3_errmsg(db_));
     sqlite3_finalize(statement);
     return result;
+}
+
+bool Database::updateAssetHashes(const std::vector<AssetHashUpdate>& updates) {
+    if (updates.empty()) return true;
+    std::scoped_lock lock(mutex_);
+    if (db_ == nullptr) { setError("Database is not open."); return false; }
+    lastError_.clear();
+
+    const auto isHex = [](const std::string& value) {
+        return std::all_of(value.begin(), value.end(), [](unsigned char ch) {
+            return std::isxdigit(ch) != 0;
+        });
+    };
+    if (!execute("BEGIN IMMEDIATE;")) return false;
+
+    sqlite3_stmt* statement = nullptr;
+    const char* sql =
+        "UPDATE assets SET sha256=?,phash=?,dhash=? WHERE id=? AND mtime_ns=? AND status='ok';";
+    if (sqlite3_prepare_v2(db_, sql, -1, &statement, nullptr) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_));
+        (void)execute("ROLLBACK;");
+        return false;
+    }
+
+    bool ok = true;
+    for (const auto& update : updates) {
+        if (update.assetId <= 0 || update.mtimeNs < 0 ||
+            update.sha256.size() != 64 || !isHex(update.sha256) ||
+            (!update.phash.empty() && (update.phash.size() != 16 || !isHex(update.phash))) ||
+            (!update.dhash.empty() && (update.dhash.size() != 16 || !isHex(update.dhash)))) {
+            setError("Image hash update contains an invalid id, timestamp or hexadecimal hash.");
+            ok = false;
+            break;
+        }
+        if (sqlite3_reset(statement) != SQLITE_OK ||
+            sqlite3_clear_bindings(statement) != SQLITE_OK) {
+            setError(sqlite3_errmsg(db_));
+            ok = false;
+            break;
+        }
+        const auto bindOptional = [statement](int index, const std::string& value) {
+            if (value.empty()) return sqlite3_bind_null(statement, index);
+            return sqlite3_bind_text(statement, index, value.c_str(),
+                                     static_cast<int>(value.size()), SQLITE_TRANSIENT);
+        };
+        ok = bindOptional(1, update.sha256) == SQLITE_OK &&
+             bindOptional(2, update.phash) == SQLITE_OK &&
+             bindOptional(3, update.dhash) == SQLITE_OK &&
+             sqlite3_bind_int64(statement, 4, update.assetId) == SQLITE_OK &&
+             sqlite3_bind_int64(statement, 5, update.mtimeNs) == SQLITE_OK;
+        if (ok && sqlite3_step(statement) != SQLITE_DONE) ok = false;
+        if (!ok) {
+            setError(sqlite3_errmsg(db_));
+            break;
+        }
+        // Zero changed rows means the file was re-indexed while hashing; discard this stale result.
+    }
+
+    sqlite3_finalize(statement);
+    if (!ok) {
+        (void)execute("ROLLBACK;");
+        return false;
+    }
+    if (!execute("COMMIT;")) {
+        (void)execute("ROLLBACK;");
+        return false;
+    }
+    lastError_.clear();
+    return true;
 }
 
 bool Database::updateAssetLocation(std::int64_t assetId,
@@ -1102,7 +1185,7 @@ std::vector<AssetRecord> Database::listAssets(int offset, int limit) {
     sqlite3_stmt* statement = nullptr;
     const char* sql = R"SQL(
         SELECT id,path,root,name,extension,size,mtime_ns,width,height,format,mode,frames,bit_depth,
-               COALESCE(sha256,''),metadata_json,status,COALESCE(error,'')
+               COALESCE(sha256,''),COALESCE(phash,''),COALESCE(dhash,''),metadata_json,status,COALESCE(error,'')
         FROM assets WHERE status='ok' ORDER BY name COLLATE NOCASE,path LIMIT ? OFFSET ?;
     )SQL";
     if (sqlite3_prepare_v2(db_, sql, -1, &statement, nullptr) != SQLITE_OK) {
@@ -1133,9 +1216,11 @@ std::vector<AssetRecord> Database::listAssets(int offset, int limit) {
         record.frames = sqlite3_column_int(statement, 11);
         record.bitDepth = sqlite3_column_int(statement, 12);
         record.sha256 = columnText(statement, 13);
-        record.metadataJson = columnText(statement, 14);
-        record.status = columnText(statement, 15);
-        record.error = columnText(statement, 16);
+        record.phash = columnText(statement, 14);
+        record.dhash = columnText(statement, 15);
+        record.metadataJson = columnText(statement, 16);
+        record.status = columnText(statement, 17);
+        record.error = columnText(statement, 18);
         assets.push_back(std::move(record));
     }
     if (stepResult != SQLITE_DONE) setError(sqlite3_errmsg(db_));
@@ -1149,7 +1234,7 @@ std::vector<AssetRecord> Database::listAssetsAfterId(std::int64_t lastId, int li
     if (db_ == nullptr) { setError("Database is not open."); return assets; }
     sqlite3_stmt* statement = nullptr;
     const char* sql = R"SQL(
-        SELECT id,path,name,mtime_ns
+        SELECT id,path,name,mtime_ns,COALESCE(sha256,''),COALESCE(phash,''),COALESCE(dhash,'')
         FROM assets WHERE status='ok' AND id>? ORDER BY id LIMIT ?;
     )SQL";
     if (sqlite3_prepare_v2(db_, sql, -1, &statement, nullptr) != SQLITE_OK) {
@@ -1170,6 +1255,9 @@ std::vector<AssetRecord> Database::listAssetsAfterId(std::int64_t lastId, int li
         record.pathUtf8 = columnText(statement, 1);
         record.nameUtf8 = columnText(statement, 2);
         record.mtimeNs = sqlite3_column_int64(statement, 3);
+        record.sha256 = columnText(statement, 4);
+        record.phash = columnText(statement, 5);
+        record.dhash = columnText(statement, 6);
         record.status = "ok";
         assets.push_back(std::move(record));
     }

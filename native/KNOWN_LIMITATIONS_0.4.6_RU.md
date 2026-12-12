@@ -126,3 +126,10 @@ Windows may deny deletion while another process still holds the source file with
 - Metadata is read-only in this stage. Editing, writing tags back into image files and conflict-safe metadata export remain future work.
 - Metadata extraction is bounded by explicit item/depth/size limits to prevent oversized or deeply nested metadata from consuming unbounded memory.
 - Scan-time performance impact and real-world coverage across the user's image corpus must be measured before enabling a final release gate.
+
+
+## Similarity-search implementation status
+
+- SHA-256, pHash and dHash calculation/cache are implemented and covered by core tests in P0-05.
+- The search button and background progress/results workflow are still pending. Do not claim that users can search for duplicates in the current candidate until the UI integration stage passes.
+- Cached hashes are invalidated when the indexed file modification timestamp changes. Files whose on-disk mtime differs from the catalog are not safe candidates for matching until re-indexed.

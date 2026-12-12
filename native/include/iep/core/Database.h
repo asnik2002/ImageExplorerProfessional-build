@@ -42,6 +42,14 @@ struct AssetAnnotationRecord {
     std::string albumsJson{"[]"};
 };
 
+struct AssetHashUpdate {
+    std::int64_t assetId{0};
+    std::int64_t mtimeNs{0};
+    std::string sha256;
+    std::string phash;
+    std::string dhash;
+};
+
 struct AssetSearchQuery {
     std::string text;          // Searches filename, path, tags and (optionally) current OCR text.
     std::string extension;     // Optional extension, with or without a leading dot.
@@ -75,6 +83,7 @@ public:
     [[nodiscard]] bool updateAssetMetadata(std::int64_t assetId,
                                            std::int64_t expectedMtimeNs,
                                            const std::string& metadataJson);
+    [[nodiscard]] bool updateAssetHashes(const std::vector<AssetHashUpdate>& updates);
     [[nodiscard]] bool updateAssetLocation(std::int64_t assetId,
                                            const std::string& expectedOldPathUtf8,
                                            const std::string& newPathUtf8,

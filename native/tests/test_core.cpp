@@ -3,6 +3,7 @@
 #include "iep/core/FileScanner.h"
 #include "iep/core/ImageDecoder.h"
 #include "iep/core/ImageMetadataReader.h"
+#include "iep/core/ImageSimilarity.h"
 #include "iep/core/PreviewAdjustments.h"
 #include "iep/core/PreviewCache.h"
 #include "iep/core/OcrEngine.h"
@@ -116,6 +117,8 @@ private slots:
     void sqliteFts5FeatureIsAvailable();
     void databaseCreatesAndPersistsAssets();
     void imageMetadataReaderExtractsExifIptcXmp();
+    void imageSimilarityHashesExactAndVisualCopies();
+    void databaseHashCacheInvalidatesOnMtimeChange();
     void databaseAssetLocationUpdatePreservesMetadataAndSearchIndexes();
     void databaseOpenFailureClosesConnectionAndCanRetry();
     void databaseBatchUpsertIsAtomic();
@@ -603,6 +606,81 @@ void NativeCoreTests::imageMetadataReaderExtractsExifIptcXmp() {
 #else
     QSKIP("WIC metadata reader is available on Windows only.");
 #endif
+}
+
+void NativeCoreTests::imageSimilarityHashesExactAndVisualCopies() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    QImage pattern(64, 64, QImage::Format_RGB32);
+    for (int y = 0; y < pattern.height(); ++y) {
+        for (int x = 0; x < pattern.width(); ++x) {
+            const int red = (x * 3 + y) & 0xff;
+            const int green = (y * 4 + x / 2) & 0xff;
+            const int blue = ((x + y) * 2) & 0xff;
+            pattern.setPixel(x, y, qRgb(red, green, blue));
+        }
+    }
+
+    const QString pngPath = temporary.filePath(QStringLiteral("reference.png"));
+    const QString bmpPath = temporary.filePath(QStringLiteral("same-pixels.bmp"));
+    const QString exactCopyPath = temporary.filePath(QStringLiteral("exact-copy.png"));
+    QVERIFY(pattern.save(pngPath, "PNG"));
+    QVERIFY(pattern.save(bmpPath, "BMP"));
+    QVERIFY(QFile::copy(pngPath, exactCopyPath));
+
+    const auto pngHash = ImageSimilarity::compute(std::filesystem::path(pngPath.toStdWString()));
+    const auto bmpHash = ImageSimilarity::compute(std::filesystem::path(bmpPath.toStdWString()));
+    const auto exactHash = ImageSimilarity::compute(std::filesystem::path(exactCopyPath.toStdWString()));
+    QVERIFY2(pngHash.sha256Ok && pngHash.perceptualOk, qPrintable(QString::fromStdString(pngHash.error)));
+    QVERIFY2(bmpHash.sha256Ok && bmpHash.perceptualOk, qPrintable(QString::fromStdString(bmpHash.error)));
+    QVERIFY2(exactHash.sha256Ok && exactHash.perceptualOk, qPrintable(QString::fromStdString(exactHash.error)));
+
+    QVERIFY(pngHash.sha256 != bmpHash.sha256);
+    QCOMPARE(pngHash.phash, bmpHash.phash);
+    QCOMPARE(pngHash.dhash, bmpHash.dhash);
+    QCOMPARE(ImageSimilarity::similarityPercent(pngHash.phash, pngHash.dhash,
+                                                bmpHash.phash, bmpHash.dhash), 100);
+    QCOMPARE(pngHash.sha256, exactHash.sha256);
+}
+
+void NativeCoreTests::databaseHashCacheInvalidatesOnMtimeChange() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    Database database(std::filesystem::path(temporary.filePath(QStringLiteral("hash-cache.db")).toStdWString()));
+    QVERIFY2(database.open(), database.lastError().c_str());
+
+    AssetRecord asset;
+    asset.pathUtf8 = (temporary.path() + QStringLiteral("/asset.png")).toUtf8().toStdString();
+    asset.rootUtf8 = temporary.path().toUtf8().toStdString();
+    asset.nameUtf8 = "asset.png";
+    asset.extension = ".png";
+    asset.size = 123;
+    asset.mtimeNs = 1000;
+    QVERIFY2(database.upsertAsset(asset), database.lastError().c_str());
+    const auto stored = database.assetById(1);
+    QVERIFY(stored.has_value());
+
+    AssetHashUpdate update;
+    update.assetId = stored->id;
+    update.mtimeNs = stored->mtimeNs;
+    update.sha256 = std::string(64, 'a');
+    update.phash = "0123456789abcdef";
+    update.dhash = "fedcba9876543210";
+    QVERIFY2(database.updateAssetHashes({update}), database.lastError().c_str());
+    const auto hashed = database.assetById(stored->id);
+    QVERIFY(hashed.has_value());
+    QCOMPARE(QString::fromStdString(hashed->sha256), QString(64, QChar(u'a')));
+    QCOMPARE(QString::fromStdString(hashed->phash), QStringLiteral("0123456789abcdef"));
+    QCOMPARE(QString::fromStdString(hashed->dhash), QStringLiteral("fedcba9876543210"));
+
+    asset.mtimeNs = 2000;
+    asset.size = 124;
+    QVERIFY2(database.upsertAsset(asset), database.lastError().c_str());
+    const auto invalidated = database.assetById(stored->id);
+    QVERIFY(invalidated.has_value());
+    QVERIFY(invalidated->sha256.empty());
+    QVERIFY(invalidated->phash.empty());
+    QVERIFY(invalidated->dhash.empty());
 }
 
 void NativeCoreTests::databaseBatchUpsertIsAtomic() {

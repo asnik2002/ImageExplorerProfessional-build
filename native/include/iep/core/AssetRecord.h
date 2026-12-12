@@ -21,5 +21,7 @@ struct AssetRecord {
     int height{0};
     int frames{1};
     int bitDepth{0};
+    std::string phash;
+    std::string dhash;
 };
 } // namespace iep::core

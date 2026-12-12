@@ -224,3 +224,12 @@ Safety limits: maximum nesting depth 8, 4,096 metadata items, 1 MiB aggregate te
 Added a synthetic JPEG fixture containing EXIF camera data, an IPTC caption and an XMP title, plus an SQLite mtime-guarded metadata persistence test and a UI tree assertion. Metadata editing is not implemented by this stage; this is a read-only extraction/display stage.
 
 **Verification:** Windows Release Gate is pending. Scan-time overhead and coverage across installed RAW codecs still require measurement.
+
+
+## P0-05 — exact and perceptual image hash engine
+
+Added a streaming SHA-256 implementation plus 64-bit perceptual hashes: pHash (low-frequency 2D DCT) and dHash (9×8 grayscale difference). The existing SQLite sha256/phash/dhash columns are now populated through a guarded batch API. Hash updates are conditional on the indexed mtime; rescanning a changed file clears all old hashes, while a same-mtime rescan preserves the cache.
+
+The hash engine uses the existing bounded ImageDecoder preview path, so perceptual hashing does not decode full-resolution pixels. Exact hashes are streamed in 1 MiB chunks. The UI search action is not wired yet; this commit establishes and tests the engine/cache only.
+
+Tests cover byte-identical exact copies, identical pixels stored in PNG and BMP producing the same perceptual hashes, batched cache persistence and mtime-based invalidation. Windows Release Gate pending.
