@@ -140,6 +140,10 @@ int main(int argc, char* argv[]) {
             }
         }
         iep::app::MainWindow window(databasePath, nullptr, ocrEngine);
+        if (uiSnapshot) {
+            // Capture at the same logical window size as the Python 0.4.5 reference.
+            window.resize(1700, 1050);
+        }
         window.show();
         if (startupBenchmark) {
             // Normal startup deliberately leaves OCR uninitialized. The marker is
