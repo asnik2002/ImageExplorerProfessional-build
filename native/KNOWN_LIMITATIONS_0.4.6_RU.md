@@ -133,3 +133,12 @@ Windows may deny deletion while another process still holds the source file with
 - SHA-256, pHash and dHash calculation/cache are implemented and covered by core tests in P0-05.
 - The search button and background progress/results workflow are still pending. Do not claim that users can search for duplicates in the current candidate until the UI integration stage passes.
 - Cached hashes are invalidated when the indexed file modification timestamp changes. Files whose on-disk mtime differs from the catalog are not safe candidates for matching until re-indexed.
+
+
+## Duplicate and visual-similarity search
+
+- The user-facing button is connected. It searches relative to the currently selected image, not all duplicate groups globally.
+- First search may read every indexed image to compute missing SHA-256/pHash/dHash; it runs in the background, reports progress and can be cancelled. Completed hash batches remain cached.
+- Exact matches require equal SHA-256. Visual matches use a weighted pHash/dHash score and the user-selected threshold.
+- Results are capped at 500 exact and 500 visual matches per query. Files with stale on-disk mtime are skipped until the library is re-indexed.
+- The score is a perceptual similarity heuristic, not a semantic AI image-understanding score.

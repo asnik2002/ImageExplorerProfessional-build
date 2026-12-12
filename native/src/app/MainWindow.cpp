@@ -1,6 +1,7 @@
 #include "iep/app/MainWindow.h"
 #include "iep/core/SafeFileOps.h"
 #include "iep/core/ImageMetadataReader.h"
+#include "iep/core/ImageSimilarity.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -9,6 +10,9 @@
 #include <QFileDialog>
 #include <QComboBox>
 #include <QDialog>
+#include <QDialogButtonBox>
+#include <QProgressDialog>
+#include <QTimer>
 #include <QPlainTextEdit>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -121,6 +125,30 @@ MainWindow::MainWindow(std::filesystem::path databasePath, QWidget* parent,
     connect(&ocrWatcher_, &QFutureWatcher<OcrTaskResult>::finished, this, [this]() {
         applyOcrResult(ocrWatcher_.result());
     });
+
+    similarityProgressTimer_ = new QTimer(this);
+    similarityProgressTimer_->setInterval(100);
+    connect(similarityProgressTimer_, &QTimer::timeout, this, [this]() {
+        if (similarityProgressDialog_ && similarityProgress_) {
+            const int value = similarityProgress_->load(std::memory_order_relaxed);
+            similarityProgressDialog_->setValue(std::clamp(value, 0, similarityProgressDialog_->maximum()));
+        }
+    });
+    connect(&similarityWatcher_, &QFutureWatcher<SimilarityTaskResult>::finished, this, [this]() {
+        if (similarityProgressTimer_) similarityProgressTimer_->stop();
+        if (similarityProgressDialog_) {
+            similarityProgressDialog_->setValue(similarityProgressDialog_->maximum());
+            similarityProgressDialog_->close();
+            similarityProgressDialog_->deleteLater();
+            similarityProgressDialog_ = nullptr;
+        }
+        if (scanButton_) scanButton_->setEnabled(true);
+        if (albumSimilarButton_) albumSimilarButton_->setEnabled(true);
+        const SimilarityTaskResult result = similarityWatcher_.result();
+        similarityCancel_.reset();
+        similarityProgress_.reset();
+        applySimilaritySearchResult(result);
+    });
 }
 
 MainWindow::~MainWindow() {
@@ -128,6 +156,8 @@ MainWindow::~MainWindow() {
     settings_.setValue(QStringLiteral("window_state"), saveState());
     settings_.sync();
     if (activePreviewCancel_) activePreviewCancel_->store(true, std::memory_order_relaxed);
+    if (similarityCancel_) similarityCancel_->store(true, std::memory_order_relaxed);
+    if (similarityWatcher_.isRunning()) similarityWatcher_.waitForFinished();
     if (scanWatcher_.isRunning()) scanWatcher_.waitForFinished();
     if (ocrWatcher_.isRunning()) ocrWatcher_.waitForFinished();
     for (auto* watcher : previewWatchers_) {
@@ -137,7 +167,7 @@ MainWindow::~MainWindow() {
 }
 
 void MainWindow::chooseFolderAndScan() {
-    if (scanWatcher_.isRunning()) return;
+    if (scanWatcher_.isRunning() || similarityWatcher_.isRunning()) return;
     const QString folder = QFileDialog::getExistingDirectory(this, tr("Выберите папку с изображениями"));
     if (folder.isEmpty()) return;
 
@@ -484,6 +514,258 @@ void MainWindow::searchOcr() {
     journal_->log(QStringLiteral("ocr.search.completed"),
                   QStringLiteral("query=%1 results=%2").arg(query).arg(results.size()));
     dialog.exec();
+}
+
+void MainWindow::findSimilarImages() {
+    if (!database_ || currentAssetPath_.empty() || !albumSimilaritySpin_) {
+        QMessageBox::information(this, tr("Поиск дубликатов"),
+                                 tr("Сначала выберите изображение для сравнения."));
+        return;
+    }
+    if (scanWatcher_.isRunning() || similarityWatcher_.isRunning()) {
+        statusBar()->showMessage(tr("Другая фоновая операция ещё выполняется."), 4000);
+        return;
+    }
+
+    std::int64_t referenceMtimeNs = 0;
+    if (!readModifiedNs(currentAssetPath_, referenceMtimeNs)) {
+        QMessageBox::warning(this, tr("Поиск дубликатов"),
+                             tr("Не удалось прочитать время изменения выбранного файла."));
+        return;
+    }
+    std::int64_t referenceAssetId = currentAssetId_;
+    if (referenceAssetId > 0) {
+        const auto indexed = database_->assetById(referenceAssetId);
+        if (!indexed || indexed->pathUtf8 != pathUtf8(currentAssetPath_)) {
+            referenceAssetId = 0;
+            currentAssetId_ = 0;
+        } else if (indexed->mtimeNs != referenceMtimeNs) {
+            QMessageBox::warning(this, tr("Поиск дубликатов"),
+                tr("Файл изменился после индексирования. Сначала обновите каталог, затем повторите поиск."));
+            return;
+        }
+    }
+
+    const std::filesystem::path referencePath = currentAssetPath_;
+    const std::string referencePathUtf8 = pathUtf8(referencePath);
+    const int threshold = albumSimilaritySpin_->value();
+    const std::int64_t assetCount = database_->assetCount();
+    const int progressMaximum = std::max(1, static_cast<int>(
+        std::min<std::int64_t>(assetCount + 1, std::numeric_limits<int>::max())));
+
+    similarityCancel_ = std::make_shared<std::atomic_bool>(false);
+    similarityProgress_ = std::make_shared<std::atomic_int>(0);
+    const auto cancel = similarityCancel_;
+    const auto progress = similarityProgress_;
+    similarityProgressDialog_ = new QProgressDialog(
+        tr("Вычисление SHA-256 и визуальных хэшей для библиотеки..."),
+        tr("Отмена"), 0, progressMaximum, this);
+    similarityProgressDialog_->setWindowTitle(tr("Поиск дубликатов и похожих изображений"));
+    similarityProgressDialog_->setWindowModality(Qt::WindowModal);
+    similarityProgressDialog_->setMinimumDuration(0);
+    similarityProgressDialog_->setAutoClose(false);
+    similarityProgressDialog_->setAutoReset(false);
+    connect(similarityProgressDialog_, &QProgressDialog::canceled, this, [cancel]() {
+        cancel->store(true, std::memory_order_relaxed);
+    });
+    similarityProgressDialog_->show();
+    if (similarityProgressTimer_) similarityProgressTimer_->start();
+    if (scanButton_) scanButton_->setEnabled(false);
+    if (albumSimilarButton_) albumSimilarButton_->setEnabled(false);
+    statusBar()->showMessage(tr("Поиск точных дубликатов и визуально похожих изображений..."));
+
+    auto* database = database_.get();
+    similarityWatcher_.setFuture(QtConcurrent::run(
+        [database, referencePath, referencePathUtf8, referenceAssetId, referenceMtimeNs,
+         threshold, progressMaximum, cancel, progress]() {
+            SimilarityTaskResult task;
+            task.total = progressMaximum;
+            std::vector<iep::core::AssetHashUpdate> pending;
+            pending.reserve(100);
+            const auto flushPending = [&]() {
+                if (pending.empty()) return;
+                if (!database->updateAssetHashes(pending)) ++task.errors;
+                pending.clear();
+            };
+
+            std::int64_t referenceMtimeBefore = 0;
+            if (!readModifiedNs(referencePath, referenceMtimeBefore) ||
+                referenceMtimeBefore != referenceMtimeNs) {
+                task.error = "The reference image changed before hashing started.";
+                return task;
+            }
+            const auto referenceHash = iep::core::ImageSimilarity::compute(referencePath);
+            std::int64_t referenceMtimeAfter = 0;
+            if (!referenceHash.sha256Ok) {
+                task.error = referenceHash.error.empty()
+                    ? "Cannot calculate SHA-256 for the reference image."
+                    : referenceHash.error;
+                return task;
+            }
+            if (!readModifiedNs(referencePath, referenceMtimeAfter) ||
+                referenceMtimeAfter != referenceMtimeNs) {
+                task.error = "The reference image changed while it was being hashed.";
+                return task;
+            }
+            if (referenceAssetId > 0) {
+                pending.push_back({referenceAssetId, referenceMtimeNs, referenceHash.sha256,
+                                   referenceHash.perceptualOk ? referenceHash.phash : std::string{},
+                                   referenceHash.perceptualOk ? referenceHash.dhash : std::string{}});
+            }
+            int processed = 1;
+            progress->store(processed, std::memory_order_relaxed);
+
+            std::int64_t lastId = 0;
+            while (!cancel->load(std::memory_order_relaxed)) {
+                auto page = database->listAssetsAfterIdForHashing(lastId, 500);
+                if (page.empty()) break;
+                for (auto& asset : page) {
+                    lastId = asset.id;
+                    if (cancel->load(std::memory_order_relaxed)) break;
+                    ++processed;
+                    progress->store(std::min(processed, progressMaximum), std::memory_order_relaxed);
+                    if (asset.id == referenceAssetId || asset.pathUtf8 == referencePathUtf8) continue;
+
+                    const std::filesystem::path assetPath = pathFromUtf8(asset.pathUtf8);
+                    std::int64_t actualMtimeBefore = 0;
+                    if (!readModifiedNs(assetPath, actualMtimeBefore) ||
+                        actualMtimeBefore != asset.mtimeNs) {
+                        ++task.errors;
+                        continue;
+                    }
+
+                    if (asset.sha256.empty() || asset.phash.empty() || asset.dhash.empty()) {
+                        const auto hash = iep::core::ImageSimilarity::compute(assetPath);
+                        if (!hash.sha256Ok) {
+                            ++task.errors;
+                            continue;
+                        }
+                        std::int64_t actualMtimeAfter = 0;
+                        if (!readModifiedNs(assetPath, actualMtimeAfter) ||
+                            actualMtimeAfter != asset.mtimeNs) {
+                            ++task.errors;
+                            continue;
+                        }
+                        asset.sha256 = hash.sha256;
+                        asset.phash = hash.perceptualOk ? hash.phash : std::string{};
+                        asset.dhash = hash.perceptualOk ? hash.dhash : std::string{};
+                        pending.push_back({asset.id, asset.mtimeNs, asset.sha256,
+                                           asset.phash, asset.dhash});
+                    }
+
+                    if (!asset.sha256.empty() && asset.sha256 == referenceHash.sha256) {
+                        ++task.exactCount;
+                        if (task.exactMatches.size() < 500)
+                            task.exactMatches.push_back({asset, 100, true});
+                    } else if (referenceHash.perceptualOk &&
+                               !asset.phash.empty() && !asset.dhash.empty()) {
+                        const int score = iep::core::ImageSimilarity::similarityPercent(
+                            referenceHash.phash, referenceHash.dhash, asset.phash, asset.dhash);
+                        if (score >= threshold) {
+                            ++task.similarCount;
+                            if (task.similarMatches.size() < 500)
+                                task.similarMatches.push_back({asset, score, false});
+                        }
+                    }
+                    if (pending.size() >= 100) flushPending();
+                }
+                if (cancel->load(std::memory_order_relaxed) || page.size() < 500) break;
+            }
+            flushPending();
+            task.processed = processed;
+            task.cancelled = cancel->load(std::memory_order_relaxed);
+            std::sort(task.exactMatches.begin(), task.exactMatches.end(),
+                [](const SimilarityMatch& left, const SimilarityMatch& right) {
+                    return left.asset.nameUtf8 < right.asset.nameUtf8;
+                });
+            std::sort(task.similarMatches.begin(), task.similarMatches.end(),
+                [](const SimilarityMatch& left, const SimilarityMatch& right) {
+                    return left.score > right.score;
+                });
+            return task;
+        }));
+}
+
+void MainWindow::applySimilaritySearchResult(const SimilarityTaskResult& result) {
+    if (!result.error.empty()) {
+        QMessageBox::warning(this, tr("Поиск дубликатов"),
+                             QString::fromStdString(result.error));
+        statusBar()->showMessage(tr("Поиск не выполнен."), 5000);
+        return;
+    }
+
+    const bool english = settings_.value(QStringLiteral("language"), QStringLiteral("ru")).toString()
+                             .compare(QStringLiteral("en"), Qt::CaseInsensitive) == 0;
+    QString summary = english
+        ? QStringLiteral("Processed %1 of %2 files. Exact duplicates: %3. Similar images: %4 (threshold %5%). Skipped/changed files: %6.")
+              .arg(result.processed).arg(result.total).arg(result.exactCount)
+              .arg(result.similarCount).arg(albumSimilaritySpin_ ? albumSimilaritySpin_->value() : 88)
+              .arg(result.errors)
+        : QStringLiteral("Проверено %1 из %2 файлов. Точных дубликатов: %3. Похожих изображений: %4 (порог %5%). Пропущено/изменено файлов: %6.")
+              .arg(result.processed).arg(result.total).arg(result.exactCount)
+              .arg(result.similarCount).arg(albumSimilaritySpin_ ? albumSimilaritySpin_->value() : 88)
+              .arg(result.errors);
+    if (result.cancelled)
+        summary += english ? QStringLiteral(" Search cancelled; partial results are shown.")
+                           : QStringLiteral(" Поиск отменён; показаны частичные результаты.");
+    if (result.exactCount > static_cast<int>(result.exactMatches.size()) ||
+        result.similarCount > static_cast<int>(result.similarMatches.size()))
+        summary += english ? QStringLiteral(" Display is limited to 500 results per category.")
+                           : QStringLiteral(" Отображение ограничено 500 результатами в каждой категории.");
+
+    QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("IEPSimilarityResultsDialog"));
+    dialog.setWindowTitle(english ? QStringLiteral("Duplicate and visual similarity results")
+                                  : QStringLiteral("Результаты поиска дубликатов и похожих изображений"));
+    dialog.resize(900, 580);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* summaryLabel = new QLabel(summary, &dialog);
+    summaryLabel->setWordWrap(true);
+    layout->addWidget(summaryLabel);
+
+    auto* resultsList = new QListWidget(&dialog);
+    resultsList->setObjectName(QStringLiteral("IEPSimilarityResults"));
+    const auto addMatch = [resultsList, english](const SimilarityMatch& match) {
+        const QString name = QString::fromUtf8(match.asset.nameUtf8.data(),
+                                                static_cast<qsizetype>(match.asset.nameUtf8.size()));
+        const QString label = match.exact
+            ? (english ? QStringLiteral("Exact duplicate · 100% · %1").arg(name)
+                       : QStringLiteral("Точный дубликат · 100% · %1").arg(name))
+            : (english ? QStringLiteral("Similarity %1% · %2").arg(match.score).arg(name)
+                       : QStringLiteral("Сходство %1% · %2").arg(match.score).arg(name));
+        auto* item = new QListWidgetItem(label, resultsList);
+        const QString path = iep::core::ImageDecoder::toQString(pathFromUtf8(match.asset.pathUtf8));
+        item->setToolTip(path);
+        item->setData(Qt::UserRole, QString::fromUtf8(match.asset.pathUtf8.data(),
+                                                      static_cast<qsizetype>(match.asset.pathUtf8.size())));
+        item->setData(Qt::UserRole + 1, QVariant::fromValue<qlonglong>(match.asset.id));
+        item->setData(Qt::UserRole + 2, QVariant::fromValue<qlonglong>(match.asset.mtimeNs));
+    };
+    for (const auto& match : result.exactMatches) addMatch(match);
+    for (const auto& match : result.similarMatches) addMatch(match);
+    if (resultsList->count() == 0) {
+        new QListWidgetItem(english ? QStringLiteral("No duplicates or similar images found.")
+                                    : QStringLiteral("Дубликаты и похожие изображения не найдены."),
+                            resultsList);
+    }
+    layout->addWidget(resultsList, 1);
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    connect(resultsList, &QListWidget::itemDoubleClicked, &dialog,
+        [this, &dialog](QListWidgetItem* item) {
+            if (item == nullptr || !item->data(Qt::UserRole).isValid()) return;
+            const auto path = pathFromUtf8(item->data(Qt::UserRole).toString().toUtf8().toStdString());
+            currentAssetPath_ = path;
+            currentAssetId_ = item->data(Qt::UserRole + 1).toLongLong();
+            currentAssetMtimeNs_ = item->data(Qt::UserRole + 2).toLongLong();
+            showImage(path);
+            updatePropertiesPanel();
+            dialog.accept();
+        });
+    dialog.exec();
+    statusBar()->showMessage(summary, 8000);
 }
 
 void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {

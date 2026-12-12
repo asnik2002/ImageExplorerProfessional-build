@@ -33,6 +33,7 @@ class QListView;
 class QMenu;
 class QPlainTextEdit;
 class QProgressBar;
+class QProgressDialog;
 class QPushButton;
 class QResizeEvent;
 class QSlider;
@@ -71,6 +72,22 @@ private:
         QString persistenceError;
         bool persisted{false};
     };
+    struct SimilarityMatch {
+        iep::core::AssetRecord asset;
+        int score{0};
+        bool exact{false};
+    };
+    struct SimilarityTaskResult {
+        std::vector<SimilarityMatch> exactMatches;
+        std::vector<SimilarityMatch> similarMatches;
+        int processed{0};
+        int total{0};
+        int errors{0};
+        int exactCount{0};
+        int similarCount{0};
+        bool cancelled{false};
+        std::string error;
+    };
 
     void buildUi();
     void buildMenus();
@@ -82,6 +99,8 @@ private:
     void applyOcrResult(const OcrTaskResult& result);
     void searchOcr();
     void searchLibrary(const QString& rawQuery = QString(), bool useAlbumFilters = false);
+    void findSimilarImages();
+    void applySimilaritySearchResult(const SimilarityTaskResult& result);
     void loadLibrary();
     void showSelectedPreview();
     void copySelectedToAlbum();
@@ -123,6 +142,9 @@ private:
     std::shared_ptr<std::atomic_bool> activePreviewCancel_;
     QFutureWatcher<iep::core::ScanSummary> scanWatcher_;
     QFutureWatcher<OcrTaskResult> ocrWatcher_;
+    QFutureWatcher<SimilarityTaskResult> similarityWatcher_;
+    std::shared_ptr<std::atomic_bool> similarityCancel_;
+    std::shared_ptr<std::atomic_int> similarityProgress_;
     std::uint64_t previewRequestId_{0};
     std::vector<QFutureWatcher<PreviewTaskResult>*> previewWatchers_;
     QImage currentPreview_;
@@ -203,6 +225,8 @@ private:
     QLabel* statsLabel_{nullptr};
     QProgressBar* progressBar_{nullptr};
     QPushButton* ocrCancelButton_{nullptr};
+    QProgressDialog* similarityProgressDialog_{nullptr};
+    QTimer* similarityProgressTimer_{nullptr};
 };
 
 } // namespace iep::app

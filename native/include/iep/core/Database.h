@@ -106,6 +106,8 @@ public:
     [[nodiscard]] std::vector<AssetRecord> searchAssets(const AssetSearchQuery& query);
     [[nodiscard]] std::vector<AssetRecord> listAssets(int offset = 0, int limit = 5000);
     [[nodiscard]] std::vector<AssetRecord> listAssetsAfterId(std::int64_t lastId, int limit = 500);
+    [[nodiscard]] std::vector<AssetRecord> listAssetsAfterIdForHashing(std::int64_t lastId,
+                                                                       int limit = 500);
     [[nodiscard]] std::int64_t assetCount();
     [[nodiscard]] int userVersion();
     [[nodiscard]] const std::string& lastError() const noexcept { return lastError_; }

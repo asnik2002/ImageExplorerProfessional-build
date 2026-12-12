@@ -682,7 +682,9 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
 
     auto* searchActions = new QGridLayout;
     albumSearchButton_ = new QPushButton(tr("Найти"), searchTab);
-    albumSimilarButton_ = new QPushButton(tr("Похожие на текущее фото"), searchTab);
+    albumSimilarButton_ = new QPushButton(tr("Дубликаты и похожие"), searchTab);
+    albumSimilarButton_->setObjectName(QStringLiteral("IEPAlbumSimilarButton"));
+    albumSimilarButton_->setToolTip(tr("Поиск точных копий по SHA-256 и визуально похожих изображений по pHash/dHash. Первый поиск рассчитывает хэши и сохраняет их в SQLite; повторные используют кэш."));
     albumAssignCategoryButton_ = new QPushButton(tr("Назначить категорию выделенным фото"), searchTab);
     albumAssignCategoryButton_->setObjectName(QStringLiteral("IEPAlbumAssignCategory"));
     albumResetSearchButton_ = new QPushButton(tr("Сбросить поиск"), searchTab);
@@ -704,9 +706,7 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
     connect(albumSearchInput_, &QLineEdit::returnPressed, this, [this]() {
         if (albumSearchButton_) albumSearchButton_->click();
     });
-    connect(albumSimilarButton_, &QPushButton::clicked, this, [this]() {
-        showPlaceholderDialog(tr("Похожие на текущее фото"), tr("Параметры поиска похожих изображений доступны в этой UI-сборке."));
-    });
+    connect(albumSimilarButton_, &QPushButton::clicked, this, [this]() { findSimilarImages(); });
     connect(albumAssignCategoryButton_, &QPushButton::clicked, this, [this]() { assignCurrentCategory(); });
     albumAssignCategoryButton_->setEnabled(false);
     connect(albumSaveAnnotationButton_, &QPushButton::clicked, this, [this]() { saveCurrentAnnotation(); });

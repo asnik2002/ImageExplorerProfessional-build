@@ -233,3 +233,12 @@ Added a streaming SHA-256 implementation plus 64-bit perceptual hashes: pHash (l
 The hash engine uses the existing bounded ImageDecoder preview path, so perceptual hashing does not decode full-resolution pixels. Exact hashes are streamed in 1 MiB chunks. The UI search action is not wired yet; this commit establishes and tests the engine/cache only.
 
 Tests cover byte-identical exact copies, identical pixels stored in PNG and BMP producing the same perceptual hashes, batched cache persistence and mtime-based invalidation. Windows Release Gate pending.
+
+
+## P0-05 — user-facing duplicate and visual similarity search
+
+Connected the former similarity placeholder to a background search workflow. The selected image is hashed first; the library is then paged in batches of 500. Exact copies are matched by SHA-256; visual matches use the weighted pHash/dHash Hamming score and the existing similarity threshold control. Hashes are cached in SQLite in batches of 100, with mtime checks before and after hashing. The normal thumbnail keyset query remains lightweight; a separate hash query loads the extra columns only for this operation.
+
+The operation reports progress and supports cancellation. Completed hash batches are retained on cancellation. Results are capped at 500 exact and 500 visual matches per search; double-click opens the selected file. A UI integration test seeds a byte-identical copy and a visually identical BMP/PNG pair and verifies one exact plus one visual match.
+
+**Verification:** Windows Release Gate pending.

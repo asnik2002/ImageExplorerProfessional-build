@@ -1002,6 +1002,40 @@ bool Database::updateAssetMetadata(std::int64_t assetId,
     return true;
 }
 
+std::vector<AssetRecord> Database::listAssetsAfterIdForHashing(std::int64_t lastId,
+                                                                            int limit) {
+    std::scoped_lock lock(mutex_);
+    std::vector<AssetRecord> result;
+    if (db_ == nullptr) { setError("Database is not open."); return result; }
+    lastError_.clear();
+    sqlite3_stmt* statement = nullptr;
+    const char* sql =
+        "SELECT id,path,name,mtime_ns,COALESCE(sha256,''),COALESCE(phash,''),COALESCE(dhash,'') "
+        "FROM assets WHERE status='ok' AND id>? ORDER BY id LIMIT ?;";
+    if (sqlite3_prepare_v2(db_, sql, -1, &statement, nullptr) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_));
+        return result;
+    }
+    sqlite3_bind_int64(statement, 1, lastId);
+    sqlite3_bind_int(statement, 2, limit);
+    int stepResult = SQLITE_OK;
+    while ((stepResult = sqlite3_step(statement)) == SQLITE_ROW) {
+        AssetRecord record;
+        record.id = sqlite3_column_int64(statement, 0);
+        record.pathUtf8 = columnText(statement, 1);
+        record.nameUtf8 = columnText(statement, 2);
+        record.mtimeNs = sqlite3_column_int64(statement, 3);
+        record.sha256 = columnText(statement, 4);
+        record.phash = columnText(statement, 5);
+        record.dhash = columnText(statement, 6);
+        record.status = "ok";
+        result.push_back(std::move(record));
+    }
+    if (stepResult != SQLITE_DONE) setError(sqlite3_errmsg(db_));
+    sqlite3_finalize(statement);
+    return result;
+}
+
 std::optional<AssetRecord> Database::assetById(std::int64_t assetId) {
     std::scoped_lock lock(mutex_);
     if (db_ == nullptr) { setError("Database is not open."); return std::nullopt; }
@@ -1234,7 +1268,7 @@ std::vector<AssetRecord> Database::listAssetsAfterId(std::int64_t lastId, int li
     if (db_ == nullptr) { setError("Database is not open."); return assets; }
     sqlite3_stmt* statement = nullptr;
     const char* sql = R"SQL(
-        SELECT id,path,name,mtime_ns,COALESCE(sha256,''),COALESCE(phash,''),COALESCE(dhash,'')
+        SELECT id,path,name,mtime_ns
         FROM assets WHERE status='ok' AND id>? ORDER BY id LIMIT ?;
     )SQL";
     if (sqlite3_prepare_v2(db_, sql, -1, &statement, nullptr) != SQLITE_OK) {
@@ -1255,9 +1289,6 @@ std::vector<AssetRecord> Database::listAssetsAfterId(std::int64_t lastId, int li
         record.pathUtf8 = columnText(statement, 1);
         record.nameUtf8 = columnText(statement, 2);
         record.mtimeNs = sqlite3_column_int64(statement, 3);
-        record.sha256 = columnText(statement, 4);
-        record.phash = columnText(statement, 5);
-        record.dhash = columnText(statement, 6);
         record.status = "ok";
         assets.push_back(std::move(record));
     }

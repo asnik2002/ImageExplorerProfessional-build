@@ -20,6 +20,8 @@
 #include <QLabel>
 #include <QAction>
 #include <QListView>
+#include <QListWidget>
+#include <chrono>
 #include <QItemSelectionModel>
 #include <QMenuBar>
 #include <QSlider>
@@ -34,7 +36,6 @@
 #include <QtTest>
 
 #include <filesystem>
-#include <chrono>
 
 class NativeUiParityTests final : public QObject {
     Q_OBJECT
@@ -393,6 +394,96 @@ private slots:
         }
         settings.remove(QStringLiteral("album_root"));
         settings.sync();
+    }
+
+    void similaritySearchFindsExactAndVisualDuplicates() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        QImage pattern(64, 64, QImage::Format_RGB32);
+        for (int y = 0; y < pattern.height(); ++y) {
+            for (int x = 0; x < pattern.width(); ++x) {
+                pattern.setPixel(x, y, qRgb((x * 3 + y) & 0xff,
+                                            (y * 4 + x / 2) & 0xff,
+                                            ((x + y) * 2) & 0xff));
+            }
+        }
+
+        const QString referencePath = QDir(temporary.path()).filePath(QStringLiteral("reference.png"));
+        const QString exactPath = QDir(temporary.path()).filePath(QStringLiteral("exact-copy.png"));
+        const QString visualPath = QDir(temporary.path()).filePath(QStringLiteral("same-pixels.bmp"));
+        QVERIFY(pattern.save(referencePath, "PNG"));
+        QVERIFY(QFile::copy(referencePath, exactPath));
+        QVERIFY(pattern.save(visualPath, "BMP"));
+
+        const QString databasePath = QDir(temporary.path()).filePath(QStringLiteral("similarity.sqlite3"));
+        const std::filesystem::path nativeDatabasePath(databasePath.toStdWString());
+        const auto toAsset = [&temporary](const QString& path) {
+            iep::core::AssetRecord asset;
+            const std::filesystem::path nativePath(path.toStdWString());
+            asset.pathUtf8 = path.toUtf8().toStdString();
+            asset.rootUtf8 = temporary.path().toUtf8().toStdString();
+            asset.nameUtf8 = QFileInfo(path).fileName().toUtf8().toStdString();
+            asset.extension = QFileInfo(path).suffix().toLower().prepend(QChar(u'.')).toStdString();
+            asset.format = QFileInfo(path).suffix().toLower().toStdString();
+            asset.mode = "RGB";
+            asset.size = QFileInfo(path).size();
+            const auto modified = std::filesystem::last_write_time(nativePath);
+            asset.mtimeNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                modified.time_since_epoch()).count();
+            asset.width = 64;
+            asset.height = 64;
+            asset.frames = 1;
+            asset.bitDepth = 24;
+            return asset;
+        };
+
+        iep::core::Database seed(nativeDatabasePath);
+        QVERIFY2(seed.open(), seed.lastError().c_str());
+        const std::vector<iep::core::AssetRecord> assets{
+            toAsset(referencePath), toAsset(exactPath), toAsset(visualPath)};
+        QVERIFY2(seed.upsertAssets(assets), seed.lastError().c_str());
+        seed.close();
+
+        QSettings settings;
+        settings.setValue(QStringLiteral("language"), QStringLiteral("ru"));
+        iep::app::MainWindow window(nativeDatabasePath);
+        window.resize(1500, 950);
+        window.show();
+        auto* list = window.findChild<QListView*>(QStringLiteral("IEPThumbnailList"));
+        auto* searchButton = window.findChild<QPushButton*>(QStringLiteral("IEPAlbumSimilarButton"));
+        QVERIFY(list && searchButton);
+        QTRY_COMPARE_WITH_TIMEOUT(list->model()->rowCount(), 3, 5000);
+        list->setCurrentIndex(list->model()->index(0, 0));
+        QTRY_VERIFY_WITH_TIMEOUT(searchButton->isEnabled(), 5000);
+
+        bool dialogSeen = false;
+        int exactRows = 0;
+        int similarRows = 0;
+        QTimer resultDialogPoll;
+        resultDialogPoll.setInterval(30);
+        connect(&resultDialogPoll, &QTimer::timeout, &window, [&]() {
+            for (QWidget* widget : QApplication::topLevelWidgets()) {
+                auto* dialog = qobject_cast<QDialog*>(widget);
+                if (!dialog || dialog->objectName() != QStringLiteral("IEPSimilarityResultsDialog"))
+                    continue;
+                auto* results = dialog->findChild<QListWidget*>(QStringLiteral("IEPSimilarityResults"));
+                if (!results) continue;
+                for (int index = 0; index < results->count(); ++index) {
+                    const QString label = results->item(index)->text();
+                    if (label.contains(QStringLiteral("Точный дубликат"))) ++exactRows;
+                    else if (label.contains(QStringLiteral("Сходство"))) ++similarRows;
+                }
+                dialogSeen = true;
+                dialog->accept();
+                resultDialogPoll.stop();
+                return;
+            }
+        });
+        resultDialogPoll.start();
+        searchButton->click();
+        QTRY_VERIFY_WITH_TIMEOUT(dialogSeen, 15000);
+        QCOMPARE(exactRows, 1);
+        QCOMPARE(similarRows, 1);
     }
 
     void fullscreenShowsOnlyImageAndEscapeClosesIt() {
