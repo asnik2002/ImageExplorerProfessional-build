@@ -193,8 +193,14 @@ private slots:
             QTest::keyClick(modal, Qt::Key_Escape);
             escapeClosedDialog = !modal->isVisible();
             if (!escapeClosedDialog) modal->close();
-        }
-        );
+        });
+
+        fullscreenAction->trigger();
+        QVERIFY(modalFound);
+        QVERIFY(onlyImageVisible);
+        QVERIFY(mainWindowHidden);
+        QVERIFY(escapeClosedDialog);
+        QVERIFY(window.isVisible());
     }
 
 };
