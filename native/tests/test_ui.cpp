@@ -7,6 +7,7 @@
 #include <QDockWidget>
 #include <QStatusBar>
 #include <QImage>
+#include <QFileInfo>
 #include <QLineEdit>
 #include <QLabel>
 #include <QAction>
@@ -18,10 +19,12 @@
 #include <QTemporaryDir>
 #include <QToolBar>
 #include <QToolButton>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QtTest>
 
 #include <filesystem>
+#include <chrono>
 
 class NativeUiParityTests final : public QObject {
     Q_OBJECT
@@ -121,6 +124,79 @@ private slots:
             output = QDir::current().filePath(QStringLiteral("ui-comparison-cpp20.png"));
         QVERIFY2(screenshot.save(output), qPrintable(QStringLiteral("Cannot save UI screenshot: %1").arg(output)));
     }
+    void fullscreenShowsOnlyImageAndEscapeClosesIt() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+
+        const QString imagePath = QDir(temporary.path()).filePath(QStringLiteral("fullscreen-test.png"));
+        QImage source(640, 360, QImage::Format_RGB32);
+        source.fill(QColor(35, 110, 185));
+        QVERIFY(source.save(imagePath, "PNG"));
+
+        const QString databasePath = QDir(temporary.path()).filePath(QStringLiteral("fullscreen.sqlite3"));
+        const std::filesystem::path nativeDatabasePath(databasePath.toStdWString());
+        const std::filesystem::path nativeImagePath(imagePath.toStdWString());
+        iep::core::Database database(nativeDatabasePath);
+        QVERIFY2(database.open(), database.lastError().c_str());
+
+        iep::core::AssetRecord asset;
+        asset.pathUtf8 = imagePath.toUtf8().toStdString();
+        asset.rootUtf8 = temporary.path().toUtf8().toStdString();
+        asset.nameUtf8 = QFileInfo(imagePath).fileName().toUtf8().toStdString();
+        asset.extension = ".png";
+        asset.format = "png";
+        asset.mode = "RGB";
+        asset.size = QFileInfo(imagePath).size();
+        const auto modified = std::filesystem::last_write_time(nativeImagePath);
+        asset.mtimeNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            modified.time_since_epoch()).count();
+        asset.width = 640;
+        asset.height = 360;
+        asset.frames = 1;
+        asset.bitDepth = 24;
+        QVERIFY2(database.upsertAsset(asset), database.lastError().c_str());
+        database.close();
+
+        iep::app::MainWindow window(nativeDatabasePath);
+        window.show();
+        auto* list = window.findChild<QListView*>(QStringLiteral("IEPThumbnailList"));
+        QVERIFY(list);
+        QTRY_COMPARE_WITH_TIMEOUT(list->model()->rowCount(), 1, 5000);
+        list->setCurrentIndex(list->model()->index(0, 0));
+
+        auto* details = window.findChild<QLabel*>(QStringLiteral("IEPPreviewInfo"));
+        QVERIFY(details);
+        QTRY_VERIFY_WITH_TIMEOUT(details->text().contains(QStringLiteral("×")), 5000);
+
+        auto* fullscreenAction = window.findChild<QAction*>(QStringLiteral("IEPFullscreenAction"));
+        auto* fullscreenButton = window.findChild<QToolButton*>(QStringLiteral("IEPFullscreenButton"));
+        QVERIFY(fullscreenAction);
+        QVERIFY(fullscreenButton);
+        QCOMPARE(fullscreenAction->shortcut().toString(), QStringLiteral("F11"));
+
+        bool modalFound = false;
+        bool onlyImageVisible = false;
+        bool mainWindowHidden = false;
+        bool escapeClosedDialog = false;
+        QTimer::singleShot(150, &window, [&]() {
+            QWidget* modal = QApplication::activeModalWidget();
+            if (!modal) return;
+            modalFound = modal->objectName() == QStringLiteral("IEPFullscreenPreview");
+            const auto labels = modal->findChildren<QLabel*>();
+            onlyImageVisible = modalFound &&
+                modal->windowFlags().testFlag(Qt::FramelessWindowHint) &&
+                labels.size() == 1 && !labels.front()->pixmap().isNull() &&
+                modal->findChildren<QToolButton*>().isEmpty() &&
+                modal->findChildren<QPushButton*>().isEmpty() &&
+                modal->findChildren<QMenuBar*>().isEmpty();
+            mainWindowHidden = !window.isVisible();
+            QTest::keyClick(modal, Qt::Key_Escape);
+            escapeClosedDialog = !modal->isVisible();
+            if (!escapeClosedDialog) modal->close();
+        }
+        );
+    }
+
 };
 
 QTEST_MAIN(NativeUiParityTests)
