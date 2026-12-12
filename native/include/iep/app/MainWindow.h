@@ -55,6 +55,7 @@ public:
                         QWidget* parent = nullptr,
                         std::shared_ptr<iep::core::OcrEngine> ocrEngine = {});
     ~MainWindow() override;
+    void scanFolder(const QString& folder);
 
 protected:
     void closeEvent(QCloseEvent* event) override;

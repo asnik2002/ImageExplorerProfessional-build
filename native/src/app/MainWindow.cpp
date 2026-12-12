@@ -215,8 +215,11 @@ MainWindow::~MainWindow() {
 void MainWindow::chooseFolderAndScan() {
     if (scanWatcher_.isRunning() || similarityWatcher_.isRunning()) return;
     const QString folder = QFileDialog::getExistingDirectory(this, tr("Выберите папку с изображениями"));
-    if (folder.isEmpty()) return;
+    if (!folder.isEmpty()) scanFolder(folder);
+}
 
+void MainWindow::scanFolder(const QString& folder) {
+    if (closing_ || scanWatcher_.isRunning() || similarityWatcher_.isRunning()) return;
     addLibraryRoot(folder);
     const std::filesystem::path root(folder.toStdWString());
     const auto databasePath = databasePath_;

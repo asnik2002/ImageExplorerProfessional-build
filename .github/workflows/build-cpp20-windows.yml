@@ -292,6 +292,9 @@ jobs:
       - name: Verify graceful and emergency process exit on Windows
         run: python native/tools/check_shutdown.py dist/native/ImageExplorerProfessional.exe dist/native/SHUTDOWN_TEST.json
 
+      - name: Close visible Windows application during live indexing
+        run: python native/tools/check_scan_close.py dist/native/ImageExplorerProfessional.exe native/tests/fixtures/ocr_en.png dist/native/SCAN_CLOSE_TEST.json
+
       - name: Benchmark normal-mode startup (20 fresh processes)
         shell: pwsh
         run: |

@@ -164,6 +164,16 @@ int main(int argc, char* argv[]) {
             window.resize(1280, 800);
         }
         window.show();
+        const auto arguments = application.arguments();
+        const auto scanIndex = arguments.indexOf(QStringLiteral("--scan-folder"));
+        if (scanIndex >= 0) {
+            if (headlessTest || scanIndex + 1 >= arguments.size()) return 2;
+            const QFileInfo folder(arguments.at(scanIndex + 1));
+            if (!folder.isDir()) return 2;
+            QTimer::singleShot(0, &window, [&window, path = folder.absoluteFilePath()] {
+                window.scanFolder(path);
+            });
+        }
         if (uiSnapshot) {
             // QMainWindow may defer dock layout until after show(); apply the
             // reference geometry only after the dock layout is active.
