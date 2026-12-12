@@ -1160,6 +1160,10 @@ void MainWindow::showSettingsDialog() {
 }
 
 void MainWindow::showHelpDialog() {
+    // Keep navigation state alive until after the dialog and its child widgets
+    // are destroyed; signal connections below capture these objects by reference.
+    QStringList history;
+    int historyIndex = -1;
     QDialog dialog(this);
     dialog.setWindowTitle(tr("Справка — Image Explorer Professional"));
     dialog.resize(1000, 700);
@@ -1250,8 +1254,6 @@ void MainWindow::showHelpDialog() {
         item->setData(0, Qt::UserRole, topic.second);
     }
     actions->setExpanded(true);
-    QStringList history;
-    int historyIndex = -1;
     backButton->setEnabled(false);
     forwardButton->setEnabled(false);
     const auto updateHistoryButtons = [backButton, forwardButton, &history, &historyIndex]() {
