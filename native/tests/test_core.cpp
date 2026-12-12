@@ -11,6 +11,7 @@
 #include <QDir>
 #include <QFile>
 #include <QImage>
+#include <QImageReader>
 #include <QColor>
 #include <QRegularExpression>
 #include <QIcon>
@@ -101,6 +102,7 @@ private slots:
     void decoderRegistryListsInstalledFormats();
     void decoderMatrixDecodesInstalledFormats();
     void decoderRejectsOversizedImageHeaders();
+    void decoderEnforcesQtAllocationLimit();
     void imageCacheKeyTracksFileChanges();
     void corruptImageIsRejected();
     void scannerFindsNestedImages();
@@ -207,6 +209,21 @@ void NativeCoreTests::decoderRejectsOversizedImageHeaders() {
     const auto dimensionInfo = ImageDecoder::probe(std::filesystem::path(dimensionLimitPath.toStdWString()));
     QVERIFY(!dimensionInfo.ok);
     QVERIFY(dimensionInfo.error.contains(QStringLiteral("safe decode limit")));
+}
+
+void NativeCoreTests::decoderEnforcesQtAllocationLimit() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString path = temporary.filePath(QStringLiteral("allocation-limit.png"));
+    QImage image(16, 16, QImage::Format_RGB32);
+    image.fill(Qt::magenta);
+    QVERIFY(image.save(path, "PNG"));
+
+    const auto preview = ImageDecoder::decodePreview(
+        std::filesystem::path(path.toStdWString()), QSize(16, 16));
+    QVERIFY2(preview.ok(), qPrintable(preview.error));
+    QCOMPARE(QImageReader::allocationLimit(),
+             static_cast<int>(ImageDecoder::MaxUnscaledDecodeBytes / (1024ll * 1024ll)));
 }
 
 void NativeCoreTests::imageCacheKeyTracksFileChanges() {
