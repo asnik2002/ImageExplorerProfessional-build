@@ -1042,9 +1042,9 @@ void MainWindow::buildMenus() {
     addMenuAction(toolsMenu_, tr("Пакетная обработка"), this,
         [this]() { showPlaceholderDialog(tr("Пакетная обработка"), tr("Конвейер пакетной обработки изображений.")); });
     addMenuAction(toolsMenu_, tr("Создать контактный лист…"), this,
-        [this]() { createImageSheet(true); });
+        [this]() { createImageSheet(true); })->setObjectName(QStringLiteral("IEPContactSheetAction"));
     addMenuAction(toolsMenu_, tr("Склеить изображения…"), this,
-        [this]() { createImageSheet(false); });
+        [this]() { createImageSheet(false); })->setObjectName(QStringLiteral("IEPCollageAction"));
     addMenuAction(toolsMenu_, tr("Гистограмма…"), this,
         [this]() { showHistogram(); })->setObjectName(QStringLiteral("IEPHistogramAction"));
     addMenuAction(toolsMenu_, tr("Редактировать EXIF…"), this,

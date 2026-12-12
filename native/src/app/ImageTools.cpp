@@ -234,6 +234,7 @@ void MainWindow::createImageSheet(bool captions) {
     if (!accepted) return;
     QDialog dialog(this);
     dialog.setWindowTitle(title);
+    dialog.setObjectName(QStringLiteral("IEPSheetPreview"));
     auto* layout = new QVBoxLayout(&dialog);
     auto* preview = new QLabel(tr("Подготовка изображений…"), &dialog);
     preview->setAlignment(Qt::AlignCenter);

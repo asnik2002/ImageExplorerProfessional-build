@@ -3,6 +3,8 @@
 #include <QApplication>
 #include <QDialogButtonBox>
 #include <QFileDialog>
+#include <QInputDialog>
+#include <QElapsedTimer>
 #include <QSpinBox>
 #include <QDialog>
 #include <QComboBox>
@@ -658,6 +660,35 @@ private slots:
         QVERIFY(differenceOpacityDisabled);
         QVERIFY(combinedVisible);
         QVERIFY(sideBySideHidden);
+        // Drive the same asynchronous sheet preview used by both menu actions.
+        for (const auto name : {QStringLiteral("IEPContactSheetAction"), QStringLiteral("IEPCollageAction")}) {
+            auto* action = window.findChild<QAction*>(name);
+            QVERIFY(action);
+            bool ready = false;
+            QTimer responder;
+            QElapsedTimer elapsed;
+            elapsed.start();
+            connect(&responder, &QTimer::timeout, &window, [&] {
+                auto* modal = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if (!modal) return;
+                if (elapsed.elapsed() > 8000) { modal->reject(); return; }
+                if (auto* input = qobject_cast<QInputDialog*>(modal)) {
+                    input->setIntValue(2);
+                    input->accept();
+                } else if (modal->objectName() == QStringLiteral("IEPSheetPreview")) {
+                    auto* box = modal->findChild<QDialogButtonBox*>();
+                    if (box && box->button(QDialogButtonBox::Save)->isEnabled()) {
+                        ready = true;
+                        modal->reject();
+                    }
+                } else {
+                    modal->reject();
+                }
+            });
+            responder.start(20);
+            action->trigger();
+            QVERIFY(ready);
+        }
     }
 
     void fullscreenShowsOnlyImageAndEscapeClosesIt() {
@@ -742,29 +773,32 @@ private slots:
         });
         histogram->trigger();
         QVERIFY(channelsOk);
-        const QString copyPath = temporary.filePath(QStringLiteral("копия.png"));
         const bool nativeDisabled = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
         QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
-        QTimer::singleShot(0, &window, [&] {
-            auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget());
-            if (!dlg) return;
-            auto* edge = dlg->findChild<QSpinBox*>(QStringLiteral("IEPExportEdge"));
-            auto* box = dlg->findChild<QDialogButtonBox*>();
-            if (!edge || !box) { dlg->reject(); return; }
-            edge->setValue(160);
-            QTimer::singleShot(0, dlg, [&] {
-                auto* picker = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
-                if (!picker) return;
-                picker->selectFile(copyPath);
-                QMetaObject::invokeMethod(picker, "accept", Qt::QueuedConnection);
+        for (const bool jpeg : {false, true}) {
+            const QString copyPath = temporary.filePath(jpeg ? QStringLiteral("копия.jpg") : QStringLiteral("копия.png"));
+            QTimer::singleShot(0, &window, [&] {
+                auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if (!dlg) return;
+                auto* edge = dlg->findChild<QSpinBox*>(QStringLiteral("IEPExportEdge"));
+                auto* box = dlg->findChild<QDialogButtonBox*>();
+                if (!edge || !box) { dlg->reject(); return; }
+                if (auto* fmt = dlg->findChild<QComboBox*>()) fmt->setCurrentIndex(jpeg ? 1 : 0);
+                edge->setValue(160);
+                QTimer::singleShot(0, dlg, [&] {
+                    auto* picker = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+                    if (!picker) return;
+                    picker->selectFile(copyPath);
+                    QMetaObject::invokeMethod(picker, "accept", Qt::QueuedConnection);
+                });
+                box->button(QDialogButtonBox::Save)->click();
             });
-            box->button(QDialogButtonBox::Save)->click();
-        });
-        exportCopy->trigger();
+            exportCopy->trigger();
+            const QImage exported(copyPath);
+            QCOMPARE(exported.size(), QSize(160, 90));
+            QVERIFY(exported.pixelColor(80, 45).red() <= (jpeg ? 3 : 0));
+        }
         QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, nativeDisabled);
-        const QImage exported(copyPath);
-        QCOMPARE(exported.size(), QSize(160, 90));
-        QCOMPARE(exported.pixelColor(80, 45).red(), 0);
         QCOMPARE(QImage(imagePath).pixelColor(0, 0), QColor(35,110,185));
         reset->click();
         const QColor before = centreColor();
