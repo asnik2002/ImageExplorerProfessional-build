@@ -6,7 +6,12 @@
 
 #include <QFileDialog>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QPlainTextEdit>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonParseError>
+#include <QSet>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QListView>
@@ -15,6 +20,9 @@
 #include <QListWidgetItem>
 #include <QItemSelectionModel>
 #include <QMessageBox>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QFormLayout>
 #include <QRegularExpression>
 #include <QStringList>
 #include <QPixmap>
@@ -724,6 +732,143 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
     journal_->log(QStringLiteral("catalog.search.completed"),
                   QStringLiteral("query=%1 results=%2").arg(source).arg(results.size()));
     dialog.exec();
+}
+
+void MainWindow::editCurrentAnnotation() {
+    if (currentAssetId_ <= 0) {
+        statusBar()->showMessage(tr("Сначала выберите изображение из библиотеки."), 8000);
+        return;
+    }
+
+    const auto existing = database_->getAnnotation(currentAssetId_);
+    const std::string databaseError = database_->lastError();
+    if (!databaseError.empty()) {
+        QMessageBox::warning(this, tr("Категоризация изображения"),
+            tr("Не удалось прочитать свойства изображения: %1")
+                .arg(QString::fromUtf8(databaseError.data(), static_cast<qsizetype>(databaseError.size()))));
+        return;
+    }
+
+    QJsonParseError parseError;
+    const QByteArray tagsBytes(existing.tagsJson.data(), static_cast<qsizetype>(existing.tagsJson.size()));
+    const QJsonDocument tagsDocument = QJsonDocument::fromJson(tagsBytes, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !tagsDocument.isArray()) {
+        QMessageBox::warning(this, tr("Категоризация изображения"),
+            tr("Сохранённые теги имеют некорректный формат. Исходные данные не изменены."));
+        return;
+    }
+
+    QStringList tagLines;
+    for (const auto& value : tagsDocument.array()) {
+        if (!value.isString()) {
+            QMessageBox::warning(this, tr("Категоризация изображения"),
+                tr("Список тегов содержит некорректный элемент. Исходные данные не изменены."));
+            return;
+        }
+        tagLines.push_back(value.toString());
+    }
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Свойства и категория изображения"));
+    dialog.resize(520, 460);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* form = new QFormLayout;
+
+    auto* category = new QComboBox(&dialog);
+    category->addItem(tr("Без категории"), QString());
+    category->addItem(tr("Фотографии"), QStringLiteral("photo"));
+    category->addItem(tr("Документы"), QStringLiteral("document"));
+    category->addItem(tr("Чертежи"), QStringLiteral("drawing"));
+    category->addItem(tr("Счета"), QStringLiteral("invoice"));
+    category->addItem(tr("Другое"), QStringLiteral("other"));
+    const QString currentCategory = QString::fromUtf8(
+        existing.category.data(), static_cast<qsizetype>(existing.category.size()));
+    const int categoryIndex = category->findData(currentCategory);
+    category->setCurrentIndex(categoryIndex >= 0 ? categoryIndex : 0);
+    form->addRow(tr("Категория"), category);
+
+    auto* rating = new QComboBox(&dialog);
+    rating->addItem(tr("Без оценки"), 0);
+    for (int value = 1; value <= 5; ++value)
+        rating->addItem(tr("%1 звёзд").arg(value), value);
+    const int ratingIndex = rating->findData(existing.rating);
+    rating->setCurrentIndex(ratingIndex >= 0 ? ratingIndex : 0);
+    form->addRow(tr("Рейтинг"), rating);
+
+    auto* favorite = new QCheckBox(tr("Добавить в избранное"), &dialog);
+    favorite->setChecked(existing.favorite);
+    form->addRow(QString(), favorite);
+
+    auto* color = new QLineEdit(&dialog);
+    color->setMaxLength(256);
+    color->setText(QString::fromUtf8(
+        existing.colorLabel.data(), static_cast<qsizetype>(existing.colorLabel.size())));
+    form->addRow(tr("Цветовая метка"), color);
+
+    auto* tags = new QPlainTextEdit(&dialog);
+    tags->setPlaceholderText(tr("Каждый тег — с новой строки"));
+    tags->setPlainText(tagLines.join(QLatin1Char('\n')));
+    tags->setMaximumBlockCount(100);
+    form->addRow(tr("Теги"), tags);
+
+    layout->addLayout(form);
+    auto* hint = new QLabel(tr("Теги сохраняются локально в каталоге. Оригинальный файл изображения не изменяется."), &dialog);
+    hint->setWordWrap(true);
+    layout->addWidget(hint);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+
+    if (dialog.exec() != QDialog::Accepted) return;
+
+    QJsonArray updatedTags;
+    QSet<QString> uniqueTags;
+    const QStringList inputTags = tags->toPlainText().split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    for (const QString& rawTag : inputTags) {
+        const QString tag = rawTag.trimmed();
+        if (tag.isEmpty()) continue;
+        if (tag.size() > 256) {
+            QMessageBox::warning(this, tr("Категоризация изображения"),
+                tr("Один из тегов превышает ограничение 256 символов. Изменения не сохранены."));
+            return;
+        }
+        const QString key = tag.toCaseFolded();
+        if (uniqueTags.contains(key)) continue;
+        uniqueTags.insert(key);
+        updatedTags.append(tag);
+        if (updatedTags.size() > 100) {
+            QMessageBox::warning(this, tr("Категоризация изображения"),
+                tr("Разрешено не более 100 тегов на изображение. Изменения не сохранены."));
+            return;
+        }
+    }
+
+    iep::core::AssetAnnotationRecord updated = existing;
+    updated.assetId = currentAssetId_;
+    updated.category = category->currentData().toString().toStdString();
+    updated.rating = rating->currentData().toInt();
+    updated.favorite = favorite->isChecked();
+    updated.colorLabel = color->text().trimmed().toUtf8().toStdString();
+    updated.tagsJson = QJsonDocument(updatedTags).toJson(QJsonDocument::Compact).toStdString();
+
+    if (!database_->upsertAnnotation(updated)) {
+        const std::string error = database_->lastError();
+        QMessageBox::warning(this, tr("Категоризация изображения"),
+            tr("Не удалось сохранить свойства: %1")
+                .arg(QString::fromUtf8(error.data(), static_cast<qsizetype>(error.size()))));
+        return;
+    }
+
+    journal_->log(QStringLiteral("catalog.annotation.updated"),
+        QStringLiteral("asset_id=%1 category=%2 rating=%3 favorite=%4 tags=%5")
+            .arg(currentAssetId_)
+            .arg(category->currentData().toString())
+            .arg(updated.rating)
+            .arg(updated.favorite ? 1 : 0)
+            .arg(updatedTags.size()));
+    updatePropertiesPanel();
+    statusBar()->showMessage(tr("Категория, рейтинг и теги сохранены."), 6000);
 }
 
 void MainWindow::loadLibrary() {
