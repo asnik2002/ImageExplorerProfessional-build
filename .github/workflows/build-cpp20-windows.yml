@@ -438,6 +438,7 @@ jobs:
         run: |
           Copy-Item 'native/PACKAGE_README_RU.md' 'dist/native/README_RU.md' -Force
           Copy-Item 'native/KNOWN_LIMITATIONS_0.4.6_RU.md' 'dist/native/KNOWN_LIMITATIONS_RU.md' -Force
+          Copy-Item 'native/CODE_REVIEW_0.4.6_CPP20_RU.md' 'dist/native/CODE_REVIEW_RU.md' -Force
 
       - name: Record build manifest and SHA-256
         shell: pwsh
