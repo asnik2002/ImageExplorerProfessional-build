@@ -301,6 +301,34 @@ jobs:
           Write-Host "Normal-mode startup median: $median ms; observed p95: $p95 ms"
           if ($p95 -gt 2500) { throw "Startup benchmark exceeded 2500 ms: observed p95 $p95 ms." }
 
+      - name: Capture 100k catalogue benchmark metrics
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
+          $benchmarkExe = (Resolve-Path 'build/native/iep_catalog_benchmark.exe').Path
+          $benchmarkLog = Join-Path $env:RUNNER_TEMP 'iep-catalog-benchmark.txt'
+          & $benchmarkExe -v1 *> $benchmarkLog
+          $benchmarkExit = $LASTEXITCODE
+          $benchmarkText = Get-Content $benchmarkLog -Raw
+          Write-Host $benchmarkText
+          if ($benchmarkExit -ne 0) { throw "100k catalogue benchmark returned exit code $benchmarkExit." }
+          $match = [regex]::Match($benchmarkText, 'IEP_CATALOG_BENCHMARK rows=(\d+) batch_size=(\d+) page_size=(\d+) pages=(\d+) insert_ms=(\d+) query_ms=(\d+) initial_model_rows=(\d+)')
+          if (!$match.Success) { throw '100k catalogue benchmark metrics were not emitted.' }
+          $benchmark = [ordered]@{
+            rows = [int]$match.Groups[1].Value
+            batchSize = [int]$match.Groups[2].Value
+            pageSize = [int]$match.Groups[3].Value
+            pages = [int]$match.Groups[4].Value
+            insertMs = [long]$match.Groups[5].Value
+            queryMs = [long]$match.Groups[6].Value
+            initialModelRows = [int]$match.Groups[7].Value
+            pagingStrategy = 'keyset by monotonically increasing asset id'
+            source = 'iep_catalog_benchmark.exe -v1'
+          }
+          if ($benchmark.rows -ne 100000 -or $benchmark.pages -ne 100) { throw '100k catalogue benchmark did not process all expected rows/pages.' }
+          $benchmark | ConvertTo-Json -Depth 4 | Set-Content 'dist/native/CATALOG_BENCHMARK.json' -Encoding utf8
+
       - name: Capture actual C++20 executable UI screenshot
         shell: pwsh
         run: |
@@ -399,6 +427,27 @@ jobs:
           "$hash  UI_REFERENCE_0.4.5.png" | Set-Content 'dist/native/UI_REFERENCE_0.4.5_SHA256.txt'
           Write-Host "Included reference screenshot: $($reference.FullName)"
 
+      - name: Compare native UI screenshot with original 0.4.5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
+          $compare = (Resolve-Path 'build/native/iep_ui_compare.exe').Path
+          $report = (Join-Path $env:GITHUB_WORKSPACE 'dist/native/UI_COMPARISON_METRICS.json')
+          & $compare 'dist/native/UI_REFERENCE_0.4.5.png' 'dist/native/UI_COMPARISON_CPP20.png' $report
+          if ($LASTEXITCODE -ne 0) { throw 'Native UI screenshot comparison failed.' }
+          if (!(Test-Path 'dist/native/UI_COMPARISON_DIFF.png')) { throw 'Native UI difference image is missing.' }
+          $metrics = Get-Content $report -Raw | ConvertFrom-Json
+          $global = $metrics.global
+          Write-Host ("UI comparison: exact pixels={0:N2}%, MAE={1:N4}, global SSIM={2:N5}" -f $global.exactPixelPercent, $global.meanAbsoluteErrorRgb, $global.ssimGlobal)
+
+      - name: Add Russian package documentation
+        shell: pwsh
+        run: |
+          Copy-Item 'native/PACKAGE_README_RU.md' 'dist/native/README_RU.md' -Force
+          Copy-Item 'native/KNOWN_LIMITATIONS_0.4.6_RU.md' 'dist/native/KNOWN_LIMITATIONS_RU.md' -Force
+          Copy-Item 'native/CODE_REVIEW_0.4.6_CPP20_RU.md' 'dist/native/CODE_REVIEW_RU.md' -Force
+
       - name: Record build manifest and SHA-256
         shell: pwsh
         run: |
@@ -438,7 +487,13 @@ jobs:
           if (!(Test-Path 'dist/native/UI_REFERENCE_0.4.5.png')) { throw 'The original 0.4.5 UI reference screenshot is missing.' }
 
           $exeSize = (Get-Item $exe).Length
+          $uiComparison = Get-Content 'dist/native/UI_COMPARISON_METRICS.json' -Raw | ConvertFrom-Json
+          $uiGlobal = $uiComparison.global
           $startupBenchmark = Get-Content 'dist/native/STARTUP_BENCHMARK.json' -Raw | ConvertFrom-Json
+          $catalogBenchmark = Get-Content 'dist/native/CATALOG_BENCHMARK.json' -Raw | ConvertFrom-Json
+          if ($catalogBenchmark.rows -ne 100000 -or $catalogBenchmark.pages -ne 100) {
+            throw 'Catalogue benchmark report is missing or incomplete.'
+          }
           if ($startupBenchmark.result -ne 'PASS' -or $startupBenchmark.sampleCount -ne 20) {
             throw 'Normal-mode startup benchmark is missing or did not pass.'
           }
@@ -446,6 +501,19 @@ jobs:
           foreach ($file in (Get-ChildItem -Path (Join-Path $stage 'tessdata') -Filter '*.traineddata')) {
             $tessdataHashes[$file.BaseName] = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           }
+          $payloadFiles = @(
+            Get-ChildItem -Path $stage -File -Recurse -Force |
+              Where-Object { $_.Name -notin @('BUILD_MANIFEST.json', 'acceptance_latest.json', 'SHA256SUMS.txt') } |
+              Sort-Object FullName |
+              ForEach-Object {
+                $relative = [System.IO.Path]::GetRelativePath($stage, $_.FullName).Replace('\', '/')
+                [ordered]@{
+                  path = $relative
+                  sizeBytes = [long]$_.Length
+                  sha256 = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+                }
+              }
+          )
           $manifest = [ordered]@{
             product = 'Image Explorer Professional'
             version = '0.4.6'
@@ -470,10 +538,20 @@ jobs:
             ctestTestCaseCount = $ctestCases.Count
             ctestSkippedCount = $ctestSkipped
             catalogBenchmark = 'PASS'
+            catalogBenchmarkMetrics = 'RECORDED'
+            catalogRows = $catalogBenchmark.rows
+            catalogInsertMs = $catalogBenchmark.insertMs
+            catalogQueryMs = $catalogBenchmark.queryMs
+            catalogInitialModelRows = $catalogBenchmark.initialModelRows
             exeSmokeTest = 'PASS'
             ocrEngineSmokeTest = 'PASS'
             uiLayoutTest = 'PASS'
             uiScreenshotCapture = 'PASS'
+            uiComparisonMetrics = 'RECORDED'
+            uiDifferenceImage = 'UI_COMPARISON_DIFF.png'
+            uiExactPixelPercent = [Math]::Round($uiGlobal.exactPixelPercent, 4)
+            uiMeanAbsoluteErrorRgb = [Math]::Round($uiGlobal.meanAbsoluteErrorRgb, 6)
+            uiGlobalSsim = [Math]::Round($uiGlobal.ssimGlobal, 6)
             startupBenchmark = 'PASS'
             startupBenchmarkSampleCount = $startupBenchmark.sampleCount
             startupMedianMs = $startupBenchmark.medianMs
@@ -482,6 +560,10 @@ jobs:
             exeSizeBytes = $exeSize
             exeSha256 = $exeHash
             ocrSmokeFixtureSha256 = (Get-FileHash 'dist/native/ocr-smoke/ocr_en.png' -Algorithm SHA256).Hash.ToLower()
+            payloadFileCount = $payloadFiles.Count
+            payloadHashScope = 'All staged files except BUILD_MANIFEST.json, acceptance_latest.json and SHA256SUMS.txt'
+            sha256ListFile = 'SHA256SUMS.txt'
+            files = $payloadFiles
           }
           $manifest | ConvertTo-Json -Depth 5 | Set-Content 'dist/native/BUILD_MANIFEST.json' -Encoding utf8
 
@@ -505,14 +587,25 @@ jobs:
               ctestFailures = $ctestFailures
               ctestSkipped = $ctestSkipped
               catalog100kBenchmark = 'PASS'
+              catalogBenchmarkMetrics = 'RECORDED'
+              catalogInsertMs = $catalogBenchmark.insertMs
+              catalogQueryMs = $catalogBenchmark.queryMs
+              catalogInitialModelRows = $catalogBenchmark.initialModelRows
               ocrEngine = 'PASS'
               uiLayout = 'PASS'
               uiScreenshot = 'PASS'
               uiReferenceScreenshot = 'PASS'
+              uiComparisonMetrics = 'RECORDED'
+              uiDifferenceImage = 'UI_COMPARISON_DIFF.png'
+              uiExactPixelPercent = [Math]::Round($uiGlobal.exactPixelPercent, 4)
+              uiMeanAbsoluteErrorRgb = [Math]::Round($uiGlobal.meanAbsoluteErrorRgb, 6)
+              uiGlobalSsim = [Math]::Round($uiGlobal.ssimGlobal, 6)
               startupBenchmark = 'PASS'
               startupMedianMs = $startupBenchmark.medianMs
               startupP95ObservedMs = $startupBenchmark.p95ObservedMs
               ocrLanguages = @('eng', 'rus')
+              payloadFileCount = $payloadFiles.Count
+              sha256ListFile = 'SHA256SUMS.txt'
             }
             exe = [ordered]@{
               sizeBytes = $exeSize
@@ -524,21 +617,44 @@ jobs:
             }
           }
           $acceptance | ConvertTo-Json -Depth 6 | Set-Content 'dist/native/acceptance_latest.json' -Encoding utf8
-          @'
+
+          $checksumLines = @(
+            Get-ChildItem -Path $stage -File -Recurse -Force |
+              Where-Object { $_.Name -ne 'SHA256SUMS.txt' } |
+              Sort-Object FullName |
+              ForEach-Object {
+                $relative = [System.IO.Path]::GetRelativePath($stage, $_.FullName).Replace('\', '/')
+                $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+                "$hash  $relative"
+              }
+          )
+          $checksumLines | Set-Content 'dist/native/SHA256SUMS.txt' -Encoding ascii
+
+          $uiReport = @"
           # Image Explorer Professional 0.4.6 — UI Comparison Build
 
-          This package exists only to compare the native C++20 interface with the original PySide6 0.4.5 interface.
+          Это сравнительная сборка интерфейса C++20 с исходной версией Python/PySide6 0.4.5.
 
-          - UI reference: 0.4.5
-          - Native UI: Qt 6 Widgets / C++20
-          - Temporary placeholders are expected for commands whose business logic has not yet been ported.
-          - This package is not a production release and must not replace the 0.4.5 working build.
-          - Production acceptance requires functional parity, full regression, code review and a separate Release Gate.
+          ## Автоматическое сравнение изображений
 
-          Screenshots:
-          - UI_REFERENCE_0.4.5.png — original 0.4.5 interface reference.
-          - UI_COMPARISON_CPP20.png — actual native C++20 executable.
-          '@ | Set-Content 'dist/native/UI_COMPARISON_REPORT_RU.md' -Encoding utf8
+          - Точное совпадение RGB-пикселей: $([Math]::Round($uiGlobal.exactPixelPercent, 2))%
+          - Средняя абсолютная ошибка RGB: $([Math]::Round($uiGlobal.meanAbsoluteErrorRgb, 4))
+          - Глобальный SSIM: $([Math]::Round($uiGlobal.ssimGlobal, 5))
+          - Размер скриншотов: $($uiComparison.width) × $($uiComparison.height)
+          - Каталог 100 000 записей: вставка $($catalogBenchmark.insertMs) мс; keyset-чтение $($catalogBenchmark.queryMs) мс.
+          - Метрики по областям интерфейса: UI_COMPARISON_METRICS.json
+          - Визуальная карта отличий (усиление ×4): UI_COMPARISON_DIFF.png
+
+          ## Состав
+
+          - UI_REFERENCE_0.4.5.png — эталонный интерфейс 0.4.5.
+          - UI_COMPARISON_CPP20.png — скриншот реального C++20 EXE.
+          - STARTUP_BENCHMARK.json — измерения запуска.
+          - BUILD_MANIFEST.json — происхождение сборки и SHA-256.
+
+          В этой сборке временные заглушки допустимы для функций, бизнес-логика которых ещё не перенесена. Это не production-релиз и он не должен заменять рабочую версию 0.4.5. Выпуск требует функционального соответствия, полного регрессионного тестирования, ревью кода и отдельного Release Gate.
+          "@
+          $uiReport | Set-Content 'dist/native/UI_COMPARISON_REPORT_RU.md' -Encoding utf8
           Compress-Archive -Path 'dist/native/*' -DestinationPath 'IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64.zip' -Force
           $zipHash = (Get-FileHash 'IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64.zip' -Algorithm SHA256).Hash.ToLower()
           "$zipHash  IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64.zip" | Set-Content 'IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64_SHA256.txt'
