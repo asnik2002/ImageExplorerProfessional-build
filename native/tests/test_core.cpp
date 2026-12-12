@@ -26,14 +26,80 @@
 
 using namespace iep::core;
 
+namespace {
+bool createFilesystemLink(const QString& linkPath, const QString& targetPath,
+                          bool directory, QString& errorMessage) {
+#ifdef _WIN32
+    const std::wstring link = linkPath.toStdWString();
+    const std::wstring target = targetPath.toStdWString();
+    const DWORD flags = (directory ? 0x1u : 0u) | 0x2u;
+    if (CreateSymbolicLinkW(link.c_str(), target.c_str(), flags) != 0) return true;
+    errorMessage = QStringLiteral("CreateSymbolicLinkW error %1").arg(GetLastError());
+    return false;
+#else
+    std::error_code error;
+    if (directory)
+        std::filesystem::create_directory_symlink(
+            std::filesystem::path(targetPath.toStdString()),
+            std::filesystem::path(linkPath.toStdString()), error);
+    else
+        std::filesystem::create_symlink(
+            std::filesystem::path(targetPath.toStdString()),
+            std::filesystem::path(linkPath.toStdString()), error);
+    if (error) errorMessage = QString::fromStdString(error.message());
+    return !error;
+#endif
+}
+
+std::uint32_t pngCrc32(const QByteArray& data) {
+    std::uint32_t crc = 0xffffffffu;
+    for (const char value : data) {
+        crc ^= static_cast<unsigned char>(value);
+        for (int bit = 0; bit < 8; ++bit)
+            crc = (crc >> 1u) ^ (0xedb88320u & (0u - (crc & 1u)));
+    }
+    return crc ^ 0xffffffffu;
+}
+
+bool writePngHeaderWithDimensions(const QString& path, std::uint32_t width,
+                                  std::uint32_t height) {
+    QImage seed(1, 1, QImage::Format_RGBA8888);
+    seed.fill(Qt::white);
+    if (!seed.save(path, "PNG")) return false;
+    QFile input(path);
+    if (!input.open(QIODevice::ReadOnly)) return false;
+    QByteArray png = input.readAll();
+    input.close();
+    if (png.size() < 33 || png.left(8) != QByteArray::fromHex("89504e470d0a1a0a"))
+        return false;
+    const auto writeBigEndian = [&png](int offset, std::uint32_t value) {
+        png[offset] = static_cast<char>((value >> 24u) & 0xffu);
+        png[offset + 1] = static_cast<char>((value >> 16u) & 0xffu);
+        png[offset + 2] = static_cast<char>((value >> 8u) & 0xffu);
+        png[offset + 3] = static_cast<char>(value & 0xffu);
+    };
+    writeBigEndian(16, width);
+    writeBigEndian(20, height);
+    writeBigEndian(29, pngCrc32(png.mid(12, 17)));
+    QFile output(path);
+    if (!output.open(QIODevice::WriteOnly | QIODevice::Truncate)) return false;
+    const bool written = output.write(png) == png.size();
+    output.close();
+    return written;
+}
+} // namespace
+
 class NativeCoreTests final : public QObject {
     Q_OBJECT
 private slots:
     void imageProbeAndPreview();
     void decoderRegistryListsInstalledFormats();
+    void decoderMatrixDecodesInstalledFormats();
+    void decoderRejectsOversizedImageHeaders();
     void imageCacheKeyTracksFileChanges();
     void corruptImageIsRejected();
     void scannerFindsNestedImages();
+    void scannerSkipsReparsePointDirectories();
     void scannerHonorsCancellation();
     void sqliteFts5FeatureIsAvailable();
     void databaseCreatesAndPersistsAssets();
@@ -48,6 +114,7 @@ private slots:
     void previewCacheEvictsLeastRecentlyUsedEntry();
     void verifiedCopyPreservesOriginalAndRejectsOverwrite();
     void verifiedCopyConcurrentWritersNeverOverwrite();
+    void fileOperationsRejectReparsePointPaths();
     void atomicWriteCreatesNewFile();
     void atomicWriteConcurrentWritersNeverOverwrite();
     void sessionJournalIsTimestampedBoundedAndVolatile();
@@ -89,6 +156,52 @@ void NativeCoreTests::decoderRegistryListsInstalledFormats() {
         sorted.sort(Qt::CaseInsensitive);
         return sorted;
     }());
+}
+
+void NativeCoreTests::decoderMatrixDecodesInstalledFormats() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    QImage source(96, 64, QImage::Format_RGB32);
+    source.fill(QColor(42, 91, 137));
+    const QList<QPair<QString, QByteArray>> formats{
+        {QStringLiteral("png"), QByteArray("PNG")},
+        {QStringLiteral("jpeg"), QByteArray("JPEG")},
+        {QStringLiteral("tiff"), QByteArray("TIFF")},
+        {QStringLiteral("webp"), QByteArray("WEBP")}
+    };
+    for (const auto& entry : formats) {
+        const QString path = temporary.filePath(QStringLiteral("matrix.%1").arg(entry.first));
+        QVERIFY2(source.save(path, entry.second.constData()),
+                 qPrintable(QStringLiteral("Image writer failed for %1").arg(entry.first)));
+        const auto info = ImageDecoder::probe(std::filesystem::path(path.toStdWString()));
+        QVERIFY2(info.ok, qPrintable(QStringLiteral("%1 probe failed: %2").arg(entry.first, info.error)));
+        QCOMPARE(info.width, 96);
+        QCOMPARE(info.height, 64);
+        QCOMPARE(info.format, entry.first);
+        const auto preview = ImageDecoder::decodePreview(
+            std::filesystem::path(path.toStdWString()), QSize(48, 48));
+        QVERIFY2(preview.ok(), qPrintable(QStringLiteral("%1 preview failed: %2").arg(entry.first, preview.error)));
+        QCOMPARE(preview.image.size(), QSize(48, 32));
+    }
+}
+
+void NativeCoreTests::decoderRejectsOversizedImageHeaders() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString pixelLimitPath = temporary.filePath(QStringLiteral("over-pixel-limit.png"));
+    QVERIFY(writePngHeaderWithDimensions(pixelLimitPath, 50000u, 5001u));
+    const auto pixelInfo = ImageDecoder::probe(std::filesystem::path(pixelLimitPath.toStdWString()));
+    QVERIFY(!pixelInfo.ok);
+    QVERIFY(pixelInfo.error.contains(QStringLiteral("safe decode limit")));
+    const auto pixelPreview = ImageDecoder::decodePreview(
+        std::filesystem::path(pixelLimitPath.toStdWString()), QSize(64, 64));
+    QVERIFY(!pixelPreview.ok());
+
+    const QString dimensionLimitPath = temporary.filePath(QStringLiteral("over-dimension-limit.png"));
+    QVERIFY(writePngHeaderWithDimensions(dimensionLimitPath, 100001u, 1u));
+    const auto dimensionInfo = ImageDecoder::probe(std::filesystem::path(dimensionLimitPath.toStdWString()));
+    QVERIFY(!dimensionInfo.ok);
+    QVERIFY(dimensionInfo.error.contains(QStringLiteral("safe decode limit")));
 }
 
 void NativeCoreTests::imageCacheKeyTracksFileChanges() {
@@ -173,6 +286,40 @@ void NativeCoreTests::scannerFindsNestedImages() {
     QCOMPARE(summary.indexedImages, std::uint64_t(3));
     QCOMPARE(handled, std::uint64_t(4));
     QCOMPARE(summary.errors, std::uint64_t(1));
+}
+
+void NativeCoreTests::scannerSkipsReparsePointDirectories() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString root = temporary.filePath(QStringLiteral("scan-root"));
+    const QString external = temporary.filePath(QStringLiteral("external"));
+    QVERIFY(QDir().mkpath(root));
+    QVERIFY(QDir().mkpath(external));
+    QImage image(20, 20, QImage::Format_RGB32);
+    image.fill(Qt::cyan);
+    QVERIFY(image.save(QDir(root).filePath(QStringLiteral("inside.png")), "PNG"));
+    QVERIFY(image.save(QDir(external).filePath(QStringLiteral("outside.png")), "PNG"));
+
+    const QString link = QDir(root).filePath(QStringLiteral("external-link"));
+    QString linkError;
+    QVERIFY2(createFilesystemLink(link, external, true, linkError), qPrintable(linkError));
+    FileScanner scanner;
+    std::uint64_t handled = 0;
+    const auto summary = scanner.scan(std::filesystem::path(root.toStdWString()),
+        [&handled](const std::filesystem::path& path) {
+            ++handled;
+            return ImageDecoder::probe(path).ok;
+        });
+    QCOMPARE(summary.candidateImages, std::uint64_t(1));
+    QCOMPARE(summary.indexedImages, std::uint64_t(1));
+    QCOMPARE(handled, std::uint64_t(1));
+
+    const QString rootLink = temporary.filePath(QStringLiteral("root-link"));
+    QVERIFY2(createFilesystemLink(rootLink, root, true, linkError), qPrintable(linkError));
+    const auto rejectedRoot = scanner.scan(std::filesystem::path(rootLink.toStdWString()),
+        [](const std::filesystem::path&) { return true; });
+    QVERIFY(!rejectedRoot.fatalError.empty());
+    QCOMPARE(rejectedRoot.candidateImages, std::uint64_t(0));
 }
 
 void NativeCoreTests::scannerHonorsCancellation() {
@@ -710,6 +857,39 @@ void NativeCoreTests::sessionJournalIsTimestampedBoundedAndVolatile() {
     journal.clear();
     QCOMPARE(journal.size(), std::size_t(0));
     QVERIFY(journal.formattedEntries().isEmpty());
+}
+
+void NativeCoreTests::fileOperationsRejectReparsePointPaths() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString realDirectory = temporary.filePath(QStringLiteral("real"));
+    QVERIFY(QDir().mkpath(realDirectory));
+    const QString sourcePath = temporary.filePath(QStringLiteral("source.bin"));
+    QFile source(sourcePath);
+    QVERIFY(source.open(QIODevice::WriteOnly));
+    QCOMPARE(source.write(QByteArray("protected source")), qint64(16));
+    source.close();
+
+    const QString directoryLink = temporary.filePath(QStringLiteral("directory-link"));
+    QString linkError;
+    QVERIFY2(createFilesystemLink(directoryLink, realDirectory, true, linkError), qPrintable(linkError));
+
+    const auto linkedWrite = SafeFileOps::writeNewAtomically(
+        std::filesystem::path(QDir(directoryLink).filePath(QStringLiteral("new.json")).toStdWString()),
+        QByteArray("{\"safe\":true}"));
+    QVERIFY(!linkedWrite.ok);
+    const auto linkedCopy = SafeFileOps::copyVerified(
+        std::filesystem::path(sourcePath.toStdWString()),
+        std::filesystem::path(QDir(directoryLink).filePath(QStringLiteral("copy.bin")).toStdWString()));
+    QVERIFY(!linkedCopy.ok);
+
+    const QString sourceLink = temporary.filePath(QStringLiteral("source-link.bin"));
+    QVERIFY2(createFilesystemLink(sourceLink, sourcePath, false, linkError), qPrintable(linkError));
+    const auto symlinkSourceCopy = SafeFileOps::copyVerified(
+        std::filesystem::path(sourceLink.toStdWString()),
+        std::filesystem::path(temporary.filePath(QStringLiteral("copy-from-link.bin")).toStdWString()));
+    QVERIFY(!symlinkSourceCopy.ok);
+    QCOMPARE(QDir(realDirectory).entryList(QDir::Files | QDir::NoDotAndDotDot).size(), 0);
 }
 
 void NativeCoreTests::atomicWriteCreatesNewFile() {
