@@ -964,10 +964,10 @@ void MainWindow::assignCurrentCategory() {
         auto stored = database_->annotationForAsset(assetId);
         if (!stored && !database_->lastError().empty()) {
             ++failedCount;
-            if (firstFailure.isEmpty())
-                firstFailure = QString::fromStdString(database_->lastError());
+            const QString error = QString::fromStdString(database_->lastError());
+            if (firstFailure.isEmpty()) firstFailure = error;
             journal_->log(QStringLiteral("album.category.read_failed"),
-                QStringLiteral("asset=%1 error=%2").arg(assetId).arg(firstFailure),
+                QStringLiteral("asset=%1 error=%2").arg(assetId).arg(error),
                 iep::core::SessionLogLevel::Error);
             continue;
         }
@@ -1001,10 +1001,10 @@ void MainWindow::assignCurrentCategory() {
         annotation.tagsJson = QJsonDocument(updatedTags).toJson(QJsonDocument::Compact).toStdString();
         if (!database_->upsertAnnotation(annotation)) {
             ++failedCount;
-            if (firstFailure.isEmpty())
-                firstFailure = QString::fromStdString(database_->lastError());
+            const QString error = QString::fromStdString(database_->lastError());
+            if (firstFailure.isEmpty()) firstFailure = error;
             journal_->log(QStringLiteral("album.category.save_failed"),
-                QStringLiteral("asset=%1 error=%2").arg(assetId).arg(firstFailure),
+                QStringLiteral("asset=%1 error=%2").arg(assetId).arg(error),
                 iep::core::SessionLogLevel::Error);
             continue;
         }
