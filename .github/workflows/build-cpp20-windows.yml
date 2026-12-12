@@ -85,6 +85,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'vcpkg bootstrap failed.' }
           & (Join-Path $env:VCPKG_ROOT 'vcpkg.exe') install --triplet x64-windows-static-md --x-manifest-root=native
           if ($LASTEXITCODE -ne 0) { throw 'Pinned vcpkg dependencies failed to install.' }
+          $installed = & (Join-Path $env:VCPKG_ROOT 'vcpkg.exe') list
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot verify pinned vcpkg packages.' }
+          $installedText = $installed -join [Environment]::NewLine
+          if ($installedText -notmatch '(?m)^sqlite3:x64-windows-static-md\s') { throw 'SQLite x64-windows-static-md package is missing.' }
+          if ($installedText -notmatch '(?m)^tesseract:x64-windows-static-md\s') { throw 'Tesseract x64-windows-static-md package is missing.' }
           "VCPKG_ROOT=$env:VCPKG_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "VCPKG_DOWNLOADS=$env:VCPKG_DOWNLOADS" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
@@ -93,7 +98,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           if (!(Test-Path $env:QT_ROOT_DIR)) { throw "Qt root was not set by install-qt-action: $env:QT_ROOT_DIR" }
-          cmake -S native -B build/native -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" -DIEP_ENABLE_IPO=ON -DIEP_BUILD_TESTS=ON
+          # Dependencies were installed and verified in the preceding step. Reuse them instead of running manifest install a second time.
+          cmake -S native -B build/native -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md -DVCPKG_MANIFEST_INSTALL=OFF -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" -DIEP_ENABLE_IPO=ON -DIEP_BUILD_TESTS=ON
           if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed.' }
 
       - name: Build C++20 Release
