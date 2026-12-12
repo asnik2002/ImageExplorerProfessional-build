@@ -271,6 +271,7 @@ void MainWindow::buildUi() {
     fullscreenButton_ = makeToolButton(previewPanel_, QStringLiteral("⛶"),
         tr("Полноэкранный просмотр без панелей и элементов управления (F11)."),
         [this]() { showFullscreenPreview(); });
+    fullscreenButton_->setObjectName(QStringLiteral("IEPFullscreenButton"));
     previewHeader->addWidget(previousButton_);
     previewHeader->addWidget(slideshowButton_);
     previewHeader->addWidget(nextButton_);
@@ -896,6 +897,7 @@ void MainWindow::buildMenus() {
 
     fullscreenAction_ = addMenuAction(viewMenu_, tr("Полноэкранный режим"), this,
         [this]() { showFullscreenPreview(); }, QKeySequence(QStringLiteral("F11")));
+    fullscreenAction_->setObjectName(QStringLiteral("IEPFullscreenAction"));
     viewMenu_->addAction(thumbnailsDock_->toggleViewAction());
     thumbnailsDock_->toggleViewAction()->setText(tr("Панель миниатюр"));
     viewMenu_->addAction(infoDock_->toggleViewAction());
