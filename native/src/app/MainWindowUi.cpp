@@ -55,6 +55,7 @@
 #include <QVBoxLayout>
 #include <QWidget>
 #include <QTimer>
+#include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
 #include <functional>
@@ -1265,10 +1266,11 @@ void MainWindow::showHelpDialog() {
 }
 
 void MainWindow::showFullscreenPreview() {
-    if (currentPreview_.isNull()) {
+    if (currentPreview_.isNull() || currentAssetPath_.empty()) {
         statusBar()->showMessage(tr("Сначала выберите изображение для полноэкранного просмотра."), 5000);
         return;
     }
+
     QDialog fullscreen(this, Qt::Window | Qt::FramelessWindowHint);
     fullscreen.setObjectName(QStringLiteral("IEPFullscreenPreview"));
     fullscreen.setStyleSheet(QStringLiteral("QDialog { background: black; }"));
@@ -1277,13 +1279,41 @@ void MainWindow::showFullscreenPreview() {
     auto* image = new QLabel(&fullscreen);
     image->setAlignment(Qt::AlignCenter);
     image->setStyleSheet(QStringLiteral("background:black;"));
-    const QSize screenSize = QGuiApplication::primaryScreen()
-        ? QGuiApplication::primaryScreen()->availableGeometry().size() : QSize(1920, 1080);
+
+    const QScreen* screen = QGuiApplication::primaryScreen();
+    const QSize screenSize = screen ? screen->geometry().size() : QSize(1920, 1080);
+
+    // Show the cached preview immediately, then replace it with a fresh decode
+    // sized for the actual display. This keeps fullscreen responsive and avoids
+    // enlarging the 2048 px library thumbnail on 4K/5K monitors.
     image->setPixmap(QPixmap::fromImage(currentPreview_).scaled(
         screenSize, Qt::KeepAspectRatio, Qt::SmoothTransformation));
     layout->addWidget(image);
+
+    const auto sourcePath = currentAssetPath_;
+    auto* fullResolutionWatcher = new QFutureWatcher<QImage>(&fullscreen);
+    connect(fullResolutionWatcher, &QFutureWatcher<QImage>::finished, &fullscreen,
+            [fullResolutionWatcher, image, screenSize, this]() {
+        const QImage fullResolution = fullResolutionWatcher->result();
+        if (!fullResolution.isNull()) {
+            image->setPixmap(QPixmap::fromImage(fullResolution).scaled(
+                screenSize, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            journal_->log(QStringLiteral("fullscreen.decode.completed"),
+                          QStringLiteral("%1x%2").arg(fullResolution.width()).arg(fullResolution.height()));
+        } else {
+            journal_->log(QStringLiteral("fullscreen.decode.fallback"),
+                          QStringLiteral("Original image could not be decoded within the safe preview budget."));
+        }
+        fullResolutionWatcher->deleteLater();
+    });
+    fullResolutionWatcher->setFuture(QtConcurrent::run([sourcePath, screenSize]() {
+        const auto decoded = iep::core::ImageDecoder::decodePreview(sourcePath, screenSize);
+        return decoded.ok() ? decoded.image : QImage();
+    }));
+
     auto* escape = new QShortcut(QKeySequence(Qt::Key_Escape), &fullscreen);
     connect(escape, &QShortcut::activated, &fullscreen, &QDialog::accept);
+    journal_->log(QStringLiteral("fullscreen.open"), QStringLiteral("image-only"));
     hide();
     fullscreen.showFullScreen();
     fullscreen.exec();
