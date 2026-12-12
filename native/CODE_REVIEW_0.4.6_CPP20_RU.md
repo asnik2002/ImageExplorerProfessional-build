@@ -174,3 +174,8 @@ Qt 6.12 rejected the added QTRY_VERIFY2_WITH_TIMEOUT invocation because its time
 ## Review follow-up — apply dock size after show
 
 Run #193 passed all tests and build steps, but the screenshot SHA-256 was identical to run #186, proving the pre-show resizeDocks call did not affect the active QMainWindow layout. The snapshot-only geometry adjustment now runs 80ms after show(), sets a 220px minimum for the bottom thumbnail dock in snapshot mode, applies resizeDocks again, and logs actual dock geometries. This is intentionally limited to UI snapshot mode; user-resized production layouts remain governed by saved QSettings. Verify screenshot hash and measured dock y-position in the next CI run.
+
+
+## Code review — batch favorite/rating application
+
+Добавлена отдельная команда массового применения favorite/rating к выбранным изображениям. Она собирает уникальные положительные asset ID из selectedIndexes, при пустом выделении использует текущий asset, перед изменением читает существующую аннотацию и меняет только favorite/rating. Теги, категории, цветовая метка и альбомы сохраняются. Ошибки чтения/записи учитываются по каждому изображению отдельно и журналируются; UI показывает количество успешных операций и ошибок. UI test проверяет применение к двум выбранным изображениям после пакетного копирования и назначения категории. Ожидает полного MSVC/Qt CI.

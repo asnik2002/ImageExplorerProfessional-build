@@ -247,3 +247,18 @@ Run #191 reached the Release build but failed compiling the UI test because QTRY
 Run #193 завершился SUCCESS на коммите 04ae6aeb2056ad39b0d3a7268a1263a1a593bd86. QtTest 32/32, CTest 3/3, EXE smoke PASS, OCR rus/eng PASS, UI layout PASS, startup median 142.17 ms / P95 145.37 ms (20 процессов), каталог 100 000 записей: insert 6077 ms, query 91 ms. Пакетное копирование с mtime=0 и пакетное назначение категории двум изображениям прошли UI regression. EXE 7,018,496 bytes; SHA-256 2a8adfc69b54f8af45c0e2c68fd731887e37859cf8119503a68ad84ef5f018b8. Сравнение пустого UI состояния: exact RGB 87.2936%, MAE 11.779, global SSIM 0.919407.
 
 Визуальная инспекция выявила, что dock-resize, вызванный до показа окна, не применился: screenshot hash остался идентичным run #186. Перенесено применение высоты thumbnail dock на 80ms после show() и добавлена запись фактической геометрии в CI log. Это изменение ожидает следующего UI screenshot CI. Полная populated-state parity пока не измерена.
+
+
+## Run #194 — полный контрольный C++20 build, 12.12.2026
+
+Коммит `b8230638dfd97de3146b08ca8373eddcc1daa769`, Windows Server 2022 / MSVC 14.44 / Qt 6.12.1:
+- Core QtTest: 32 passed, 0 failed, 0 skipped.
+- UI QtTest: 5 passed, 0 failed, 0 skipped.
+- CTest: 3/3, включая 100 000 записей.
+- EXE smoke, OCR rus/eng и UI screenshot capture: PASS.
+- Запуск (20 свежих процессов): median 127.24 ms, P95 142.18 ms.
+- Каталог: insert 5068 ms, keyset query 61 ms, начальная загрузка модели 500 строк.
+- EXE: 7,019,008 bytes; SHA-256 `3263f3809a5652f0a82acdac7369c71dae7fea701cbe24bcee751b452437d29b`.
+- Пустой UI screenshot: exact RGB 92.0402%, MAE 8.072843, SSIM 0.941674.
+
+Артефакт run #194 сохранён в GitHub Actions: ID 16620750105 (срок хранения до 11.01.2027). Сборка остаётся UI_COMPARISON_ONLY, productionReleaseEligible=false. Пустое состояние не подтверждает populated-state parity.

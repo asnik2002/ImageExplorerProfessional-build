@@ -772,6 +772,7 @@ void MainWindow::refreshCurrentAnnotationControls() {
     albumFavoriteCheck_->setEnabled(hasIndexedAsset);
     albumRatingEditCombo_->setEnabled(hasIndexedAsset);
     albumSaveAnnotationButton_->setEnabled(hasIndexedAsset);
+    if (albumApplyAnnotationsButton_) albumApplyAnnotationsButton_->setEnabled(hasIndexedAsset);
     if (!hasIndexedAsset) {
         albumFavoriteCheck_->setChecked(false);
         albumRatingEditCombo_->setCurrentIndex(0);
@@ -827,6 +828,70 @@ void MainWindow::saveCurrentAnnotation() {
                       .arg(annotation.favorite ? QStringLiteral("true") : QStringLiteral("false"))
                       .arg(annotation.rating));
     statusBar()->showMessage(tr("Избранное и рейтинг сохранены."), 7000);
+    updatePropertiesPanel();
+}
+
+void MainWindow::applyAnnotationsToSelection() {
+    if (!albumFavoriteCheck_ || !albumRatingEditCombo_ || currentAssetId_ <= 0) {
+        statusBar()->showMessage(tr("Выберите изображения в библиотеке."), 7000);
+        return;
+    }
+
+    std::vector<std::int64_t> assetIds;
+    if (assetList_ && assetList_->selectionModel()) {
+        const QModelIndexList selected = assetList_->selectionModel()->selectedIndexes();
+        assetIds.reserve(static_cast<std::size_t>(selected.size()));
+        for (const QModelIndex& index : selected) {
+            const auto id = index.data(Qt::UserRole + 1).toLongLong();
+            if (id > 0 && std::find(assetIds.begin(), assetIds.end(),
+                                    static_cast<std::int64_t>(id)) == assetIds.end()) {
+                assetIds.push_back(static_cast<std::int64_t>(id));
+            }
+        }
+    }
+    if (assetIds.empty()) assetIds.push_back(currentAssetId_);
+
+    int savedCount = 0;
+    int failedCount = 0;
+    QString firstFailure;
+    for (const std::int64_t id : assetIds) {
+        const auto stored = database_->annotationForAsset(id);
+        if (!stored && !database_->lastError().empty()) {
+            ++failedCount;
+            if (firstFailure.isEmpty())
+                firstFailure = QString::fromStdString(database_->lastError());
+            journal_->log(QStringLiteral("album.annotation.batch_read_failed"),
+                QStringLiteral("asset=%1 error=%2").arg(id, firstFailure),
+                iep::core::SessionLogLevel::Error);
+            continue;
+        }
+        iep::core::AssetAnnotationRecord annotation =
+            stored.value_or(iep::core::AssetAnnotationRecord{});
+        annotation.assetId = id;
+        annotation.favorite = albumFavoriteCheck_->isChecked();
+        annotation.rating = albumRatingEditCombo_->currentData().toInt();
+        if (!database_->upsertAnnotation(annotation)) {
+            ++failedCount;
+            const QString error = QString::fromStdString(database_->lastError());
+            if (firstFailure.isEmpty()) firstFailure = error;
+            journal_->log(QStringLiteral("album.annotation.batch_save_failed"),
+                QStringLiteral("asset=%1 error=%2").arg(id, error),
+                iep::core::SessionLogLevel::Error);
+            continue;
+        }
+        ++savedCount;
+        journal_->log(QStringLiteral("album.annotation.batch_saved"),
+            QStringLiteral("asset=%1 favorite=%2 rating=%3")
+                .arg(id)
+                .arg(annotation.favorite ? QStringLiteral("true") : QStringLiteral("false"))
+                .arg(annotation.rating));
+    }
+
+    const QString summary = tr("Метки применены: успешно %1 из %2; ошибок: %3.")
+        .arg(savedCount).arg(static_cast<qulonglong>(assetIds.size())).arg(failedCount);
+    statusBar()->showMessage(failedCount > 0
+        ? QStringLiteral("%1 %2").arg(summary, firstFailure) : summary, 12000);
+    refreshCurrentAnnotationControls();
     updatePropertiesPanel();
 }
 

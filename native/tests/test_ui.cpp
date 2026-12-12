@@ -204,8 +204,9 @@ private slots:
             auto* favoriteCheck = window.findChild<QCheckBox*>(QStringLiteral("IEPAlbumFavoriteCheck"));
             auto* ratingEdit = window.findChild<QComboBox*>(QStringLiteral("IEPAlbumRatingEdit"));
             auto* saveAnnotationButton = window.findChild<QPushButton*>(QStringLiteral("IEPAlbumSaveAnnotation"));
+            auto* applyAnnotationsButton = window.findChild<QPushButton*>(QStringLiteral("IEPAlbumApplyAnnotations"));
             QVERIFY(list && copyButton && moveButton && categoryCombo && categoryButton &&
-                    favoriteCheck && ratingEdit && saveAnnotationButton);
+                    favoriteCheck && ratingEdit && saveAnnotationButton && applyAnnotationsButton);
             QCOMPARE(categoryButton->text(), QStringLiteral("Назначить категорию выделенным фото"));
             QTRY_COMPARE_WITH_TIMEOUT(list->model()->rowCount(), 2, 5000);
             const QModelIndex firstIndex = list->model()->index(0, 0);
@@ -219,6 +220,7 @@ private slots:
             QTRY_VERIFY_WITH_TIMEOUT(copyButton->isEnabled(), 5000);
             QTRY_VERIFY_WITH_TIMEOUT(categoryButton->isEnabled(), 5000);
             QTRY_VERIFY_WITH_TIMEOUT(saveAnnotationButton->isEnabled(), 5000);
+            QTRY_VERIFY_WITH_TIMEOUT(applyAnnotationsButton->isEnabled(), 5000);
             QVERIFY(favoriteCheck->isChecked());
             QCOMPARE(ratingEdit->currentData().toInt(), 5);
             QVERIFY(!moveButton->isEnabled());
@@ -262,6 +264,12 @@ private slots:
             QVERIFY(saved->tagsJson.find("existing-tag") != std::string::npos);
             QVERIFY(saved->tagsJson.find("category:Фотографии") != std::string::npos);
             QVERIFY(saved->albumsJson.find("Existing album") != std::string::npos);
+
+            favoriteCheck->setChecked(true);
+            ratingEdit->setCurrentIndex(ratingEdit->findData(4));
+            applyAnnotationsButton->click();
+            QVERIFY(window.statusBar()->currentMessage().contains(QStringLiteral("успешно 2 из 2")));
+
             iep::core::AssetSearchQuery categoryQuery;
             categoryQuery.categoryTag = "category:Фотографии";
             const auto matches = verification.searchAssets(categoryQuery);
@@ -270,8 +278,14 @@ private slots:
             const auto secondMatchId = matches[1].id;
             QVERIFY((firstMatchId == 1 && secondMatchId == 2) ||
                     (firstMatchId == 2 && secondMatchId == 1));
+            const auto firstAfterBatch = verification.annotationForAsset(1);
             const auto secondSaved = verification.annotationForAsset(2);
+            QVERIFY(firstAfterBatch.has_value());
             QVERIFY(secondSaved.has_value());
+            QVERIFY(firstAfterBatch->favorite);
+            QCOMPARE(firstAfterBatch->rating, 4);
+            QVERIFY(secondSaved->favorite);
+            QCOMPARE(secondSaved->rating, 4);
             QVERIFY(secondSaved->tagsJson.find("category:Фотографии") != std::string::npos);
         }
         settings.remove(QStringLiteral("album_root"));

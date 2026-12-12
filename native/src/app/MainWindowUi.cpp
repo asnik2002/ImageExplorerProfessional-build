@@ -664,10 +664,14 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
     albumRatingEditCombo_->setToolTip(tr("Личная оценка выбранного изображения от 1 до 5 звёзд."));
     albumSaveAnnotationButton_ = new QPushButton(tr("Сохранить метки"), searchTab);
     albumSaveAnnotationButton_->setObjectName(QStringLiteral("IEPAlbumSaveAnnotation"));
-    albumSaveAnnotationButton_->setToolTip(tr("Сохранить избранное и рейтинг, не изменяя теги и альбомы."));
+    albumSaveAnnotationButton_->setToolTip(tr("Сохранить избранное и рейтинг текущего изображения."));
+    albumApplyAnnotationsButton_ = new QPushButton(tr("Применить к выделенным"), searchTab);
+    albumApplyAnnotationsButton_->setObjectName(QStringLiteral("IEPAlbumApplyAnnotations"));
+    albumApplyAnnotationsButton_->setToolTip(tr("Применить выбранные избранное и рейтинг ко всем выделенным изображениям."));
     annotationActions->addWidget(albumFavoriteCheck_);
     annotationActions->addWidget(albumRatingEditCombo_, 1);
     annotationActions->addWidget(albumSaveAnnotationButton_);
+    annotationActions->addWidget(albumApplyAnnotationsButton_);
     searchLayout->addLayout(annotationActions);
 
     auto* searchActions = new QGridLayout;
@@ -700,9 +704,11 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
     connect(albumAssignCategoryButton_, &QPushButton::clicked, this, [this]() { assignCurrentCategory(); });
     albumAssignCategoryButton_->setEnabled(false);
     connect(albumSaveAnnotationButton_, &QPushButton::clicked, this, [this]() { saveCurrentAnnotation(); });
+    connect(albumApplyAnnotationsButton_, &QPushButton::clicked, this, [this]() { applyAnnotationsToSelection(); });
     albumFavoriteCheck_->setEnabled(false);
     albumRatingEditCombo_->setEnabled(false);
     albumSaveAnnotationButton_->setEnabled(false);
+    albumApplyAnnotationsButton_->setEnabled(false);
     connect(albumResetSearchButton_, &QPushButton::clicked, this, [this]() {
         albumSearchInput_->clear();
         albumCategoryCombo_->setCurrentIndex(0);
