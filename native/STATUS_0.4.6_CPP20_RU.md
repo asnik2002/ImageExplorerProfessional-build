@@ -133,3 +133,20 @@ Run #178 подтвердил, что установка SQLite и Tesseract з�
 - Добавлен UI-интеграционный тест: копирование файла в альбом, сохранность оригинала, назначение категории и сохранение ранее существовавших аннотаций.
 
 **Статус:** реализация и тесты добавлены в кандидат. Ожидается полный C++20 CI; до его завершения пакет не считается подтверждённым.
+
+
+## Run #179 — первый подтверждённый нативный Release build
+
+На commit b1fdec3 CI прошёл следующие этапы:
+- MSVC 2022 x64 Release compilation — PASS;
+- Qt 6.12.1, SQLite 3.55.0 (FTS5/JSON1) и Tesseract 5.5.5 — PASS;
+- core QtTest — 31 passed / 0 failed;
+- UI QtTest — 4 passed / 0 failed;
+- CTest — 3/3 passed;
+- тест каталога на 100 000 записей — PASS (9,35 с);
+- запуск настоящего C++20 Qt EXE в smoke mode — PASS;
+- 20 запусков обычного режима — PASS; медиана 157,89 мс, p95 175,56 мс.
+
+Run получил итоговый статус failure только на отдельном сборщике метрик: PowerShell Get-Content вернул null для файла, в который был направлен stdout/stderr QtTest при запуске с -v1. Сам CTest benchmark прошёл. Скрипт заменён на штатный QtTest report file (-v2 -o report,txt), с резервным чтением stdout/stderr и проверкой на пустой отчёт.
+
+Добавлены обязательная генерация NATIVE_BUILD_MANIFEST.json с размером и SHA-256 каждого файла и upload native candidate artifact до UI screenshot step, чтобы собранный EXE не терялся из-за ошибки последующего benchmark-репортинга.

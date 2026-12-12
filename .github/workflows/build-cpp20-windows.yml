@@ -360,13 +360,26 @@ jobs:
           $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
           $benchmarkExe = (Resolve-Path 'build/native/iep_catalog_benchmark.exe').Path
           $benchmarkLog = Join-Path $env:RUNNER_TEMP 'iep-catalog-benchmark.txt'
-          & $benchmarkExe -v1 *> $benchmarkLog
-          $benchmarkExit = $LASTEXITCODE
-          $benchmarkText = Get-Content $benchmarkLog -Raw
-          Write-Host $benchmarkText
+          $benchmarkStdout = Join-Path $env:RUNNER_TEMP 'iep-catalog-benchmark-stdout.txt'
+          $benchmarkStderr = Join-Path $env:RUNNER_TEMP 'iep-catalog-benchmark-stderr.txt'
+          Remove-Item $benchmarkLog, $benchmarkStdout, $benchmarkStderr -ErrorAction SilentlyContinue
+          $benchmarkProc = Start-Process -FilePath $benchmarkExe -ArgumentList @('-v2', '-o', "$benchmarkLog,txt") -PassThru -Wait -NoNewWindow -RedirectStandardOutput $benchmarkStdout -RedirectStandardError $benchmarkStderr
+          $benchmarkExit = $benchmarkProc.ExitCode
+          $benchmarkTextParts = [System.Collections.Generic.List[string]]::new()
+          foreach ($outputPath in @($benchmarkLog, $benchmarkStdout, $benchmarkStderr)) {
+            if (Test-Path -LiteralPath $outputPath) {
+              $part = Get-Content -LiteralPath $outputPath -Raw
+              if (![string]::IsNullOrWhiteSpace($part)) { $benchmarkTextParts.Add($part) }
+            }
+          }
+          $benchmarkText = $benchmarkTextParts -join [Environment]::NewLine
+          if (![string]::IsNullOrWhiteSpace($benchmarkText)) { Write-Host $benchmarkText }
           if ($benchmarkExit -ne 0) { throw "100k catalogue benchmark returned exit code $benchmarkExit." }
+          if ([string]::IsNullOrWhiteSpace($benchmarkText)) {
+            throw '100k catalogue benchmark produced no captured output; inspect the uploaded stdout/stderr diagnostics.'
+          }
           $match = [regex]::Match($benchmarkText, 'IEP_CATALOG_BENCHMARK rows=(\d+) batch_size=(\d+) page_size=(\d+) pages=(\d+) insert_ms=(\d+) query_ms=(\d+) initial_model_rows=(\d+)')
-          if (!$match.Success) { throw '100k catalogue benchmark metrics were not emitted.' }
+          if (!$match.Success) { throw '100k catalogue benchmark metrics were not emitted; inspect the captured QtTest report.' }
           $benchmark = [ordered]@{
             rows = [int]$match.Groups[1].Value
             batchSize = [int]$match.Groups[2].Value
@@ -376,10 +389,73 @@ jobs:
             queryMs = [long]$match.Groups[6].Value
             initialModelRows = [int]$match.Groups[7].Value
             pagingStrategy = 'keyset by monotonically increasing asset id'
-            source = 'iep_catalog_benchmark.exe -v1'
+            source = 'iep_catalog_benchmark.exe -v2 -o report,txt'
           }
           if ($benchmark.rows -ne 100000 -or $benchmark.pages -ne 100) { throw '100k catalogue benchmark did not process all expected rows/pages.' }
           $benchmark | ConvertTo-Json -Depth 4 | Set-Content 'dist/native/CATALOG_BENCHMARK.json' -Encoding utf8
+
+      - name: Generate native build manifest
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = Join-Path $env:GITHUB_WORKSPACE 'dist/native'
+          $exePath = Join-Path $stage 'ImageExplorerProfessional.exe'
+          if (!(Test-Path -LiteralPath $exePath)) {
+            Write-Warning 'Native package is not available; build manifest was skipped.'
+            exit 0
+          }
+          $files = @(Get-ChildItem -LiteralPath $stage -File -Recurse |
+            Where-Object { $_.Name -ne 'NATIVE_BUILD_MANIFEST.json' } |
+            Sort-Object FullName |
+            ForEach-Object {
+              $relative = $_.FullName.Substring($stage.Length).TrimStart('\','/')
+              [ordered]@{
+                path = $relative
+                bytes = [long]$_.Length
+                sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              }
+            })
+          $exe = $files | Where-Object { $_.path -eq 'ImageExplorerProfessional.exe' } | Select-Object -First 1
+          if (!$exe) { throw 'Native EXE is missing from the build manifest.' }
+          $manifest = [ordered]@{
+            product = 'ImageExplorerProfessional'
+            version = '0.4.6'
+            build = 'cpp20-native-qt'
+            configuration = 'Release'
+            architecture = 'x64'
+            compiler = 'MSVC 2022'
+            qt = '6.12.1'
+            dependencies = @('SQLite 3.55.0 with FTS5/JSON1', 'Tesseract 5.5.5')
+            executable = $exe
+            fileCount = $files.Count
+            files = $files
+          }
+          $manifest | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $stage 'NATIVE_BUILD_MANIFEST.json') -Encoding utf8
+          Write-Host "Native EXE size: $($exe.bytes) bytes; SHA-256: $($exe.sha256); package files: $($files.Count)"
+
+      - name: Upload native C++20 candidate package
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: IEP-0.4.6-cpp20-native-candidate
+          path: dist/native/**
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload native benchmark diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: IEP-0.4.6-native-benchmark-diagnostics
+          path: |
+            ${{ runner.temp }}/iep-catalog-benchmark.txt
+            ${{ runner.temp }}/iep-catalog-benchmark-stdout.txt
+            ${{ runner.temp }}/iep-catalog-benchmark-stderr.txt
+            dist/native/STARTUP_BENCHMARK.json
+            dist/native/CATALOG_BENCHMARK.json
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Capture actual C++20 executable UI screenshot
         shell: pwsh

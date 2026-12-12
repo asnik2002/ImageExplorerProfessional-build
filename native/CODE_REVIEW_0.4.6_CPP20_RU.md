@@ -107,3 +107,8 @@ Await a new complete run before marking this CI correction as validated.
 Назначение категории читает существующую аннотацию, проверяет JSON-массив тегов и сохраняет остальные поля без сброса favorite/rating/colorLabel/albums. Категория хранится как отдельный category:<label> тег. SQL-фильтр использует параметр и json_quote(?), а не конкатенацию пользовательского текста в SQL.
 
 Добавлены тесты Database annotation lookup, точного фильтра категории, удаления категории из поиска после замены тега и UI-интеграция копирования/назначения категории. Требуется подтверждение MSVC/Qt CI перед Release Gate.
+
+
+## CI review — run #179
+
+Первый полный C++20 Release pipeline на commit b1fdec3 подтвердил: MSVC compilation, 31/31 core tests, 4/4 UI tests, CTest 3/3, 100k catalogue test 9.35 s, real EXE smoke pass, startup median 157.89 ms and p95 175.56 ms. Pipeline завершился failure только из-за пустого benchmark output file: PowerShell Get-Content вернул null, и .NET Regex.Match бросил ArgumentNullException. Исправлен захват вывода через QtTest -v2 -o report,txt плюс stdout/stderr fallback. Добавлены NATIVE_BUILD_MANIFEST.json (per-file size/SHA-256) и upload native package с if: always(), чтобы артефакт не терялся при отказе отдельного шага метрик.
