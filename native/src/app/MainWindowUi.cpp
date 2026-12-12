@@ -25,6 +25,7 @@
 #include <QInputDialog>
 #include <QKeySequence>
 #include <QLabel>
+#include <QMap>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QListView>
