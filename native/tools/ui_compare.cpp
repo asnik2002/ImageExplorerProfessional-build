@@ -140,15 +140,15 @@ int main(int argc, char* argv[]) {
     const int height = reference.height();
 
     // These boundaries follow the measured 0.4.5 layout at the common
-    // 1280x800 CI viewport: 242 px library, 145 px properties, 98 px
+    // 1280x800 CI viewport: 230 px library, 140 px properties, 98 px
     // top controls, 231 px thumbnail dock and 33 px status bar.
     const int topHeight = std::min(98, height);
     const int statusTop = std::max(0, height - 33);
     const int thumbnailTop = std::max(topHeight, height - 264);
     const int mainBottom = std::max(topHeight, thumbnailTop - 13);
     const int mainHeight = std::max(0, mainBottom - topHeight);
-    const int leftWidth = std::min(242, width);
-    const int rightWidth = std::min(145, std::max(0, width - leftWidth));
+    const int leftWidth = std::min(230, width);
+    const int rightWidth = std::min(140, std::max(0, width - leftWidth));
     const int previewWidth = std::max(0, width - leftWidth - rightWidth);
     const std::array<std::pair<QString, QRect>, 6> regions{{
         {QStringLiteral("top_toolbar"), QRect(0, 0, width, topHeight)},
