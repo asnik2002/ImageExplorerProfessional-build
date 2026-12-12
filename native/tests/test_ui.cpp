@@ -1,6 +1,7 @@
 #include "iep/app/MainWindow.h"
 
 #include <QApplication>
+#include <QDialog>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDir>
@@ -180,24 +181,45 @@ private slots:
         bool onlyImageVisible = false;
         bool mainWindowHidden = false;
         bool escapeClosedDialog = false;
-        QTimer::singleShot(150, &window, [&]() {
-            QWidget* modal = QApplication::activeModalWidget();
-            if (!modal) return;
-            modalFound = modal->objectName() == QStringLiteral("IEPFullscreenPreview");
+
+        // Poll until the fullscreen dialog is actually visible. A one-shot timer
+        // can fire while showFullScreen() is still preparing the offscreen window,
+        // before QDialog::exec() enters its nested event loop.
+        QTimer modalPoll;
+        modalPoll.setInterval(20);
+        connect(&modalPoll, &QTimer::timeout, &window, [&]() {
+            auto* modal = window.findChild<QDialog*>(QStringLiteral("IEPFullscreenPreview"));
+            if (!modal || !modal->isVisible()) return;
+
+            modalFound = true;
             const auto labels = modal->findChildren<QLabel*>();
-            onlyImageVisible = modalFound &&
-                modal->windowFlags().testFlag(Qt::FramelessWindowHint) &&
+            onlyImageVisible = modal->windowFlags().testFlag(Qt::FramelessWindowHint) &&
                 labels.size() == 1 && !labels.front()->pixmap(Qt::ReturnByValue).isNull() &&
                 modal->findChildren<QToolButton*>().isEmpty() &&
                 modal->findChildren<QPushButton*>().isEmpty() &&
                 modal->findChildren<QMenuBar*>().isEmpty();
             mainWindowHidden = !window.isVisible();
+
             QTest::keyClick(modal, Qt::Key_Escape);
+            QCoreApplication::processEvents();
             escapeClosedDialog = !modal->isVisible();
-            if (!escapeClosedDialog) modal->close();
+            modalPoll.stop();
         });
 
+        // Never let a regression in the modal event loop hang the whole CI job.
+        QTimer watchdog;
+        watchdog.setSingleShot(true);
+        connect(&watchdog, &QTimer::timeout, &window, [&]() {
+            if (auto* modal = window.findChild<QDialog*>(QStringLiteral("IEPFullscreenPreview")))
+                modal->reject();
+        });
+
+        modalPoll.start();
+        watchdog.start(5000);
         fullscreenAction->trigger();
+        modalPoll.stop();
+        watchdog.stop();
+
         QVERIFY(modalFound);
         QVERIFY(onlyImageVisible);
         QVERIFY(mainWindowHidden);

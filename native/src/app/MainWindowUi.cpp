@@ -169,7 +169,7 @@ void MainWindow::buildUi() {
     searchEdit_ = new QLineEdit(mainToolbar_);
     searchEdit_->setObjectName(QStringLiteral("IEPLibrarySearch"));
     searchEdit_->setPlaceholderText(tr("Поиск по библиотеке… Например: найди чеки за март"));
-    searchEdit_->setToolTip(tr("Поиск по имени, пути, тегам и распознанному тексту. Фильтры: ext:png, rating:4+, fav:1, size>1mb. Запросы выполняются локально."));
+    searchEdit_->setToolTip(tr("Локальный поиск по имени, пути, тегам и OCR. Фильтры: ext:png, rating:4+, fav:1/fav:0, size>1mb, size<1mb."));
     searchEdit_->setClearButtonEnabled(true);
     searchEdit_->setMaximumWidth(330);
     mainToolbar_->addWidget(searchEdit_);
@@ -620,7 +620,7 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
     albumSearchInput_ = new QLineEdit(searchTab);
     albumSearchInput_->setObjectName(QStringLiteral("IEPAlbumSearchText"));
     albumSearchInput_->setPlaceholderText(tr("Имя, путь, теги или текст OCR…"));
-    albumSearchInput_->setToolTip(tr("Поиск по имени, пути, тегам и OCR. Поддерживаются фильтры ext:png, rating:4+, fav:1 и size>1mb."));
+    albumSearchInput_->setToolTip(tr("Поиск по имени, пути, тегам и OCR. Фильтры: ext:png, rating:4+, fav:1/fav:0, size>1mb, size<1mb."));
     searchLayout->addWidget(albumSearchInput_);
 
     auto* searchForm = new QFormLayout;
@@ -802,8 +802,8 @@ void MainWindow::buildDockPanels() {
     infoDock_ = new QDockWidget(tr("Свойства и метаданные"), this);
     infoDock_->setObjectName(QStringLiteral("IEPInfoDock"));
     // Match the 0.4.5 reference properties dock at the 1280x800 viewport.
-    infoDock_->setMinimumWidth(122);
-    infoDock_->setMaximumWidth(127);
+    infoDock_->setMinimumWidth(120);
+    infoDock_->setMaximumWidth(124);
     infoTabs_ = new QTabWidget(infoDock_);
     infoTabs_->setObjectName(QStringLiteral("IEPInfoTabs"));
     propertiesTree_ = new QTreeWidget(infoTabs_);
@@ -1212,7 +1212,7 @@ void MainWindow::showHelpDialog() {
         {tr("Свойства и метаданные"), tr("Панель свойств показывает путь, имя файла, формат, размер, дату изменения и доступные сведения об изображении. В этой сборке отображаются базовые файловые сведения; расширенный разбор EXIF/IPTC/XMP ещё не считается завершённым.")},
         {tr("Распознавание текста OCR"), tr("OCR выполняется локально с помощью Tesseract. В сборку включены языковые данные English и Russian. Выберите изображение и нажмите «Распознавание». Результат и найденные текстовые области отображаются в панели распознавания; распознанный текст сохраняется в локальном каталоге.")},
         {tr("Поиск по OCR"), tr("Для поиска по ранее распознанному тексту откройте панель распознавания, введите фразу и запустите поиск. Запрос ищет сохранённый текст OCR в локальной базе. Если распознавание для файла ещё не выполнялось, сначала запустите OCR.")},
-        {tr("Строка общего поиска"), tr("Поле в верхней панели присутствует для визуального соответствия версии 0.4.5. В текущей сравнительной сборке префикс ocr: направляет запрос в поиск OCR; обычный текстовый запрос пока показывает информационное сообщение и не запускает полноценный поиск по всей библиотеке. Примеры фильтров в подсказке не следует считать реализованными.")},
+        {tr("Строка общего поиска"), tr("Введите слова для поиска по имени файла, пути, тегам и ранее сохранённому OCR. Запрос выполняется локально по индексу SQLite/FTS5. Поддерживаются фильтры: ext:png — формат; rating:4+ — минимальный рейтинг; fav:1 — только избранное; fav:0 — исключить избранное; size>1mb и size<1mb — диапазон размера. Несколько условий можно объединять пробелами. Нажмите Enter для запуска поиска.")},
         {tr("Альбомы и операции с файлами"), tr("Вкладка альбомов позволяет просматривать папки назначения и создавать структуру папок. Кнопки «Копировать фото сюда» и «Переместить фото сюда» пока являются временными заглушками: они не копируют и не перемещают оригиналы. Реальные операции будут подключены после отдельной проверки безопасного файлового сценария.")},
         {tr("Тема оформления"), tr("В правой части строки меню можно выбрать системную, тёмную или светлую тему. Тема применяется к окну и основным диалогам и сохраняется в настройках пользователя.")},
         {tr("Язык интерфейса"), tr("Переключатель RU/EN сохраняет выбор языка. В этой сравнительной сборке полный перевод ещё не завершён: переключатель пока подтверждает выбор и обновляет отдельные подписи, но не переводит весь интерфейс.")},

@@ -649,7 +649,7 @@ void NativeCoreTests::catalogSearchFiltersNameTagsAndOcr() {
     zeroSizeQuery.maxSizeBytes = 0;
     results = database.searchAssets(zeroSizeQuery);
     QCOMPARE(results.size(), std::size_t(1));
-    QCOMPARE(results.front().nameUtf8, std::string("zero-byte.png"));
+    QVERIFY(results.front().nameUtf8 == "zero-byte.png");
 
     // fav:0 must include non-favorites and unannotated assets, but exclude favorites.
     AssetSearchQuery nonFavoritesQuery;
