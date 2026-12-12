@@ -110,7 +110,6 @@ void MainWindow::buildUi() {
     mainToolbar_ = addToolBar(tr("Основные действия"));
     mainToolbar_->setObjectName(QStringLiteral("IEPMainToolbar"));
     mainToolbar_->setMovable(false);
-    mainToolbar_->setFloatable(false);
     mainToolbar_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
 
     const auto addToolbarAction = [this](const QString& text, QStyle::StandardPixmap icon,
@@ -396,7 +395,7 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
     auto* libraryPanel = new QWidget(leftPanel);
     auto* libraryLayout = new QVBoxLayout(libraryPanel);
     libraryLayout->setContentsMargins(0, 0, 0, 0);
-    libraryLayout->setSpacing(4);
+    libraryLayout->setSpacing(6);
     auto* libraryTitle = new QLabel(tr("БИБЛИОТЕКА"), libraryPanel);
     libraryTitle->setObjectName(QStringLiteral("IEPLibraryTitle"));
     libraryTitle->setStyleSheet(QStringLiteral("font-weight:600; letter-spacing:1px;"));
