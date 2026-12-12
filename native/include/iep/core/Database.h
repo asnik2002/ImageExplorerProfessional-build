@@ -32,6 +32,30 @@ struct RecognitionSearchResult {
     double rank{0.0};
 };
 
+struct AssetAnnotationRecord {
+    std::int64_t assetId{0};
+    bool favorite{false};
+    int rating{0}; // 0 = unrated; 1..5 = user rating.
+    std::string colorLabel;
+    std::string tagsJson{"[]"};
+    std::string albumsJson{"[]"};
+};
+
+struct AssetSearchQuery {
+    std::string text;          // Searches filename, path, tags and (optionally) current OCR text.
+    std::string extension;     // Optional extension, with or without a leading dot.
+    std::string rootUtf8;      // Optional exact library root.
+    int minRating{0};          // 0 = any; 1..5 = minimum rating.
+    bool favoritesOnly{false};
+    bool includeOcr{true};
+    std::int64_t minSizeBytes{0};
+    std::int64_t maxSizeBytes{0};       // 0 = no upper bound.
+    std::int64_t modifiedAfterNs{0};    // 0 = no lower bound.
+    std::int64_t modifiedBeforeNs{0};   // 0 = no upper bound.
+    int limit{200};
+    int offset{0};
+};
+
 class Database final {
 public:
     explicit Database(std::filesystem::path databasePath);
@@ -53,6 +77,8 @@ public:
                                        const std::vector<RecognitionRegionRecord>& regions);
     [[nodiscard]] std::vector<RecognitionSearchResult> searchRecognition(
         const std::string& query, int limit = 100);
+    [[nodiscard]] bool upsertAnnotation(const AssetAnnotationRecord& annotation);
+    [[nodiscard]] std::vector<AssetRecord> searchAssets(const AssetSearchQuery& query);
     [[nodiscard]] std::vector<AssetRecord> listAssets(int offset = 0, int limit = 5000);
     [[nodiscard]] std::vector<AssetRecord> listAssetsAfterId(std::int64_t lastId, int limit = 500);
     [[nodiscard]] std::int64_t assetCount();
