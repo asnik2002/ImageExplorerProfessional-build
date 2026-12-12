@@ -404,6 +404,12 @@ jobs:
           $global = $metrics.global
           Write-Host ("UI comparison: exact pixels={0:N2}%, MAE={1:N4}, global SSIM={2:N5}" -f $global.exactPixelPercent, $global.meanAbsoluteErrorRgb, $global.ssimGlobal)
 
+      - name: Add Russian package documentation
+        shell: pwsh
+        run: |
+          Copy-Item 'native/PACKAGE_README_RU.md' 'dist/native/README_RU.md' -Force
+          Copy-Item 'native/KNOWN_LIMITATIONS_0.4.6_RU.md' 'dist/native/KNOWN_LIMITATIONS_RU.md' -Force
+
       - name: Record build manifest and SHA-256
         shell: pwsh
         run: |
