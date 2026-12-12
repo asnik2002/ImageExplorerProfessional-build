@@ -1,0 +1,158 @@
+#include <QCoreApplication>
+#include <QFile>
+#include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRect>
+#include <QTextStream>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+namespace {
+struct Metrics {
+    qint64 pixels{0};
+    qint64 exactPixels{0};
+    double exactPixelPercent{0.0};
+    double meanAbsoluteErrorRgb{0.0};
+    double ssimGlobal{1.0};
+};
+
+Metrics compareRegion(const QImage& reference, const QImage& candidate, const QRect& requested) {
+    const QRect region = requested.intersected(reference.rect()).intersected(candidate.rect());
+    Metrics result;
+    if (region.isEmpty()) return result;
+
+    std::array<long double, 3> sumReference{};
+    std::array<long double, 3> sumCandidate{};
+    std::array<long double, 3> sumReferenceSquared{};
+    std::array<long double, 3> sumCandidateSquared{};
+    std::array<long double, 3> sumCross{};
+    long double absoluteError = 0.0L;
+
+    for (int y = region.top(); y <= region.bottom(); ++y) {
+        const auto* refLine = reinterpret_cast<const QRgb*>(reference.constScanLine(y));
+        const auto* candidateLine = reinterpret_cast<const QRgb*>(candidate.constScanLine(y));
+        for (int x = region.left(); x <= region.right(); ++x) {
+            const QRgb a = refLine[x];
+            const QRgb b = candidateLine[x];
+            const std::array<int, 3> av{qRed(a), qGreen(a), qBlue(a)};
+            const std::array<int, 3> bv{qRed(b), qGreen(b), qBlue(b)};
+            if (av == bv) ++result.exactPixels;
+            for (std::size_t channel = 0; channel < 3; ++channel) {
+                sumReference[channel] += av[channel];
+                sumCandidate[channel] += bv[channel];
+                sumReferenceSquared[channel] += static_cast<long double>(av[channel]) * av[channel];
+                sumCandidateSquared[channel] += static_cast<long double>(bv[channel]) * bv[channel];
+                sumCross[channel] += static_cast<long double>(av[channel]) * bv[channel];
+                absoluteError += std::abs(av[channel] - bv[channel]);
+            }
+            ++result.pixels;
+        }
+    }
+
+    if (result.pixels == 0) return result;
+    result.exactPixelPercent = 100.0 * static_cast<double>(result.exactPixels) /
+                               static_cast<double>(result.pixels);
+    result.meanAbsoluteErrorRgb = static_cast<double>(
+        absoluteError / (static_cast<long double>(result.pixels) * 3.0L));
+
+    constexpr long double c1 = 6.5025L;
+    constexpr long double c2 = 58.5225L;
+    long double ssimTotal = 0.0L;
+    const long double count = static_cast<long double>(result.pixels);
+    for (std::size_t channel = 0; channel < 3; ++channel) {
+        const long double meanA = sumReference[channel] / count;
+        const long double meanB = sumCandidate[channel] / count;
+        const long double varianceA = std::max(0.0L, sumReferenceSquared[channel] / count - meanA * meanA);
+        const long double varianceB = std::max(0.0L, sumCandidateSquared[channel] / count - meanB * meanB);
+        const long double covariance = sumCross[channel] / count - meanA * meanB;
+        const long double numerator = (2.0L * meanA * meanB + c1) * (2.0L * covariance + c2);
+        const long double denominator = (meanA * meanA + meanB * meanB + c1) *
+                                        (varianceA + varianceB + c2);
+        ssimTotal += denominator == 0.0L ? 1.0L : numerator / denominator;
+    }
+    result.ssimGlobal = static_cast<double>(ssimTotal / 3.0L);
+    return result;
+}
+
+QJsonObject toJson(const Metrics& metrics) {
+    QJsonObject object;
+    object.insert(QStringLiteral("pixels"), static_cast<double>(metrics.pixels));
+    object.insert(QStringLiteral("exactPixels"), static_cast<double>(metrics.exactPixels));
+    object.insert(QStringLiteral("exactPixelPercent"), metrics.exactPixelPercent);
+    object.insert(QStringLiteral("meanAbsoluteErrorRgb"), metrics.meanAbsoluteErrorRgb);
+    object.insert(QStringLiteral("ssimGlobal"), metrics.ssimGlobal);
+    return object;
+}
+} // namespace
+
+int main(int argc, char* argv[]) {
+    QCoreApplication app(argc, argv);
+    const QStringList arguments = app.arguments();
+    if (arguments.size() != 4) {
+        QTextStream(stderr) << "Usage: iep_ui_compare <reference.png> <candidate.png> <report.json>\n";
+        return 2;
+    }
+
+    QImage reference(arguments.at(1));
+    QImage candidate(arguments.at(2));
+    if (reference.isNull() || candidate.isNull()) {
+        QTextStream(stderr) << "Unable to load reference or candidate screenshot.\n";
+        return 3;
+    }
+    if (reference.size() != candidate.size()) {
+        QTextStream(stderr) << "Screenshot dimensions differ: reference="
+                            << reference.width() << "x" << reference.height()
+                            << ", candidate=" << candidate.width() << "x" << candidate.height() << "\n";
+        return 4;
+    }
+
+    reference = reference.convertToFormat(QImage::Format_RGB32);
+    candidate = candidate.convertToFormat(QImage::Format_RGB32);
+    const int width = reference.width();
+    const int height = reference.height();
+    const std::array<std::pair<QString, QRect>, 6> regions{{
+        {QStringLiteral("top_menu"), QRect(0, 0, width, std::min(60, height))},
+        {QStringLiteral("left_library"), QRect(0, 60, std::min(245, width), std::max(0, height - 390))},
+        {QStringLiteral("preview"), QRect(std::min(245, width), 60, std::max(0, width - 515), std::max(0, height - 390))},
+        {QStringLiteral("right_properties"), QRect(std::max(0, width - 270), 60, std::min(270, width), std::max(0, height - 390))},
+        {QStringLiteral("thumbnails"), QRect(0, std::max(0, height - 330), width, std::min(210, height))},
+        {QStringLiteral("status"), QRect(0, std::max(0, height - 120), width, std::min(120, height))}
+    }};
+
+    QJsonObject root;
+    root.insert(QStringLiteral("reference"), arguments.at(1));
+    root.insert(QStringLiteral("candidate"), arguments.at(2));
+    root.insert(QStringLiteral("width"), width);
+    root.insert(QStringLiteral("height"), height);
+    root.insert(QStringLiteral("method"), QStringLiteral("exact RGB pixels, mean absolute RGB error, global per-channel SSIM"));
+    root.insert(QStringLiteral("global"), toJson(compareRegion(reference, candidate, reference.rect())));
+    QJsonArray regionArray;
+    for (const auto& entry : regions) {
+        QJsonObject region;
+        region.insert(QStringLiteral("name"), entry.first);
+        region.insert(QStringLiteral("metrics"), toJson(compareRegion(reference, candidate, entry.second)));
+        regionArray.append(region);
+    }
+    root.insert(QStringLiteral("regions"), regionArray);
+
+    QFile report(arguments.at(3));
+    if (!report.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        QTextStream(stderr) << "Unable to write comparison report: " << report.errorString() << "\n";
+        return 5;
+    }
+    report.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+    report.close();
+
+    const QJsonObject global = root.value(QStringLiteral("global")).toObject();
+    QTextStream(stdout) << "UI pixel comparison: exact="
+                        << global.value(QStringLiteral("exactPixelPercent")).toDouble()
+                        << "%, MAE="
+                        << global.value(QStringLiteral("meanAbsoluteErrorRgb")).toDouble()
+                        << ", global SSIM="
+                        << global.value(QStringLiteral("ssimGlobal")).toDouble() << "\n";
+    return 0;
+}
