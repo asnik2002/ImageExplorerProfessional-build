@@ -187,7 +187,7 @@ private slots:
             const auto labels = modal->findChildren<QLabel*>();
             onlyImageVisible = modalFound &&
                 modal->windowFlags().testFlag(Qt::FramelessWindowHint) &&
-                labels.size() == 1 && !labels.front()->pixmap().isNull() &&
+                labels.size() == 1 && !labels.front()->pixmap(Qt::ReturnByValue).isNull() &&
                 modal->findChildren<QToolButton*>().isEmpty() &&
                 modal->findChildren<QPushButton*>().isEmpty() &&
                 modal->findChildren<QMenuBar*>().isEmpty();
