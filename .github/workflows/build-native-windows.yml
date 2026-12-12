@@ -205,7 +205,7 @@ jobs:
           app.setFont(QFont(font_family, 9))
           print(f"UI comparison font: {font_family}")
           window = MainWindow()
-          window.resize(1700, 1050)
+          window.resize(1280, 800)
           window.show()
           app.processEvents()
           QTest.qWait(350)
