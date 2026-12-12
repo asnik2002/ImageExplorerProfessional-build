@@ -10,7 +10,7 @@ set(CMAKE_AUTORCC ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 
 option(IEP_BUILD_TESTS "Build the native regression tests" ON)
-find_package(Qt6 6.8.3 REQUIRED COMPONENTS Core Gui Widgets Concurrent)
+find_package(Qt6 6.12.1 REQUIRED COMPONENTS Core Gui Widgets Concurrent)
 find_package(unofficial-sqlite3 CONFIG REQUIRED)
 find_package(Tesseract REQUIRED)
 find_package(Leptonica REQUIRED)
@@ -53,7 +53,7 @@ endif()
 
 if(IEP_BUILD_TESTS)
     enable_testing()
-    find_package(Qt6 6.8.3 REQUIRED COMPONENTS Test)
+    find_package(Qt6 6.12.1 REQUIRED COMPONENTS Test)
 
     add_executable(iep_native_tests
         tests/test_core.cpp

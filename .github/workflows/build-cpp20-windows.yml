@@ -32,10 +32,10 @@ jobs:
         with:
           arch: x64
 
-      - name: Install Qt 6.8.3 for MSVC 2022
+      - name: Install Qt 6.12.1 for MSVC 2022
         uses: jurplel/install-qt-action@v4
         with:
-          version: '6.8.3'
+          version: '6.12.1'
           host: 'windows'
           target: 'desktop'
           arch: 'win64_msvc2022_64'
@@ -358,7 +358,7 @@ jobs:
             uiReferenceScreenshot = 'UI_REFERENCE_0.4.5.png'
             language = 'C++20'
             compiler = $compilerVersion
-            qt = '6.8.3'
+            qt = '6.12.1'
             ocrEngine = 'Tesseract 5.5.5'
             ocrLanguages = @('eng', 'rus')
             tessdataCommit = $env:IEP_TESSDATA_COMMIT
@@ -393,7 +393,7 @@ jobs:
             uiReferenceScreenshot = 'UI_REFERENCE_0.4.5.png'
             builtAtUtc = (Get-Date).ToUniversalTime().ToString('o')
             compiler = $compilerVersion
-            qt = '6.8.3'
+            qt = '6.12.1'
             tests = [ordered]@{
               qtTestPassed = $qtPassed
               qtTestFailed = $qtFailed
