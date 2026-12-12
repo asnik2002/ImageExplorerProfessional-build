@@ -7,8 +7,11 @@
 #include <QRect>
 #include <QTextStream>
 
+#include <cstdio>
+
 #include <algorithm>
 #include <array>
+#include <utility>
 #include <cmath>
 
 namespace {
