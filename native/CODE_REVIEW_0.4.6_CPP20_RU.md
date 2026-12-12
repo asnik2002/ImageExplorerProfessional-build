@@ -252,3 +252,8 @@ The first UI integration build caught two compile-time omissions in the new work
 ## P0-05 refinement — separate exact-only and visual-only modes
 
 Toolbar actions now invoke separate modes: exact-only uses SHA-256 and skips perceptual preview decoding; visual-only uses pHash/dHash and excludes byte-identical files from the visual-only list; the album action continues to show both categories. The SHA-only update path preserves already cached pHash/dHash values through SQL COALESCE. Core tests verify SHA-only operation and cache preservation; UI test exercises all three modes. CI #205 pending.
+
+
+## P1 — image comparison workspace
+
+Replaced the compare placeholder with a working two-image comparison dialog. It requires two selected thumbnails (Ctrl/Shift) and offers side-by-side, opacity-controlled overlay, and amplified RGB difference modes. One zoom slider controls both images. Inputs are decoded through the bounded preview decoder at up to 1600×1600; the comparison is visual inspection, not a full-resolution forensic pixel-diff. A UI integration test checks all three modes, opacity control, and synchronized zoom range. CI #206 pending.

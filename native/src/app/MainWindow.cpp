@@ -12,6 +12,10 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QProgressDialog>
+#include <QScrollArea>
+#include <QSlider>
+#include <QPainter>
+#include <QColor>
 #include <QTimer>
 #include <QPlainTextEdit>
 #include <QHBoxLayout>
@@ -795,6 +799,189 @@ void MainWindow::applySimilaritySearchResult(const SimilarityTaskResult& result)
         });
     dialog.exec();
     statusBar()->showMessage(summary, 8000);
+}
+
+void MainWindow::compareSelectedImages() {
+    if (!assetList_ || !assetList_->selectionModel()) return;
+    QModelIndexList selected = assetList_->selectionModel()->selectedRows();
+    if (selected.size() < 2) {
+        QMessageBox::information(this, tr("Сравнение изображений"),
+            tr("Выберите два изображения в панели миниатюр. Для выбора нескольких файлов используйте Ctrl или Shift."));
+        return;
+    }
+    std::sort(selected.begin(), selected.end(),
+        [](const QModelIndex& left, const QModelIndex& right) { return left.row() < right.row(); });
+    const auto firstPath = pathFromQString(selected.at(0).data(Qt::UserRole).toString());
+    const auto secondPath = pathFromQString(selected.at(1).data(Qt::UserRole).toString());
+    if (firstPath.empty() || secondPath.empty()) {
+        QMessageBox::warning(this, tr("Сравнение изображений"),
+                             tr("Не удалось определить пути выбранных изображений."));
+        return;
+    }
+
+    const auto firstPreview = iep::core::ImageDecoder::decodePreview(firstPath, QSize(1600, 1600));
+    if (!firstPreview.ok()) {
+        QMessageBox::warning(this, tr("Сравнение изображений"),
+            tr("Не удалось открыть первое изображение: %1").arg(QString::fromStdString(firstPreview.error)));
+        return;
+    }
+    const auto secondPreview = iep::core::ImageDecoder::decodePreview(secondPath, QSize(1600, 1600));
+    if (!secondPreview.ok()) {
+        QMessageBox::warning(this, tr("Сравнение изображений"),
+            tr("Не удалось открыть второе изображение: %1").arg(QString::fromStdString(secondPreview.error)));
+        return;
+    }
+
+    const QImage imageA = firstPreview.image.convertToFormat(QImage::Format_ARGB32);
+    const QImage imageB = secondPreview.image.convertToFormat(QImage::Format_ARGB32);
+    if (imageA.isNull() || imageB.isNull()) {
+        QMessageBox::warning(this, tr("Сравнение изображений"),
+                             tr("Декодер вернул пустое изображение."));
+        return;
+    }
+
+    QSize canvasSize(std::max(imageA.width(), imageB.width()),
+                     std::max(imageA.height(), imageB.height()));
+    canvasSize.scale(QSize(1600, 1600), Qt::KeepAspectRatio);
+    const auto normalize = [canvasSize](const QImage& source) {
+        QImage canvas(canvasSize, QImage::Format_ARGB32);
+        canvas.fill(QColor(28, 30, 34));
+        const QImage scaled = source.scaled(canvasSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        QPainter painter(&canvas);
+        painter.drawImage(QPoint((canvas.width() - scaled.width()) / 2,
+                                 (canvas.height() - scaled.height()) / 2), scaled);
+        return canvas;
+    };
+    const QImage normalizedA = normalize(imageA);
+    const QImage normalizedB = normalize(imageB);
+
+    const bool english = settings_.value(QStringLiteral("language"), QStringLiteral("ru")).toString()
+                             .compare(QStringLiteral("en"), Qt::CaseInsensitive) == 0;
+    const QString firstName = selected.at(0).data(Qt::DisplayRole).toString();
+    const QString secondName = selected.at(1).data(Qt::DisplayRole).toString();
+    const QString imageInfo = QStringLiteral("%1  (%2 × %3)    ↔    %4  (%5 × %6)")
+        .arg(firstName).arg(imageA.width()).arg(imageA.height())
+        .arg(secondName).arg(imageB.width()).arg(imageB.height());
+
+    QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("IEPImageCompareDialog"));
+    dialog.setWindowTitle(english ? QStringLiteral("Image comparison")
+                                  : QStringLiteral("Сравнение изображений"));
+    dialog.resize(1250, 820);
+    auto* root = new QVBoxLayout(&dialog);
+    auto* infoLabel = new QLabel(imageInfo, &dialog);
+    infoLabel->setWordWrap(true);
+    root->addWidget(infoLabel);
+
+    auto* controls = new QHBoxLayout();
+    auto* modeLabel = new QLabel(english ? QStringLiteral("View:") : QStringLiteral("Режим:"), &dialog);
+    auto* modeCombo = new QComboBox(&dialog);
+    modeCombo->setObjectName(QStringLiteral("IEPCompareMode"));
+    modeCombo->addItem(english ? QStringLiteral("Side by side") : QStringLiteral("Рядом"), 0);
+    modeCombo->addItem(english ? QStringLiteral("Overlay") : QStringLiteral("Наложение"), 1);
+    modeCombo->addItem(english ? QStringLiteral("Difference") : QStringLiteral("Разница"), 2);
+    controls->addWidget(modeLabel);
+    controls->addWidget(modeCombo);
+
+    auto* zoomLabel = new QLabel(english ? QStringLiteral("Zoom:") : QStringLiteral("Масштаб:"), &dialog);
+    auto* zoomSlider = new QSlider(Qt::Horizontal, &dialog);
+    zoomSlider->setObjectName(QStringLiteral("IEPCompareZoom"));
+    zoomSlider->setRange(25, 200);
+    zoomSlider->setSingleStep(5);
+    zoomSlider->setValue(100);
+    zoomSlider->setMaximumWidth(220);
+    controls->addWidget(zoomLabel);
+    controls->addWidget(zoomSlider);
+
+    auto* opacityLabel = new QLabel(english ? QStringLiteral("Overlay:") : QStringLiteral("Прозрачность:"), &dialog);
+    auto* opacitySlider = new QSlider(Qt::Horizontal, &dialog);
+    opacitySlider->setObjectName(QStringLiteral("IEPCompareOpacity"));
+    opacitySlider->setRange(0, 100);
+    opacitySlider->setValue(50);
+    opacitySlider->setMaximumWidth(180);
+    controls->addWidget(opacityLabel);
+    controls->addWidget(opacitySlider);
+    controls->addStretch(1);
+    root->addLayout(controls);
+
+    auto makeImagePane = [&dialog](const QString& objectName, const QString& labelName,
+                                   QLabel*& imageLabel) {
+        auto* scroll = new QScrollArea(&dialog);
+        scroll->setObjectName(objectName);
+        scroll->setWidgetResizable(false);
+        scroll->setAlignment(Qt::AlignCenter);
+        imageLabel = new QLabel();
+        imageLabel->setObjectName(labelName);
+        imageLabel->setAlignment(Qt::AlignCenter);
+        imageLabel->setMinimumSize(1, 1);
+        scroll->setWidget(imageLabel);
+        return scroll;
+    };
+    QLabel* leftImageLabel = nullptr;
+    QLabel* rightImageLabel = nullptr;
+    QLabel* combinedImageLabel = nullptr;
+    auto* leftScroll = makeImagePane(QStringLiteral("IEPCompareLeftScroll"),
+                                     QStringLiteral("IEPCompareLeftImage"), leftImageLabel);
+    auto* rightScroll = makeImagePane(QStringLiteral("IEPCompareRightScroll"),
+                                      QStringLiteral("IEPCompareRightImage"), rightImageLabel);
+    auto* combinedScroll = makeImagePane(QStringLiteral("IEPCompareCombinedScroll"),
+                                         QStringLiteral("IEPCompareCombinedImage"), combinedImageLabel);
+    auto* panes = new QHBoxLayout();
+    panes->addWidget(leftScroll, 1);
+    panes->addWidget(rightScroll, 1);
+    panes->addWidget(combinedScroll, 1);
+    root->addLayout(panes, 1);
+
+    const auto render = [=]() {
+        const int mode = modeCombo->currentData().toInt();
+        const int zoom = zoomSlider->value();
+        const auto setScaledPixmap = [zoom](QLabel* label, const QImage& image) {
+            const QSize target(std::max(1, image.width() * zoom / 100),
+                               std::max(1, image.height() * zoom / 100));
+            label->setPixmap(QPixmap::fromImage(image).scaled(
+                target, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        };
+        leftScroll->setVisible(mode == 0);
+        rightScroll->setVisible(mode == 0);
+        combinedScroll->setVisible(mode != 0);
+        opacitySlider->setEnabled(mode == 1);
+        if (mode == 0) {
+            setScaledPixmap(leftImageLabel, normalizedA);
+            setScaledPixmap(rightImageLabel, normalizedB);
+            return;
+        }
+
+        QImage combined;
+        if (mode == 1) {
+            combined = normalizedA.copy();
+            QPainter painter(&combined);
+            painter.setOpacity(opacitySlider->value() / 100.0);
+            painter.drawImage(0, 0, normalizedB);
+        } else {
+            combined = QImage(canvasSize, QImage::Format_ARGB32);
+            for (int y = 0; y < canvasSize.height(); ++y) {
+                const auto* a = reinterpret_cast<const QRgb*>(normalizedA.constScanLine(y));
+                const auto* b = reinterpret_cast<const QRgb*>(normalizedB.constScanLine(y));
+                auto* out = reinterpret_cast<QRgb*>(combined.scanLine(y));
+                for (int x = 0; x < canvasSize.width(); ++x) {
+                    const int red = std::min(255, std::abs(qRed(a[x]) - qRed(b[x])) * 3);
+                    const int green = std::min(255, std::abs(qGreen(a[x]) - qGreen(b[x])) * 3);
+                    const int blue = std::min(255, std::abs(qBlue(a[x]) - qBlue(b[x])) * 3);
+                    out[x] = qRgb(red, green, blue);
+                }
+            }
+        }
+        setScaledPixmap(combinedImageLabel, combined);
+    };
+    connect(modeCombo, &QComboBox::currentIndexChanged, &dialog, [render](int) { render(); });
+    connect(zoomSlider, &QSlider::valueChanged, &dialog, [render](int) { render(); });
+    connect(opacitySlider, &QSlider::valueChanged, &dialog, [render](int) { render(); });
+    render();
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    root->addWidget(buttons);
+    dialog.exec();
 }
 
 void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {

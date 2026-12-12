@@ -510,6 +510,128 @@ private slots:
         QCOMPARE(visualOnly.visual, 1);
     }
 
+    void compareSelectedImagesProvidesSideBySideOverlayAndDifference() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        QImage first(64, 48, QImage::Format_RGB32);
+        QImage second(64, 48, QImage::Format_RGB32);
+        for (int y = 0; y < first.height(); ++y) {
+            for (int x = 0; x < first.width(); ++x) {
+                first.setPixel(x, y, qRgb((x * 3) & 0xff, (y * 5) & 0xff, 40));
+                second.setPixel(x, y, qRgb(30, (x * 2 + y) & 0xff, (y * 4) & 0xff));
+            }
+        }
+        const QString firstPath = QDir(temporary.path()).filePath(QStringLiteral("compare-a.png"));
+        const QString secondPath = QDir(temporary.path()).filePath(QStringLiteral("compare-b.png"));
+        QVERIFY(first.save(firstPath, "PNG"));
+        QVERIFY(second.save(secondPath, "PNG"));
+
+        const QString databasePath = QDir(temporary.path()).filePath(QStringLiteral("compare.sqlite3"));
+        const std::filesystem::path nativeDatabasePath(databasePath.toStdWString());
+        const auto toAsset = [&temporary](const QString& path) {
+            iep::core::AssetRecord asset;
+            const std::filesystem::path nativePath(path.toStdWString());
+            asset.pathUtf8 = path.toUtf8().toStdString();
+            asset.rootUtf8 = temporary.path().toUtf8().toStdString();
+            asset.nameUtf8 = QFileInfo(path).fileName().toUtf8().toStdString();
+            asset.extension = QFileInfo(path).suffix().toLower().prepend(QChar(u'.')).toStdString();
+            asset.format = QFileInfo(path).suffix().toLower().toStdString();
+            asset.mode = "RGB";
+            asset.size = QFileInfo(path).size();
+            const auto modified = std::filesystem::last_write_time(nativePath);
+            asset.mtimeNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                modified.time_since_epoch()).count();
+            asset.width = 64;
+            asset.height = 48;
+            asset.frames = 1;
+            asset.bitDepth = 24;
+            return asset;
+        };
+        iep::core::Database seed(nativeDatabasePath);
+        QVERIFY2(seed.open(), seed.lastError().c_str());
+        const std::vector<iep::core::AssetRecord> assets{toAsset(firstPath), toAsset(secondPath)};
+        QVERIFY2(seed.upsertAssets(assets), seed.lastError().c_str());
+        seed.close();
+
+        QSettings settings;
+        settings.setValue(QStringLiteral("language"), QStringLiteral("ru"));
+        iep::app::MainWindow window(nativeDatabasePath);
+        window.resize(1400, 900);
+        window.show();
+        auto* list = window.findChild<QListView*>(QStringLiteral("IEPThumbnailList"));
+        auto* compareAction = window.findChild<QAction*>(QStringLiteral("IEPCompareImagesAction"));
+        QVERIFY(list && compareAction);
+        QTRY_COMPARE_WITH_TIMEOUT(list->model()->rowCount(), 2, 5000);
+        auto* selection = list->selectionModel();
+        selection->select(list->model()->index(0, 0),
+                          QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+        selection->select(list->model()->index(1, 0),
+                          QItemSelectionModel::Select | QItemSelectionModel::Rows);
+        QCOMPARE(selection->selectedRows().size(), 2);
+
+        bool dialogSeen = false;
+        int modeCount = 0;
+        int zoomMinimum = 0;
+        int zoomMaximum = 0;
+        bool overlayOpacityEnabled = false;
+        bool differenceOpacityDisabled = false;
+        bool combinedVisible = false;
+        bool sideBySideHidden = false;
+        QTimer poll;
+        QTimer watchdog;
+        poll.setInterval(30);
+        watchdog.setSingleShot(true);
+        connect(&poll, &QTimer::timeout, &window, [&]() {
+            for (QWidget* widget : QApplication::topLevelWidgets()) {
+                auto* dialog = qobject_cast<QDialog*>(widget);
+                if (!dialog || dialog->objectName() != QStringLiteral("IEPImageCompareDialog"))
+                    continue;
+                auto* mode = dialog->findChild<QComboBox*>(QStringLiteral("IEPCompareMode"));
+                auto* zoom = dialog->findChild<QSlider*>(QStringLiteral("IEPCompareZoom"));
+                auto* opacity = dialog->findChild<QSlider*>(QStringLiteral("IEPCompareOpacity"));
+                auto* combined = dialog->findChild<QScrollArea*>(QStringLiteral("IEPCompareCombinedScroll"));
+                auto* left = dialog->findChild<QScrollArea*>(QStringLiteral("IEPCompareLeftScroll"));
+                if (!mode || !zoom || !opacity || !combined || !left) continue;
+                modeCount = mode->count();
+                zoomMinimum = zoom->minimum();
+                zoomMaximum = zoom->maximum();
+                mode->setCurrentIndex(1);
+                QApplication::processEvents();
+                overlayOpacityEnabled = opacity->isEnabled();
+                mode->setCurrentIndex(2);
+                QApplication::processEvents();
+                differenceOpacityDisabled = !opacity->isEnabled();
+                combinedVisible = combined->isVisible();
+                sideBySideHidden = !left->isVisible();
+                dialogSeen = true;
+                dialog->accept();
+                poll.stop();
+                watchdog.stop();
+                return;
+            }
+        });
+        connect(&watchdog, &QTimer::timeout, &window, [&]() {
+            if (auto* modal = QApplication::activeModalWidget()) {
+                if (modal->objectName() == QStringLiteral("IEPImageCompareDialog"))
+                    modal->close();
+            }
+        });
+        poll.start();
+        watchdog.start(10000);
+        compareAction->trigger();
+        poll.stop();
+        watchdog.stop();
+
+        QVERIFY(dialogSeen);
+        QCOMPARE(modeCount, 3);
+        QCOMPARE(zoomMinimum, 25);
+        QCOMPARE(zoomMaximum, 200);
+        QVERIFY(overlayOpacityEnabled);
+        QVERIFY(differenceOpacityDisabled);
+        QVERIFY(combinedVisible);
+        QVERIFY(sideBySideHidden);
+    }
+
     void fullscreenShowsOnlyImageAndEscapeClosesIt() {
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());

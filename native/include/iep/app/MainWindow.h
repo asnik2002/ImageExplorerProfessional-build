@@ -103,6 +103,7 @@ private:
     void searchLibrary(const QString& rawQuery = QString(), bool useAlbumFilters = false);
     void findSimilarImages(SimilaritySearchMode mode = SimilaritySearchMode::Both);
     void applySimilaritySearchResult(const SimilarityTaskResult& result);
+    void compareSelectedImages();
     void loadLibrary();
     void showSelectedPreview();
     void copySelectedToAlbum();

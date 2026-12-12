@@ -149,3 +149,11 @@ Windows may deny deletion while another process still holds the source file with
 ## Search modes
 
 The toolbar exposes separate exact-only (SHA-256) and visual-only (pHash/dHash) searches; the album action combines both. Exact byte copies are excluded from the visual-only list. Exact-only mode skips perceptual preview decoding and preserves cached pHash/dHash values. This refinement is committed; CI #205 is pending.
+
+
+## Image comparison
+
+- The comparison dialog is implemented for two selected library images, with side-by-side, overlay (opacity slider), and amplified RGB difference modes.
+- A shared zoom control is provided. The inputs are bounded previews up to 1600×1600, not full-resolution source images. The difference view is intended for visual inspection; do not treat it as a forensic or lossless pixel audit.
+- Full-resolution tiled comparison and synchronized scroll-position/pan are not yet implemented.
+- Slideshow timer and playback controls remain pending.
