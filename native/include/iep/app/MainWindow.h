@@ -80,6 +80,7 @@ private:
     void recognizeSelected();
     void applyOcrResult(const OcrTaskResult& result);
     void searchOcr();
+    void searchLibrary(const QString& rawQuery = QString(), bool useAlbumFilters = false);
     void loadLibrary();
     void showSelectedPreview();
     void showImage(const std::filesystem::path& path);
