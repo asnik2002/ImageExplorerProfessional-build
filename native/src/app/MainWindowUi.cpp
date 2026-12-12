@@ -218,23 +218,28 @@ void MainWindow::buildUi() {
         tr("Яркость только в просмотре."),
         [this]() { showPlaceholderDialog(tr("Яркость"), tr("Элемент интерфейса версии 0.4.5. Реальная коррекция будет подключена отдельным этапом.")); });
 
-    brightnessButton->setObjectName(QStringLiteral("IEPQuickBrightness"));    auto* contrastButton = makeToolButton(previewPanel_, tr("◐ Контраст"),
+    brightnessButton->setObjectName(QStringLiteral("IEPQuickBrightness"));
+    auto* contrastButton = makeToolButton(previewPanel_, tr("◐ Контраст"),
         tr("Контраст только в просмотре."),
         [this]() { showPlaceholderDialog(tr("Контраст"), tr("Элемент интерфейса версии 0.4.5. Реальная коррекция будет подключена отдельным этапом.")); });
 
-    contrastButton->setObjectName(QStringLiteral("IEPQuickContrast"));    auto* rotateButton = makeToolButton(previewPanel_, tr("↻ 90°"),
+    contrastButton->setObjectName(QStringLiteral("IEPQuickContrast"));
+    auto* rotateButton = makeToolButton(previewPanel_, tr("↻ 90°"),
         tr("Поворот направо на 90°."),
         [this]() { showPlaceholderDialog(tr("Поворот"), tr("Элемент интерфейса версии 0.4.5. Операция поворота будет подключена отдельным этапом.")); });
 
-    rotateButton->setObjectName(QStringLiteral("IEPQuickRotate"));    auto* mirrorButton = makeToolButton(previewPanel_, tr("⇆ Отразить"),
+    rotateButton->setObjectName(QStringLiteral("IEPQuickRotate"));
+    auto* mirrorButton = makeToolButton(previewPanel_, tr("⇆ Отразить"),
         tr("Отражение по горизонтали."),
         [this]() { showPlaceholderDialog(tr("Отражение"), tr("Элемент интерфейса версии 0.4.5. Операция отражения будет подключена отдельным этапом.")); });
 
-    mirrorButton->setObjectName(QStringLiteral("IEPQuickMirror"));    auto* resetViewButton = makeToolButton(previewPanel_, tr("↺ Сброс"),
+    mirrorButton->setObjectName(QStringLiteral("IEPQuickMirror"));
+    auto* resetViewButton = makeToolButton(previewPanel_, tr("↺ Сброс"),
         tr("Сброс визуальных поправок."),
         [this]() { showPlaceholderDialog(tr("Сброс поправок"), tr("Элемент интерфейса версии 0.4.5. Сброс визуальных поправок будет подключён отдельным этапом.")); });
 
-    resetViewButton->setObjectName(QStringLiteral("IEPQuickReset"));    previewHeader->addWidget(brightnessButton);
+    resetViewButton->setObjectName(QStringLiteral("IEPQuickReset"));
+    previewHeader->addWidget(brightnessButton);
     previewHeader->addWidget(contrastButton);
     previewHeader->addWidget(rotateButton);
     previewHeader->addWidget(mirrorButton);
