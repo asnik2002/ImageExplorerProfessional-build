@@ -49,6 +49,12 @@ private slots:
         QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPMetadataTree")));
         QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPGroupsTree")));
         QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPRecognitionTree")));
+        auto* previousButton = window.findChild<QToolButton*>(QStringLiteral("IEPPreviousImage"));
+        auto* nextButton = window.findChild<QToolButton*>(QStringLiteral("IEPNextImage"));
+        QVERIFY(previousButton);
+        QVERIFY(nextButton);
+        QCOMPARE(previousButton->text(), QStringLiteral("◀ Назад"));
+        QCOMPARE(nextButton->text(), QStringLiteral("Вперёд ▶"));
         QVERIFY(window.findChild<QToolButton*>(QStringLiteral("IEPQuickBrightness")));
         QVERIFY(window.findChild<QToolButton*>(QStringLiteral("IEPQuickContrast")));
         QVERIFY(window.findChild<QToolButton*>(QStringLiteral("IEPQuickRotate")));

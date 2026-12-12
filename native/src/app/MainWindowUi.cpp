@@ -245,23 +245,25 @@ void MainWindow::buildUi() {
     previewHeader->addWidget(mirrorButton);
     previewHeader->addWidget(resetViewButton);
 
-    previousButton_ = makeToolButton(previewPanel_, tr("◀"),
+    previousButton_ = makeToolButton(previewPanel_, tr("◀ Назад"),
         tr("Назад (стрелка влево)."),
         [this]() {
             if (!assetList_ || assetModel_->rowCount() <= 0) return;
             const int row = std::max(0, assetList_->currentIndex().row() - 1);
             assetList_->setCurrentIndex(assetModel_->index(row, 0));
         });
+    previousButton_->setObjectName(QStringLiteral("IEPPreviousImage"));
     slideshowButton_ = makeToolButton(previewPanel_, tr("▶"),
         tr("Автопросмотр: запуск / пауза."),
         [this]() { showPlaceholderDialog(tr("Автопросмотр"), tr("Настройки автоматического просмотра изображений. Интерфейс будет подключён отдельным пакетом.")); });
-    nextButton_ = makeToolButton(previewPanel_, tr("▶"),
+    nextButton_ = makeToolButton(previewPanel_, tr("Вперёд ▶"),
         tr("Вперёд (стрелка вправо)."),
         [this]() {
             if (!assetList_ || assetModel_->rowCount() <= 0) return;
             const int row = std::min(assetModel_->rowCount() - 1, assetList_->currentIndex().row() + 1);
             assetList_->setCurrentIndex(assetModel_->index(row, 0));
         });
+    nextButton_->setObjectName(QStringLiteral("IEPNextImage"));
     fullscreenButton_ = makeToolButton(previewPanel_, QStringLiteral("⛶"),
         tr("Полноэкранный просмотр без панелей и элементов управления (F11)."),
         [this]() { showFullscreenPreview(); });
