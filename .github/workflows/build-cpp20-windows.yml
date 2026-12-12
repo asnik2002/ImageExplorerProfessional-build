@@ -61,7 +61,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           if (!(Test-Path $env:QT_ROOT_DIR)) { throw "Qt root was not set by install-qt-action: $env:QT_ROOT_DIR" }
-          cmake -S native -B build/native -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" -DIEP_BUILD_TESTS=ON
+          cmake -S native -B build/native -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" -DIEP_ENABLE_IPO=ON -DIEP_BUILD_TESTS=ON
           if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed.' }
 
       - name: Build C++20 Release
