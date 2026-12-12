@@ -658,6 +658,15 @@ void NativeCoreTests::catalogSearchFiltersNameTagsAndOcr() {
     query.extension = "../png";
     QVERIFY(database.searchAssets(query).empty());
     QVERIFY(!database.lastError().empty());
+
+    AssetAnnotationRecord invalidAnnotation = storedAnnotation;
+    invalidAnnotation.category = "unknown-category";
+    QVERIFY(!database.upsertAnnotation(invalidAnnotation));
+    QVERIFY(!database.lastError().empty());
+    invalidAnnotation.category = "document";
+    invalidAnnotation.tagsJson = "{not-json";
+    QVERIFY(!database.upsertAnnotation(invalidAnnotation));
+    QVERIFY(!database.lastError().empty());
 }
 
 void NativeCoreTests::databaseV3MigrationBuildsCatalogSearchIndexes() {
