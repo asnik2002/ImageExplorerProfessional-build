@@ -4,6 +4,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPaintEvent>
+#include <QSizePolicy>
 #include <QWheelEvent>
 
 #include <algorithm>
