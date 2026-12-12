@@ -105,6 +105,9 @@ void MainWindow::buildUi() {
     setWindowTitle(tr("Image Explorer Professional — 0.4.5 Ultimate"));
     setMinimumSize(1280, 800);
     resize(1700, 1050);
+    setStyleSheet(QStringLiteral(
+        "QMainWindow::separator { width:9px; height:9px; background:#526275; }"
+        "QMainWindow::separator:hover { background:#459ce2; }"));
     setDockNestingEnabled(true);
     setAnimated(true);
 
