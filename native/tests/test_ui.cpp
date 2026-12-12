@@ -68,9 +68,9 @@ private slots:
             .arg(leftWorkspace->width())
             .arg(mainSplitter->count() > 1 ? mainSplitter->widget(1)->width() : -1)
             .arg(infoDock ? infoDock->width() : -1);
-        QVERIFY2(leftWorkspace->width() >= 228 && leftWorkspace->width() <= 240,
+        QVERIFY2(leftWorkspace->width() >= 218 && leftWorkspace->width() <= 222,
                  qPrintable(QStringLiteral("0.4.5 library pane width mismatch: %1 px").arg(leftWorkspace->width())));
-        QVERIFY2(infoDock && infoDock->width() >= 120 && infoDock->width() <= 145,
+        QVERIFY2(infoDock && infoDock->width() >= 120 && infoDock->width() <= 124,
                  qPrintable(QStringLiteral("0.4.5 properties pane width mismatch: %1 px").arg(infoDock ? infoDock->width() : -1)));
         QVERIFY(destinationLabel && destinationLabel->text().contains(QChar(u'\\')));
         QVERIFY(window.statusBar()->currentMessage().isEmpty());
