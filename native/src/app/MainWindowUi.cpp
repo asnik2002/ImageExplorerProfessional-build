@@ -499,6 +499,8 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
         settings_.setValue(QStringLiteral("last_root"), root);
         removeFolderButton->setEnabled(!root.isEmpty());
     });
+    if (rootsTree_->currentItem())
+        removeFolderButton->setEnabled(!rootsTree_->currentItem()->data(0, Qt::UserRole).toString().isEmpty());
     connect(rootsTree_, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint& position) {
         auto* item = rootsTree_ ? rootsTree_->itemAt(position) : nullptr;
         if (!item) return;
