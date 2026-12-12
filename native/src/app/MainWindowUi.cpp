@@ -7,6 +7,7 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDesktopServices>
 #include <QDockWidget>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -49,6 +50,7 @@
 #include <QTreeView>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <QWidget>
 #include <QTimer>
@@ -401,6 +403,12 @@ void MainWindow::buildUi() {
 
     auto* helpShortcut = new QShortcut(QKeySequence(Qt::Key_F1), this);
     connect(helpShortcut, &QShortcut::activated, this, [this]() { showHelpDialog(); });
+    auto* previousShortcut = new QShortcut(QKeySequence(Qt::Key_Left), this);
+    previousShortcut->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(previousShortcut, &QShortcut::activated, this, [this]() { if (previousButton_) previousButton_->click(); });
+    auto* nextShortcut = new QShortcut(QKeySequence(Qt::Key_Right), this);
+    nextShortcut->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(nextShortcut, &QShortcut::activated, this, [this]() { if (nextButton_) nextButton_->click(); });
     auto* journalShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+L")), this);
     connect(journalShortcut, &QShortcut::activated, this, [this]() { showJournal(); });
 
@@ -708,6 +716,10 @@ void MainWindow::buildDockPanels() {
     thumbLayout->addWidget(loadMoreButton);
     connect(assetList_->selectionModel(), &QItemSelectionModel::currentChanged,
             this, [this](const QModelIndex&, const QModelIndex&) { showSelectedPreview(); });
+    connect(assetList_, &QListView::doubleClicked, this, [](const QModelIndex& index) {
+        const QString path = index.data(Qt::UserRole).toString();
+        if (!path.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+    });
 
     auto* thumbTitle = new QWidget(thumbnailsDock_);
     auto* thumbTitleLayout = new QHBoxLayout(thumbTitle);

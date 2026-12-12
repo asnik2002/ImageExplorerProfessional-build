@@ -237,7 +237,7 @@ void MainWindow::chooseAndOpenImage() {
         currentAssetPath_ = std::filesystem::path(file.toStdWString());
         currentAssetId_ = 0;
         currentAssetMtimeNs_ = 0;
-        ocrButton_->setEnabled(false);
+        if (ocrButton_) ocrButton_->setEnabled(false);
         showImage(currentAssetPath_);
     }
 }
@@ -581,6 +581,17 @@ void MainWindow::applyPreview(const std::filesystem::path& path,
 }
 
 void MainWindow::updateStatus(const iep::core::ScanSummary& summary) {
+    if (rootsTree_ && !currentRoot_.isEmpty()) {
+        for (int i = 1; i < rootsTree_->topLevelItemCount(); ++i) {
+            auto* item = rootsTree_->topLevelItem(i);
+            if (item->data(0, Qt::UserRole).toString() == currentRoot_) {
+                const QFileInfo rootInfo(currentRoot_);
+                const QString rootName = rootInfo.fileName().isEmpty() ? currentRoot_ : rootInfo.fileName();
+                item->setText(0, QStringLiteral("%1 (%2)").arg(rootName).arg(summary.indexedImages));
+                break;
+            }
+        }
+    }
     journal_->log(QStringLiteral("scan.finished"),
         QStringLiteral("candidates=%1 indexed=%2 errors=%3 cancelled=%4")
             .arg(summary.candidateImages).arg(summary.indexedImages)
