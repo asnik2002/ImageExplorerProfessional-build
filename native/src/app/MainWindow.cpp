@@ -15,6 +15,7 @@
 #include <QListWidgetItem>
 #include <QItemSelectionModel>
 #include <QMessageBox>
+#include <QRegularExpression>
 #include <QPixmap>
 #include <QPushButton>
 #include <QAction>
@@ -460,6 +461,211 @@ void MainWindow::searchOcr() {
     connect(closeButton, &QPushButton::clicked, &dialog, &QDialog::accept);
     journal_->log(QStringLiteral("ocr.search.completed"),
                   QStringLiteral("query=%1 results=%2").arg(query).arg(results.size()));
+    dialog.exec();
+}
+
+void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
+    QString source = rawQuery.trimmed();
+    if (source.isEmpty()) {
+        if (useAlbumFilters && albumSearchInput_) source = albumSearchInput_->text().trimmed();
+        else if (searchEdit_) source = searchEdit_->text().trimmed();
+    }
+    if (source.isEmpty() && !useAlbumFilters) {
+        statusBar()->showMessage(tr("Введите текст или выберите фильтр для поиска."), 6000);
+        return;
+    }
+
+    iep::core::AssetSearchQuery query;
+    QStringList textTerms;
+    const QRegularExpression tokenPattern(QStringLiteral("\"([^\"]*)\"|(\\S+)"));
+    auto tokens = tokenPattern.globalMatch(source);
+    const QRegularExpression sizePattern(
+        QStringLiteral("^size(>=|>|<=|<)([0-9]+(?:[.,][0-9]+)?)(b|kb|kib|mb|mib|gb|gib|tb|tib)?$"),
+        QRegularExpression::CaseInsensitiveOption);
+    const QRegularExpression ratingPattern(
+        QStringLiteral("^rating:([1-5])\\+?$"), QRegularExpression::CaseInsensitiveOption);
+
+    const auto parseSizeBytes = [](const QString& numberText, const QString& unitText,
+                                   std::int64_t& bytes) {
+        bool ok = false;
+        const double number = numberText.trimmed().replace(QLatin1Char(','), QLatin1Char('.')).toDouble(&ok);
+        if (!ok || number < 0.0) return false;
+        const QString unit = unitText.toLower();
+        long double multiplier = 1.0L;
+        if (unit == "kb" || unit == "kib") multiplier = 1024.0L;
+        else if (unit == "mb" || unit == "mib") multiplier = 1024.0L * 1024.0L;
+        else if (unit == "gb" || unit == "gib") multiplier = 1024.0L * 1024.0L * 1024.0L;
+        else if (unit == "tb" || unit == "tib") multiplier = 1024.0L * 1024.0L * 1024.0L * 1024.0L;
+        const long double value = static_cast<long double>(number) * multiplier;
+        if (value > static_cast<long double>(std::numeric_limits<std::int64_t>::max())) return false;
+        bytes = static_cast<std::int64_t>(std::llround(value));
+        return true;
+    };
+
+    while (tokens.hasNext()) {
+        const auto match = tokens.next();
+        QString token = match.captured(1).isEmpty() ? match.captured(2) : match.captured(1);
+        token = token.trimmed();
+        if (token.isEmpty()) continue;
+
+        if (token.startsWith(QStringLiteral("ext:"), Qt::CaseInsensitive) ||
+            token.startsWith(QStringLiteral("extension:"), Qt::CaseInsensitive)) {
+            const qsizetype separator = token.indexOf(QLatin1Char(':'));
+            query.extension = token.mid(separator + 1).trimmed().toUtf8().toStdString();
+            continue;
+        }
+        const auto ratingMatch = ratingPattern.match(token);
+        if (ratingMatch.hasMatch()) {
+            query.minRating = ratingMatch.captured(1).toInt();
+            continue;
+        }
+        if (token.startsWith(QStringLiteral("fav:"), Qt::CaseInsensitive) ||
+            token.startsWith(QStringLiteral("favorite:"), Qt::CaseInsensitive)) {
+            const QString value = token.mid(token.indexOf(QLatin1Char(':')) + 1).toCaseFolded();
+            if (value == "1" || value == "true" || value == "yes" || value == "да")
+                query.favoritesOnly = true;
+            else if (value != "0" && value != "false" && value != "no" && value != "нет") {
+                statusBar()->showMessage(tr("Фильтр избранного: используйте fav:1 или fav:0."), 8000);
+                return;
+            }
+            continue;
+        }
+        const auto sizeMatch = sizePattern.match(token);
+        if (sizeMatch.hasMatch()) {
+            std::int64_t bytes = 0;
+            if (!parseSizeBytes(sizeMatch.captured(2), sizeMatch.captured(3), bytes)) {
+                statusBar()->showMessage(tr("Не удалось разобрать размер в фильтре: %1").arg(token), 8000);
+                return;
+            }
+            const QString operation = sizeMatch.captured(1);
+            if (operation == ">" || operation == ">=") {
+                const std::int64_t minimum = operation == ">" ? bytes + 1 : bytes;
+                if (minimum <= 0 || minimum <= bytes)
+                    query.minSizeBytes = std::max(query.minSizeBytes, minimum);
+                else {
+                    statusBar()->showMessage(tr("Размер в фильтре слишком велик."), 8000);
+                    return;
+                }
+            } else {
+                const std::int64_t maximum = operation == "<"
+                    ? (bytes > 0 ? bytes - 1 : -1)
+                    : bytes;
+                if (maximum < 0) {
+                    statusBar()->showMessage(tr("Верхняя граница размера должна быть больше нуля."), 8000);
+                    return;
+                }
+                query.maxSizeBytes = query.maxSizeBytes == 0
+                    ? maximum : std::min(query.maxSizeBytes, maximum);
+            }
+            continue;
+        }
+        if (token.startsWith(QStringLiteral("ocr:"), Qt::CaseInsensitive)) {
+            token = token.mid(4).trimmed();
+            if (token.isEmpty()) continue;
+        }
+        const QString folded = token.toCaseFolded();
+        static const QStringList commandWords{
+            QStringLiteral("найди"), QStringLiteral("покажи"), QStringLiteral("ищи"),
+            QStringLiteral("find"), QStringLiteral("show"), QStringLiteral("search"),
+            QStringLiteral("фото"), QStringLiteral("фотографии"), QStringLiteral("изображения"),
+            QStringLiteral("photos"), QStringLiteral("images"), QStringLiteral("in"),
+            QStringLiteral("for"), QStringLiteral("during"), QStringLiteral("в"),
+            QStringLiteral("за"), QStringLiteral("на"), QStringLiteral("по"),
+            QStringLiteral("с"), QStringLiteral("со"), QStringLiteral("и")
+        };
+        if (!commandWords.contains(folded)) textTerms.push_back(token);
+    }
+    query.text = textTerms.join(QLatin1Char(' ')).toUtf8().toStdString();
+
+    if (useAlbumFilters) {
+        if (albumFormatCombo_ && !albumFormatCombo_->currentData().toString().isEmpty())
+            query.extension = albumFormatCombo_->currentData().toString().toStdString();
+        if (albumRatingCombo_) {
+            const QString rating = albumRatingCombo_->currentData().toString();
+            if (rating.endsWith(QLatin1Char('+')) || rating == "5")
+                query.minRating = rating.left(1).toInt();
+        }
+        if (albumScopeCombo_ && albumScopeCombo_->currentData().toString() == "current") {
+            if (currentRoot_.isEmpty()) {
+                statusBar()->showMessage(tr("Сначала выберите текущую папку библиотеки."), 8000);
+                return;
+            }
+            query.rootUtf8 = currentRoot_.toUtf8().toStdString();
+        }
+    }
+
+    if (query.text.empty() && query.extension.empty() && query.rootUtf8.empty() &&
+        query.minRating == 0 && !query.favoritesOnly && query.minSizeBytes == 0 &&
+        query.maxSizeBytes == 0) {
+        statusBar()->showMessage(tr("Поиск не содержит текста или активных фильтров."), 7000);
+        return;
+    }
+
+    query.limit = 500;
+    const auto results = database_->searchAssets(query);
+    if (results.empty()) {
+        const std::string error = database_->lastError();
+        statusBar()->showMessage(error.empty()
+            ? tr("Совпадений не найдено.")
+            : tr("Ошибка поиска: %1").arg(QString::fromUtf8(error.data(), static_cast<qsizetype>(error.size()))),
+            12000);
+        journal_->log(QStringLiteral("catalog.search.empty"), source);
+        return;
+    }
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Результаты поиска по библиотеке"));
+    dialog.resize(860, 560);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* summary = new QLabel(tr("Найдено изображений: %1. Дважды щёлкните результат, чтобы открыть его.")
+                                   .arg(results.size()), &dialog);
+    auto* list = new QListWidget(&dialog);
+    list->setUniformItemSizes(true);
+    for (const auto& result : results) {
+        const QString name = QString::fromUtf8(result.nameUtf8.data(),
+                                                static_cast<qsizetype>(result.nameUtf8.size()));
+        const QString path = QString::fromUtf8(result.pathUtf8.data(),
+                                                static_cast<qsizetype>(result.pathUtf8.size()));
+        const QString details = QStringLiteral("%1 × %2 · %3 · %4 KiB")
+            .arg(result.width).arg(result.height)
+            .arg(QString::fromStdString(result.format))
+            .arg(static_cast<double>(result.size) / 1024.0, 0, 'f', 1);
+        auto* item = new QListWidgetItem(name + QStringLiteral("  —  ") + details +
+                                         QStringLiteral("\n") + path, list);
+        item->setData(Qt::UserRole, path);
+        item->setData(Qt::UserRole + 1, QVariant::fromValue<qlonglong>(result.id));
+        item->setData(Qt::UserRole + 2, QVariant::fromValue<qlonglong>(result.mtimeNs));
+        item->setToolTip(path);
+    }
+    auto* closeButton = new QPushButton(tr("Закрыть"), &dialog);
+    layout->addWidget(summary);
+    layout->addWidget(list, 1);
+    layout->addWidget(closeButton);
+    connect(list, &QListWidget::itemDoubleClicked, &dialog,
+            [this, &dialog](QListWidgetItem* item) {
+                const QString path = item->data(Qt::UserRole).toString();
+                const auto filePath = pathFromQString(path);
+                std::int64_t actualMtime = 0;
+                const std::int64_t indexedMtime = item->data(Qt::UserRole + 2).toLongLong();
+                if (!readModifiedNs(filePath, actualMtime) || actualMtime != indexedMtime) {
+                    statusBar()->showMessage(
+                        tr("Файл изменён или недоступен. Обновите библиотеку перед открытием результата."),
+                        10000);
+                    return;
+                }
+                currentAssetPath_ = filePath;
+                currentAssetId_ = item->data(Qt::UserRole + 1).toLongLong();
+                currentAssetMtimeNs_ = indexedMtime;
+                dialog.accept();
+                showImage(currentAssetPath_);
+                if (ocrButton_) ocrButton_->setEnabled(currentAssetId_ > 0 && !ocrWatcher_.isRunning());
+                if (albumCopyButton_) albumCopyButton_->setEnabled(true);
+                if (albumMoveButton_) albumMoveButton_->setEnabled(true);
+                updatePropertiesPanel();
+            });
+    connect(closeButton, &QPushButton::clicked, &dialog, &QDialog::accept);
+    journal_->log(QStringLiteral("catalog.search.completed"),
+                  QStringLiteral("query=%1 results=%2").arg(source).arg(results.size()));
     dialog.exec();
 }
 
