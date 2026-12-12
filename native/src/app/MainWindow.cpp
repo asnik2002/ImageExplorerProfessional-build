@@ -91,7 +91,8 @@ MainWindow::MainWindow(std::filesystem::path databasePath, QWidget* parent,
 
     connect(&scanWatcher_, &QFutureWatcher<iep::core::ScanSummary>::finished, this, [this]() {
         const auto summary = scanWatcher_.result();
-        scanButton_->setEnabled(true);
+        if (scanButton_) scanButton_->setEnabled(true);
+        if (progressBar_) progressBar_->setVisible(false);
         updateStatus(summary);
         loadLibrary();
         if (!summary.fatalError.empty()) {
@@ -104,6 +105,9 @@ MainWindow::MainWindow(std::filesystem::path databasePath, QWidget* parent,
 }
 
 MainWindow::~MainWindow() {
+    settings_.setValue(QStringLiteral("window_geometry"), saveGeometry());
+    settings_.setValue(QStringLiteral("window_state"), saveState());
+    settings_.sync();
     if (activePreviewCancel_) activePreviewCancel_->store(true, std::memory_order_relaxed);
     if (scanWatcher_.isRunning()) scanWatcher_.waitForFinished();
     if (ocrWatcher_.isRunning()) ocrWatcher_.waitForFinished();
@@ -113,87 +117,22 @@ MainWindow::~MainWindow() {
     previewWatchers_.clear();
 }
 
-void MainWindow::buildUi() {
-    setWindowTitle(tr("Image Explorer Professional — C++20"));
-    resize(1280, 820);
-    auto* toolbar = addToolBar(tr("Основные команды"));
-    toolbar->setMovable(false);
-    scanButton_ = new QPushButton(tr("Добавить папку"));
-    auto* openButton = new QPushButton(tr("Открыть изображение"));
-    ocrButton_ = new QPushButton(tr("Распознать текст"));
-    ocrButton_->setEnabled(false);
-    ocrSearchInput_ = new QLineEdit;
-    ocrSearchInput_->setMinimumWidth(220);
-    ocrSearchInput_->setPlaceholderText(tr("Поиск OCR: точная фраза"));
-    auto* journalButton = new QPushButton(tr("Журнал сеанса"));
-    ocrSearchButton_ = new QPushButton(tr("Найти OCR"));
-    toolbar->addWidget(scanButton_);
-    toolbar->addWidget(openButton);
-    toolbar->addWidget(ocrButton_);
-    toolbar->addWidget(ocrSearchInput_);
-    toolbar->addWidget(ocrSearchButton_);
-    toolbar->addWidget(journalButton);
-
-    auto* splitter = new QSplitter(Qt::Horizontal, this);
-    assetList_ = new QListView(splitter);
-    assetList_->setMinimumWidth(300);
-    assetList_->setViewMode(QListView::IconMode);
-    assetList_->setFlow(QListView::LeftToRight);
-    assetList_->setWrapping(true);
-    assetList_->setResizeMode(QListView::Adjust);
-    assetList_->setMovement(QListView::Static);
-    assetList_->setIconSize(QSize(160, 120));
-    assetList_->setGridSize(QSize(190, 160));
-    assetList_->setSpacing(6);
-    assetList_->setWordWrap(true);
-    assetList_->setUniformItemSizes(true);
-    assetModel_ = new iep::app::AssetListModel(database_.get(), 500, assetList_, previewCache_);
-    assetList_->setModel(assetModel_);
-
-    auto* previewPanel = new QWidget(splitter);
-    auto* previewLayout = new QVBoxLayout(previewPanel);
-    previewLabel_ = new QLabel(tr("Выберите изображение или добавьте папку"));
-    previewLabel_->setAlignment(Qt::AlignCenter);
-    previewLabel_->setMinimumSize(400, 300);
-    previewLabel_->setStyleSheet(QStringLiteral(
-        "QLabel { background: #20242b; color: #d7dce2; border: 1px solid #424a55; }"));
-    detailLabel_ = new QLabel;
-    detailLabel_->setWordWrap(true);
-    auto* ocrLabel = new QLabel(tr("Распознанный текст (русский / английский)"));
-    ocrText_ = new QPlainTextEdit(previewPanel);
-    ocrText_->setReadOnly(true);
-    ocrText_->setPlaceholderText(tr("Выберите изображение и нажмите «Распознать текст». Результат будет сохранён в локальный поисковый индекс."));
-    ocrText_->setMinimumHeight(90);
-    ocrText_->setMaximumHeight(180);
-    previewLayout->addWidget(previewLabel_, 1);
-    previewLayout->addWidget(detailLabel_);
-    previewLayout->addWidget(ocrLabel);
-    previewLayout->addWidget(ocrText_);
-    splitter->addWidget(previewPanel);
-    splitter->setStretchFactor(1, 1);
-    setCentralWidget(splitter);
-    statusBar()->showMessage(tr("Локальная обработка. Облачная передача отключена."));
-
-    connect(journalButton, &QPushButton::clicked, this, [this]() { showJournal(); });
-    connect(scanButton_, &QPushButton::clicked, this, [this]() { chooseFolderAndScan(); });
-    connect(openButton, &QPushButton::clicked, this, [this]() { chooseAndOpenImage(); });
-    connect(ocrButton_, &QPushButton::clicked, this, [this]() { recognizeSelected(); });
-    connect(ocrSearchButton_, &QPushButton::clicked, this, [this]() { searchOcr(); });
-    connect(ocrSearchInput_, &QLineEdit::returnPressed, this, [this]() { searchOcr(); });
-    connect(assetList_->selectionModel(), &QItemSelectionModel::currentChanged,
-            this, [this](const QModelIndex&, const QModelIndex&) { showSelectedPreview(); });
-}
-
 void MainWindow::chooseFolderAndScan() {
     if (scanWatcher_.isRunning()) return;
     const QString folder = QFileDialog::getExistingDirectory(this, tr("Выберите папку с изображениями"));
     if (folder.isEmpty()) return;
 
+    addLibraryRoot(folder);
     const std::filesystem::path root(folder.toStdWString());
     const auto databasePath = databasePath_;
     const auto journal = journal_;
     journal_->log(QStringLiteral("scan.start"), QString::fromStdWString(root.native()));
-    scanButton_->setEnabled(false);
+    if (scanButton_) scanButton_->setEnabled(false);
+    if (statusLabel_) statusLabel_->setText(tr("Сканирование выполняется в фоновом потоке..."));
+    if (progressBar_) {
+        progressBar_->setRange(0, 0);
+        progressBar_->setVisible(true);
+    }
     statusBar()->showMessage(tr("Сканирование выполняется в фоновом потоке..."));
 
     scanWatcher_.setFuture(QtConcurrent::run([root, databasePath, journal]() {
@@ -503,9 +442,14 @@ void MainWindow::loadLibrary() {
     currentAssetPath_.clear();
     currentAssetId_ = 0;
     currentAssetMtimeNs_ = 0;
-    ocrButton_->setEnabled(false);
-    assetModel_->reload();
-    statusBar()->showMessage(tr("В каталоге: %1 изображений").arg(database_->assetCount()));
+    if (ocrButton_) ocrButton_->setEnabled(false);
+    if (assetModel_) assetModel_->reload();
+    const auto count = database_->assetCount();
+    const QString summary = tr("%1 изображений · %2 выбрано").arg(count).arg(0);
+    if (statsLabel_) statsLabel_->setText(summary);
+    if (statusLabel_) statusLabel_->setText(tr("В каталоге: %1 изображений").arg(count));
+    statusBar()->showMessage(tr("В каталоге: %1 изображений").arg(count));
+    updatePropertiesPanel();
 }
 
 void MainWindow::showSelectedPreview() {
@@ -514,7 +458,15 @@ void MainWindow::showSelectedPreview() {
         currentAssetPath_.clear();
         currentAssetId_ = 0;
         currentAssetMtimeNs_ = 0;
-        ocrButton_->setEnabled(false);
+        if (ocrButton_) ocrButton_->setEnabled(false);
+        if (albumCopyButton_) albumCopyButton_->setEnabled(false);
+        if (albumMoveButton_) albumMoveButton_->setEnabled(false);
+        if (previewLabel_) {
+            previewLabel_->setPixmap(QPixmap());
+            previewLabel_->setText(tr("Выберите изображение в каталоге"));
+        }
+        if (detailLabel_) detailLabel_->setText(tr("Выберите изображение в каталоге"));
+        updatePropertiesPanel();
         return;
     }
     const QString path = current.data(Qt::UserRole).toString();
@@ -522,7 +474,11 @@ void MainWindow::showSelectedPreview() {
     currentAssetId_ = current.data(Qt::UserRole + 1).toLongLong();
     currentAssetMtimeNs_ = current.data(Qt::UserRole + 2).toLongLong();
     showImage(currentAssetPath_);
-    ocrButton_->setEnabled(currentAssetId_ > 0 && !ocrWatcher_.isRunning());
+    if (ocrButton_) ocrButton_->setEnabled(currentAssetId_ > 0 && !ocrWatcher_.isRunning());
+    if (albumCopyButton_) albumCopyButton_->setEnabled(true);
+    if (albumMoveButton_) albumMoveButton_->setEnabled(true);
+    if (statsLabel_) statsLabel_->setText(tr("%1 изображений · 1 выбрано").arg(database_->assetCount()));
+    updatePropertiesPanel();
 }
 
 void MainWindow::showImage(const std::filesystem::path& path) {
@@ -594,11 +550,11 @@ void MainWindow::applyPreview(const std::filesystem::path& path,
     currentPreview_ = result.image;
     journal_->log(QStringLiteral("image.preview.ready"),
         QStringLiteral("%1x%2").arg(currentPreview_.width()).arg(currentPreview_.height()));
-    previewLabel_->setPixmap(QPixmap::fromImage(currentPreview_).scaled(
-        previewLabel_->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    refreshPreviewPixmap();
     detailLabel_->setText(tr("%1 × %2 px · %3")
         .arg(currentPreview_.width()).arg(currentPreview_.height())
         .arg(iep::core::ImageDecoder::toQString(path.filename())));
+    updatePropertiesPanel();
 }
 
 void MainWindow::updateStatus(const iep::core::ScanSummary& summary) {
@@ -606,10 +562,13 @@ void MainWindow::updateStatus(const iep::core::ScanSummary& summary) {
         QStringLiteral("candidates=%1 indexed=%2 errors=%3 cancelled=%4")
             .arg(summary.candidateImages).arg(summary.indexedImages)
             .arg(summary.errors).arg(summary.cancelled));
-    statusBar()->showMessage(
-        tr("Кандидатов: %1 · добавлено/обновлено: %2 · ошибок: %3 · папок: %4")
-            .arg(summary.candidateImages).arg(summary.indexedImages)
-            .arg(summary.errors).arg(summary.directoriesVisited), 12000);
+    const QString message = tr("Кандидатов: %1 · добавлено/обновлено: %2 · ошибок: %3 · папок: %4")
+        .arg(summary.candidateImages).arg(summary.indexedImages)
+        .arg(summary.errors).arg(summary.directoriesVisited);
+    if (statusLabel_) statusLabel_->setText(message);
+    if (statsLabel_) statsLabel_->setText(tr("%1 изображений · %2 ошибок")
+        .arg(database_->assetCount()).arg(summary.errors));
+    statusBar()->showMessage(message, 12000);
 }
 
 void MainWindow::showJournal() {
@@ -643,9 +602,6 @@ void MainWindow::showJournal() {
 
 void MainWindow::resizeEvent(QResizeEvent* event) {
     QMainWindow::resizeEvent(event);
-    if (!currentPreview_.isNull()) {
-        previewLabel_->setPixmap(QPixmap::fromImage(currentPreview_).scaled(
-            previewLabel_->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
-    }
+    refreshPreviewPixmap();
 }
 } // namespace iep::app
