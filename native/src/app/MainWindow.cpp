@@ -1065,6 +1065,7 @@ void MainWindow::moveSelectedToAlbum() {
 
     int movedCount = 0;
     int skippedCount = 0;
+    bool catalogChanged = false;
     QStringList failureDetails;
     const auto rememberFailure = [&](const QString& event, const QString& message) {
         ++skippedCount;
@@ -1163,6 +1164,7 @@ void MainWindow::moveSelectedToAlbum() {
             rememberFailure(QStringLiteral("album.move.database_update_failed"), message);
             continue;
         }
+        catalogChanged = true;
 
         const auto removed = iep::core::SafeFileOps::removeVerified(
             source.path, copied.sha256, copied.sizeBytes, copied.lastWriteTime);
@@ -1185,7 +1187,7 @@ void MainWindow::moveSelectedToAlbum() {
                 .arg(source.assetId).arg(sourcePathText, destinationPathText));
     }
 
-    if (movedCount > 0) loadLibrary();
+    if (catalogChanged) loadLibrary();
     const QString summary = tr("Перемещение завершено: успешно %1 из %2; пропущено/ошибок: %3.")
         .arg(movedCount).arg(static_cast<qulonglong>(sources.size())).arg(skippedCount);
     if (movedCount > 0 && skippedCount > 0 && !failureDetails.isEmpty()) {

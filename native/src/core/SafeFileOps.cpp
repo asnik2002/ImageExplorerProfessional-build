@@ -280,8 +280,9 @@ FileOperationResult SafeFileOps::removeVerified(
     const auto timeAfter = std::filesystem::last_write_time(source, error);
     if (error || timeAfter != expectedLastWriteTime)
         return {false, "Source timestamp changed immediately before removal; original was not removed."};
-    if (!std::filesystem::remove(source, error) || error)
-        return {false, "Verified source removal failed: " + error.message()};
+    const bool removed = std::filesystem::remove(source, error);
+    if (error) return {false, "Verified source removal failed: " + error.message()};
+    if (!removed) return {false, "Source file was already absent; verified destination remains intact."};
     return {true, "Verified source file removed.", expectedSha256, expectedSize, expectedLastWriteTime};
 }
 

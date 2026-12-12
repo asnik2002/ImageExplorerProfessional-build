@@ -253,6 +253,8 @@ private slots:
             QVERIFY(copiedSecond.open(QIODevice::ReadOnly));
             const QByteArray sourceImageBytes = original.readAll();
             const QByteArray secondImageBytes = originalSecond.readAll();
+            original.close();
+            originalSecond.close();
             QCOMPARE(copied.readAll(), sourceImageBytes);
             QCOMPARE(copiedSecond.readAll(), secondImageBytes);
             QVERIFY(QFileInfo::exists(sourcePath));
@@ -336,9 +338,13 @@ private slots:
             list->selectionModel()->select(secondIndex,
                 QItemSelectionModel::Select | QItemSelectionModel::Rows);
             QTRY_VERIFY_WITH_TIMEOUT(moveButton->isEnabled(), 5000);
-            QTimer::singleShot(0, []() {
-                if (auto* dialog = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
-                    dialog->done(QMessageBox::Yes);
+            QTimer::singleShot(100, []() {
+                for (QWidget* widget : QApplication::topLevelWidgets()) {
+                    if (auto* dialog = qobject_cast<QMessageBox*>(widget)) {
+                        dialog->done(QMessageBox::Yes);
+                        return;
+                    }
+                }
             });
             moveButton->click();
 

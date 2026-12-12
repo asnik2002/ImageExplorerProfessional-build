@@ -111,3 +111,8 @@
 - Если обновление SQLite не удалось, исходник остаётся на месте, а проверенная копия удаляется только после повторной проверки.
 - Перемещение использует копирование с SHA-256, поэтому может занимать время для больших файлов и сетевых папок. Это намеренный компромисс в пользу сохранности оригинала.
 - Новый сценарий требует успешного полного Windows Release Gate перед публикацией.
+
+
+## Windows file-handle behaviour during move
+
+Windows may deny deletion while another process still holds the source file without delete sharing. This is treated as a safe partial move: SQLite remains pointed at the verified destination, the source is not forcibly removed, and the UI reloads to reflect the committed database path. The user can close the process holding the source and retry cleanup later.

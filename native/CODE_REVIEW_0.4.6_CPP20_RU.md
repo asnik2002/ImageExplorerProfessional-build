@@ -208,3 +208,8 @@ Implemented a guarded move workflow for indexed library assets:
 Destination collisions are never overwritten. Added core tests for hash-gated deletion (including same-size/same-timestamp content replacement), symlink rejection, SQLite path-conflict handling, FTS update and metadata/OCR identity preservation, plus a UI integration test moving two selected images.
 
 **Verification:** implementation committed; Windows Release Gate is pending. No claim of successful move is made until the new CI run passes.
+
+
+### CI #198 — review of the first move integration test
+
+The Release build and link succeeded. The UI integration test initially failed at source deletion because the test itself kept two source files open through QFile handles; Windows correctly denied deletion while those handles remained open. The fixture now closes its read handles before exercising move. The UI also now reloads whenever SQLite has changed, including the safe partial case where the destination is committed but the source cannot be deleted. This avoids displaying a stale source path. A follow-up Release Gate is required.
