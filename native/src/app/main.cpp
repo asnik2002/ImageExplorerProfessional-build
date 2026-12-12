@@ -141,8 +141,8 @@ int main(int argc, char* argv[]) {
         }
         iep::app::MainWindow window(databasePath, nullptr, ocrEngine);
         if (uiSnapshot) {
-            // Capture at the same logical window size as the Python 0.4.5 reference.
-            window.resize(1700, 1050);
+            // Capture at the common hosted-runner viewport used by both implementations.
+            window.resize(1280, 800);
         }
         window.show();
         if (startupBenchmark) {
