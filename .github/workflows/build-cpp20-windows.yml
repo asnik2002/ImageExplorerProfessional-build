@@ -511,7 +511,32 @@ jobs:
           foreach ($file in (Get-ChildItem -Path (Join-Path $stage 'tessdata') -Filter '*.traineddata')) {
             $tessdataHashes[$file.BaseName] = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           }
-          $payloadFiles = @(
+          $uiReport = @"
+          # Image Explorer Professional 0.4.6 — UI Comparison Build
+
+          Это сравнительная сборка интерфейса C++20 с исходной версией Python/PySide6 0.4.5.
+
+          ## Автоматическое сравнение изображений
+
+          - Точное совпадение RGB-пикселей: $([Math]::Round($uiGlobal.exactPixelPercent, 2))%
+          - Средняя абсолютная ошибка RGB: $([Math]::Round($uiGlobal.meanAbsoluteErrorRgb, 4))
+          - Глобальный SSIM: $([Math]::Round($uiGlobal.ssimGlobal, 5))
+          - Размер скриншотов: $($uiComparison.width) × $($uiComparison.height)
+          - Каталог 100 000 записей: вставка $($catalogBenchmark.insertMs) мс; keyset-чтение $($catalogBenchmark.queryMs) мс.
+          - Метрики по областям интерфейса: UI_COMPARISON_METRICS.json
+          - Визуальная карта отличий (усиление ×4): UI_COMPARISON_DIFF.png
+
+          ## Состав
+
+          - UI_REFERENCE_0.4.5.png — эталонный интерфейс 0.4.5.
+          - UI_COMPARISON_CPP20.png — скриншот реального C++20 EXE.
+          - STARTUP_BENCHMARK.json — измерения запуска.
+          - BUILD_MANIFEST.json — происхождение сборки и SHA-256.
+
+          В этой сборке временные заглушки допустимы для функций, бизнес-логика которых ещё не перенесена. Это не production-релиз и он не должен заменять рабочую версию 0.4.5. Выпуск требует функционального соответствия, полного регрессионного тестирования, ревью кода и отдельного Release Gate.
+          "@
+          $uiReport | Set-Content 'dist/native/UI_COMPARISON_REPORT_RU.md' -Encoding utf8
+$payloadFiles = @(
             Get-ChildItem -Path $stage -File -Recurse -Force |
               Where-Object { $_.Name -notin @('BUILD_MANIFEST.json', 'acceptance_latest.json', 'SHA256SUMS.txt') } |
               Sort-Object FullName |
@@ -640,32 +665,7 @@ jobs:
           )
           $checksumLines | Set-Content 'dist/native/SHA256SUMS.txt' -Encoding ascii
 
-          $uiReport = @"
-          # Image Explorer Professional 0.4.6 — UI Comparison Build
-
-          Это сравнительная сборка интерфейса C++20 с исходной версией Python/PySide6 0.4.5.
-
-          ## Автоматическое сравнение изображений
-
-          - Точное совпадение RGB-пикселей: $([Math]::Round($uiGlobal.exactPixelPercent, 2))%
-          - Средняя абсолютная ошибка RGB: $([Math]::Round($uiGlobal.meanAbsoluteErrorRgb, 4))
-          - Глобальный SSIM: $([Math]::Round($uiGlobal.ssimGlobal, 5))
-          - Размер скриншотов: $($uiComparison.width) × $($uiComparison.height)
-          - Каталог 100 000 записей: вставка $($catalogBenchmark.insertMs) мс; keyset-чтение $($catalogBenchmark.queryMs) мс.
-          - Метрики по областям интерфейса: UI_COMPARISON_METRICS.json
-          - Визуальная карта отличий (усиление ×4): UI_COMPARISON_DIFF.png
-
-          ## Состав
-
-          - UI_REFERENCE_0.4.5.png — эталонный интерфейс 0.4.5.
-          - UI_COMPARISON_CPP20.png — скриншот реального C++20 EXE.
-          - STARTUP_BENCHMARK.json — измерения запуска.
-          - BUILD_MANIFEST.json — происхождение сборки и SHA-256.
-
-          В этой сборке временные заглушки допустимы для функций, бизнес-логика которых ещё не перенесена. Это не production-релиз и он не должен заменять рабочую версию 0.4.5. Выпуск требует функционального соответствия, полного регрессионного тестирования, ревью кода и отдельного Release Gate.
-          "@
-          $uiReport | Set-Content 'dist/native/UI_COMPARISON_REPORT_RU.md' -Encoding utf8
-          Compress-Archive -Path 'dist/native/*' -DestinationPath 'IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64.zip' -Force
+                    Compress-Archive -Path 'dist/native/*' -DestinationPath 'IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64.zip' -Force
           $zipHash = (Get-FileHash 'IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64.zip' -Algorithm SHA256).Hash.ToLower()
           "$zipHash  IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64.zip" | Set-Content 'IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64_SHA256.txt'
           Get-Item $exe | Select-Object Name,Length | Format-Table
