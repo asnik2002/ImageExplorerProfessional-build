@@ -489,7 +489,7 @@ void MainWindow::showSelectedPreview() {
         if (albumCopyButton_) albumCopyButton_->setEnabled(false);
         if (albumMoveButton_) albumMoveButton_->setEnabled(false);
         if (previewCanvas_) previewCanvas_->setMessage(tr("Выберите изображение"));
-        if (detailLabel_) detailLabel_->setText(tr("Изображение не выбрано"));
+        if (detailLabel_) detailLabel_->setText(tr("Выберите изображение в каталоге"));
         updatePropertiesPanel();
         return;
     }

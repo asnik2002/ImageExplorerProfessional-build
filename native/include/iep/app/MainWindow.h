@@ -140,11 +140,6 @@ private:
     QToolButton* nextButton_{nullptr};
     QToolButton* slideshowButton_{nullptr};
     QToolButton* fullscreenButton_{nullptr};
-    QToolButton* brightnessButton_{nullptr};
-    QToolButton* contrastButton_{nullptr};
-    QToolButton* rotateButton_{nullptr};
-    QToolButton* mirrorButton_{nullptr};
-    QToolButton* resetViewButton_{nullptr};
 
     QListView* assetList_{nullptr};
     iep::app::AssetListModel* assetModel_{nullptr};

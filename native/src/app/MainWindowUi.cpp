@@ -212,33 +212,6 @@ void MainWindow::buildUi() {
     previewTitle_->setStyleSheet(QStringLiteral("font-weight:600; letter-spacing:1px;"));
     previewHeader->addWidget(previewTitle_, 1);
 
-    brightnessButton_ = makeToolButton(previewPanel_, tr("☀ Яркость"),
-        tr("Яркость только в режиме просмотра."),
-        [this]() { showPlaceholderDialog(tr("Яркость"), tr("Быстрая коррекция яркости в окне просмотра. Изменения не записывают исходный файл.")); });
-    contrastButton_ = makeToolButton(previewPanel_, tr("◐ Контраст"),
-        tr("Контраст только в режиме просмотра."),
-        [this]() { showPlaceholderDialog(tr("Контраст"), tr("Быстрая коррекция контраста в окне просмотра. Изменения не записывают исходный файл.")); });
-    rotateButton_ = makeToolButton(previewPanel_, tr("↻ 90°"),
-        tr("Поворот направо на 90 градусов."),
-        [this]() { showPlaceholderDialog(tr("Поворот"), tr("Временная панель быстрой коррекции поворота.")); });
-    mirrorButton_ = makeToolButton(previewPanel_, tr("⇆ Отразить"),
-        tr("Отражение по горизонтали."),
-        [this]() { showPlaceholderDialog(tr("Отражение"), tr("Временная панель быстрой коррекции отражения.")); });
-    resetViewButton_ = makeToolButton(previewPanel_, tr("↺ Сброс"),
-        tr("Сброс визуальных поправок."),
-        [this]() {
-            zoomPercent_ = 100;
-            if (previewCanvas_) previewCanvas_->setZoom(100);
-            if (zoomSlider_) zoomSlider_->setValue(100);
-            refreshPreviewPixmap();
-        });
-
-    previewHeader->addWidget(brightnessButton_);
-    previewHeader->addWidget(contrastButton_);
-    previewHeader->addWidget(rotateButton_);
-    previewHeader->addWidget(mirrorButton_);
-    previewHeader->addWidget(resetViewButton_);
-
     previousButton_ = makeToolButton(previewPanel_, tr("◀ Назад"),
         tr("Предыдущее изображение (стрелка влево)."),
         [this]() {
@@ -266,7 +239,7 @@ void MainWindow::buildUi() {
     previewHeader->addWidget(new QLabel(tr("Масштаб"), previewPanel_));
     zoomSlider_ = new QSlider(Qt::Horizontal, previewPanel_);
     zoomSlider_->setObjectName(QStringLiteral("IEPZoomSlider"));
-    zoomSlider_->setRange(10, 1000);
+    zoomSlider_->setRange(25, 500);
     zoomSlider_->setValue(100);
     zoomSlider_->setMaximumWidth(150);
     connect(zoomSlider_, &QSlider::valueChanged, this, [this](int value) {
@@ -289,7 +262,7 @@ void MainWindow::buildUi() {
     });
     previewLayout->addWidget(previewCanvas_, 1);
 
-    detailLabel_ = new QLabel(tr("Изображение не выбрано"), previewPanel_);
+    detailLabel_ = new QLabel(tr("Выберите изображение в каталоге"), previewPanel_);
     detailLabel_->setObjectName(QStringLiteral("IEPPreviewInfo"));
     detailLabel_->setWordWrap(true);
     detailLabel_->setMaximumHeight(48);
@@ -465,42 +438,18 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
     }
     libraryLayout->addWidget(rootsTree_, 1);
 
-    auto* rootButtons = new QHBoxLayout;
-    rootButtons->setSpacing(4);
-    auto* addFolderButton = new QPushButton(tr("Добавить папку"), libraryPanel);
+    auto* addFolderButton = new QPushButton(tr("＋ Добавить папку"), libraryPanel);
     addFolderButton->setObjectName(QStringLiteral("IEPAddLibraryFolder"));
     addFolderButton->setToolTip(tr("Добавить каталог изображений в библиотеку."));
-    auto* removeFolderButton = new QPushButton(tr("Убрать папку"), libraryPanel);
-    removeFolderButton->setObjectName(QStringLiteral("IEPRemoveLibraryFolder"));
-    removeFolderButton->setToolTip(tr("Убрать выбранную папку из списка библиотек. Файлы на диске не удаляются."));
-    removeFolderButton->setEnabled(false);
-    rootButtons->addWidget(addFolderButton);
-    rootButtons->addWidget(removeFolderButton);
-    libraryLayout->addLayout(rootButtons);
     connect(addFolderButton, &QPushButton::clicked, this, [this]() { chooseFolderAndScan(); });
-    connect(removeFolderButton, &QPushButton::clicked, this, [this]() {
-        auto* item = rootsTree_ ? rootsTree_->currentItem() : nullptr;
-        if (!item) return;
-        const QString root = item->data(0, Qt::UserRole).toString();
-        if (root.isEmpty()) return;
-        QStringList roots = settings_.value(QStringLiteral("library_roots")).toStringList();
-        roots.removeAll(root);
-        settings_.setValue(QStringLiteral("library_roots"), roots);
-        if (currentRoot_ == root) currentRoot_.clear();
-        delete item;
-        if (rootsTree_->topLevelItemCount() > 0) rootsTree_->setCurrentItem(rootsTree_->topLevelItem(0));
-        loadLibrary();
-    });
-    connect(rootsTree_, &QTreeWidget::itemSelectionChanged, this, [this, removeFolderButton]() {
+    libraryLayout->addWidget(addFolderButton);
+    connect(rootsTree_, &QTreeWidget::itemSelectionChanged, this, [this]() {
         const auto* item = rootsTree_ ? rootsTree_->currentItem() : nullptr;
         if (!item) return;
         const QString root = item->data(0, Qt::UserRole).toString();
         currentRoot_ = root;
         settings_.setValue(QStringLiteral("last_root"), root);
-        removeFolderButton->setEnabled(!root.isEmpty());
     });
-    if (rootsTree_->currentItem())
-        removeFolderButton->setEnabled(!rootsTree_->currentItem()->data(0, Qt::UserRole).toString().isEmpty());
     connect(rootsTree_, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint& position) {
         auto* item = rootsTree_ ? rootsTree_->itemAt(position) : nullptr;
         if (!item) return;
