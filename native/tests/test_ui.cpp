@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QDialog>
 #include <QComboBox>
+#include <QCheckBox>
 #include <QCoreApplication>
 #include <QDir>
 #include <QDockWidget>
@@ -183,11 +184,18 @@ private slots:
             auto* moveButton = window.findChild<QPushButton*>(QStringLiteral("IEPAlbumMoveButton"));
             auto* categoryCombo = window.findChild<QComboBox*>(QStringLiteral("IEPAlbumCategoryFilter"));
             auto* categoryButton = window.findChild<QPushButton*>(QStringLiteral("IEPAlbumAssignCategory"));
-            QVERIFY(list && copyButton && moveButton && categoryCombo && categoryButton);
+            auto* favoriteCheck = window.findChild<QCheckBox*>(QStringLiteral("IEPAlbumFavoriteCheck"));
+            auto* ratingEdit = window.findChild<QComboBox*>(QStringLiteral("IEPAlbumRatingEdit"));
+            auto* saveAnnotationButton = window.findChild<QPushButton*>(QStringLiteral("IEPAlbumSaveAnnotation"));
+            QVERIFY(list && copyButton && moveButton && categoryCombo && categoryButton &&
+                    favoriteCheck && ratingEdit && saveAnnotationButton);
             QTRY_COMPARE_WITH_TIMEOUT(list->model()->rowCount(), 1, 5000);
             list->setCurrentIndex(list->model()->index(0, 0));
             QTRY_VERIFY_WITH_TIMEOUT(copyButton->isEnabled(), 5000);
             QTRY_VERIFY_WITH_TIMEOUT(categoryButton->isEnabled(), 5000);
+            QTRY_VERIFY_WITH_TIMEOUT(saveAnnotationButton->isEnabled(), 5000);
+            QVERIFY(favoriteCheck->isChecked());
+            QCOMPARE(ratingEdit->currentData().toInt(), 5);
             QVERIFY(!moveButton->isEnabled());
 
             copyButton->click();
@@ -199,6 +207,11 @@ private slots:
             QVERIFY(copied.open(QIODevice::ReadOnly));
             QCOMPARE(copied.readAll(), original.readAll());
 
+            favoriteCheck->setChecked(false);
+            ratingEdit->setCurrentIndex(ratingEdit->findData(3));
+            saveAnnotationButton->click();
+            QVERIFY(window.statusBar()->currentMessage().contains(QStringLiteral("сохранены")));
+
             categoryCombo->setCurrentIndex(1);
             categoryButton->click();
             QVERIFY(window.statusBar()->currentMessage().contains(QStringLiteral("назначена")));
@@ -207,8 +220,8 @@ private slots:
             QVERIFY2(verification.open(), verification.lastError().c_str());
             const auto saved = verification.annotationForAsset(1);
             QVERIFY(saved.has_value());
-            QVERIFY(saved->favorite);
-            QCOMPARE(saved->rating, 5);
+            QVERIFY(!saved->favorite);
+            QCOMPARE(saved->rating, 3);
             QVERIFY(saved->colorLabel == "blue");
             QVERIFY(saved->tagsJson.find("existing-tag") != std::string::npos);
             QVERIFY(saved->tagsJson.find("category:Фотографии") != std::string::npos);

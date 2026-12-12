@@ -84,6 +84,8 @@ private:
     void loadLibrary();
     void showSelectedPreview();
     void copySelectedToAlbum();
+    void refreshCurrentAnnotationControls();
+    void saveCurrentAnnotation();
     void assignCurrentCategory();
     void showImage(const std::filesystem::path& path);
     void applyPreview(const std::filesystem::path& path,
@@ -180,6 +182,9 @@ private:
     QPushButton* albumSearchButton_{nullptr};
     QPushButton* albumSimilarButton_{nullptr};
     QPushButton* albumAssignCategoryButton_{nullptr};
+    QCheckBox* albumFavoriteCheck_{nullptr};
+    QComboBox* albumRatingEditCombo_{nullptr};
+    QPushButton* albumSaveAnnotationButton_{nullptr};
     QPushButton* albumResetSearchButton_{nullptr};
 
     QComboBox* languageCombo_{nullptr};

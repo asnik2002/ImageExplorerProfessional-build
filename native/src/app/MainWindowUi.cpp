@@ -649,6 +649,24 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
     searchForm->addRow(tr("Сходство"), albumSimilaritySpin_);
     searchLayout->addLayout(searchForm);
 
+    auto* annotationActions = new QHBoxLayout;
+    albumFavoriteCheck_ = new QCheckBox(tr("Избранное"), searchTab);
+    albumFavoriteCheck_->setObjectName(QStringLiteral("IEPAlbumFavoriteCheck"));
+    albumFavoriteCheck_->setToolTip(tr("Отметить выбранное изображение как избранное."));
+    albumRatingEditCombo_ = new QComboBox(searchTab);
+    albumRatingEditCombo_->setObjectName(QStringLiteral("IEPAlbumRatingEdit"));
+    albumRatingEditCombo_->addItem(tr("Без оценки"), 0);
+    for (int rating = 1; rating <= 5; ++rating)
+        albumRatingEditCombo_->addItem(QStringLiteral("%1 ★").arg(rating), rating);
+    albumRatingEditCombo_->setToolTip(tr("Личная оценка выбранного изображения от 1 до 5 звёзд."));
+    albumSaveAnnotationButton_ = new QPushButton(tr("Сохранить метки"), searchTab);
+    albumSaveAnnotationButton_->setObjectName(QStringLiteral("IEPAlbumSaveAnnotation"));
+    albumSaveAnnotationButton_->setToolTip(tr("Сохранить избранное и рейтинг, не изменяя теги и альбомы."));
+    annotationActions->addWidget(albumFavoriteCheck_);
+    annotationActions->addWidget(albumRatingEditCombo_, 1);
+    annotationActions->addWidget(albumSaveAnnotationButton_);
+    searchLayout->addLayout(annotationActions);
+
     auto* searchActions = new QGridLayout;
     albumSearchButton_ = new QPushButton(tr("Найти"), searchTab);
     albumSimilarButton_ = new QPushButton(tr("Похожие на текущее фото"), searchTab);
@@ -678,6 +696,10 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
     });
     connect(albumAssignCategoryButton_, &QPushButton::clicked, this, [this]() { assignCurrentCategory(); });
     albumAssignCategoryButton_->setEnabled(false);
+    connect(albumSaveAnnotationButton_, &QPushButton::clicked, this, [this]() { saveCurrentAnnotation(); });
+    albumFavoriteCheck_->setEnabled(false);
+    albumRatingEditCombo_->setEnabled(false);
+    albumSaveAnnotationButton_->setEnabled(false);
     connect(albumResetSearchButton_, &QPushButton::clicked, this, [this]() {
         albumSearchInput_->clear();
         albumCategoryCombo_->setCurrentIndex(0);
@@ -1211,14 +1233,15 @@ void MainWindow::showHelpDialog() {
         {tr("Распознавание текста OCR"), tr("OCR выполняется локально с помощью Tesseract. В сборку включены языковые данные English и Russian. Выберите изображение и нажмите «Распознавание». Результат и найденные текстовые области отображаются в панели распознавания; распознанный текст сохраняется в локальном каталоге.")},
         {tr("Поиск по OCR"), tr("Для поиска по ранее распознанному тексту откройте панель распознавания, введите фразу и запустите поиск. Запрос ищет сохранённый текст OCR в локальной базе. Если распознавание для файла ещё не выполнялось, сначала запустите OCR.")},
         {tr("Строка общего поиска"), tr("Введите слова для поиска по имени файла, пути, тегам и ранее сохранённому OCR. Запрос выполняется локально по индексу SQLite/FTS5. Поддерживаются фильтры: ext:png — формат; rating:4+ — минимальный рейтинг; fav:1 — только избранное; fav:0 — исключить избранное; size>1mb и size<1mb — диапазон размера. Несколько условий можно объединять пробелами. Нажмите Enter для запуска поиска.")},
-        {tr("Альбомы и операции с файлами"), tr("Вкладка альбомов позволяет просматривать папки назначения и создавать структуру папок. Кнопки «Копировать фото сюда» и «Переместить фото сюда» пока являются временными заглушками: они не копируют и не перемещают оригиналы. Реальные операции будут подключены после отдельной проверки безопасного файлового сценария.")},
+        {tr("Альбомы и операции с файлами"), tr("Вкладка альбомов позволяет просматривать папки назначения и создавать структуру папок. «Копировать фото сюда» создаёт проверенную копию, сверяет SHA-256 и не перезаписывает существующий файл. Назначение категории сохраняет её в локальной базе. Перемещение оригинала пока намеренно отключено до реализации атомарной операции с синхронным обновлением каталога.")},
+        {tr("Избранное и рейтинг"), tr("Выберите изображение в библиотеке, откройте вкладку Поиск в рабочей области альбомов. Установите или снимите флажок «Избранное», выберите рейтинг от 1 до 5 звёзд (или «Без оценки») и нажмите «Сохранить метки». Значения хранятся в локальной базе и используются фильтрами fav:1, fav:0 и rating:4+. Изменение рейтинга и избранного не удаляет теги, категории или альбомы.")},
         {tr("Тема оформления"), tr("В правой части строки меню можно выбрать системную, тёмную или светлую тему. Тема применяется к окну и основным диалогам и сохраняется в настройках пользователя.")},
         {tr("Язык интерфейса"), tr("Переключатель RU/EN сохраняет выбор языка. В этой сравнительной сборке полный перевод ещё не завершён: переключатель пока подтверждает выбор и обновляет отдельные подписи, но не переводит весь интерфейс.")},
         {tr("Журнал текущего сеанса"), tr("Откройте Инструменты → Журнал действий сеанса или нажмите Ctrl+Shift+L. Журнал содержит время, тип события, уровень и сообщение. Он хранится только в оперативной памяти и не сохраняется после завершения программы. Кнопка «Очистить журнал» очищает текущую историю.")},
         {tr("Точные дубликаты и похожие фото"), tr("Кнопки и пункты меню присутствуют для сравнения интерфейса с версией 0.4.5. Алгоритмы поиска дубликатов и визуально похожих изображений в этой сборке не подключены; запуск показывает временную заглушку.")},
         {tr("Редактор, конвертация и карантин"), tr("Рабочие области этих инструментов представлены для визуального сравнения. Коррекция пикселей, пакетная конвертация и операции карантина пока не выполняются. Не используйте эти команды для изменения файлов в этой сборке.")},
         {tr("Сравнение изображений и слайд-шоу"), tr("Интерфейс сравнения и кнопка автопросмотра восстановлены, но полноценное сравнение, синхронное перемещение, наложение и таймер слайд-шоу ещё не подключены.")},
-        {tr("Безопасность файлов"), tr("Копирование в ядре выполняется через временный файл с проверкой SHA-256 и запретом перезаписи существующего назначения. Перед фиксацией проверяется, что исходный файл и каталог назначения не изменились. Эти операции проходят отдельные автоматические тесты, но пока не подключены к кнопкам альбомов.")},
+        {tr("Безопасность файлов"), tr("Копирование в альбом выполняется через временный файл с проверкой размера и SHA-256, повторной проверкой исходника и запретом перезаписи существующего назначения. Перед фиксацией проверяется, что исходный файл и каталог назначения не изменились. Перемещение оригинала остаётся отключённым, пока для него не будет отдельной атомарной операции с обновлением SQLite.")},
         {tr("Горячие клавиши"), tr("F11 — полноэкранный просмотр; Esc — выход из него; Ctrl+Shift+L — журнал текущего сеанса; Ctrl+O — добавление папки; Ctrl+Q — выход. Доступность остальных сочетаний зависит от активной панели.")},
         {tr("Локальные данные и диагностика"), tr("Каталог изображений не копируется в базу целиком: в локальном каталоге хранятся записи библиотеки и результаты OCR. При проблеме с файлом проверьте путь, доступ к папке и формат. Для диагностики откройте журнал сеанса и сохраните его содержимое до закрытия программы.")}
     };
@@ -1472,6 +1495,14 @@ void MainWindow::updatePropertiesPanel() {
     addProperty(tr("Формат"), info.suffix().toUpper());
     addProperty(tr("Размер файла"), QStringLiteral("%1 КБ").arg(info.size() / 1024.0, 0, 'f', 1));
     addProperty(tr("Дата изменения"), info.lastModified().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")));
+    if (currentAssetId_ > 0) {
+        const auto annotation = database_->annotationForAsset(currentAssetId_);
+        if (annotation) {
+            addProperty(tr("Избранное"), annotation->favorite ? tr("Да") : tr("Нет"));
+            addProperty(tr("Рейтинг"), annotation->rating > 0
+                ? QStringLiteral("%1 / 5").arg(annotation->rating) : tr("Не задан"));
+        }
+    }
     if (!currentPreview_.isNull()) {
         addProperty(tr("Разрешение"), QStringLiteral("%1 × %2 px").arg(currentPreview_.width()).arg(currentPreview_.height()));
         addProperty(tr("Пикселей"), QString::number(static_cast<qint64>(currentPreview_.width()) * currentPreview_.height()));

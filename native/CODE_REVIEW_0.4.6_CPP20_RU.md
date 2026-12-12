@@ -117,3 +117,8 @@ Await a new complete run before marking this CI correction as validated.
 ## Дополнительное ревью run #180
 
 CI показал две ошибки MSVC C2027 в MainWindow.cpp: вызовы QFileSystemModel::filePath() и QFileSystemModel::rootPath() при неполном типе. Проверено, что MainWindowUi.cpp включал QFileSystemModel, но это не распространяется на отдельную единицу трансляции MainWindow.cpp. Добавлено прямое подключение <QFileSystemModel> в файл-потребитель. Повторная сборка MSVC x64 Release обязательна; тесты после этого compile fix ещё не подтверждены.
+
+
+## Review: annotation editing
+
+Добавлено редактирование favorite/rating через отдельную операцию saveCurrentAnnotation(). Перед записью читается существующая аннотация; меняются только favorite и rating. Поля colorLabel/tagsJson/albumsJson остаются нетронутыми. Сохранение использует существующую транзакционную Database::upsertAnnotation() с валидацией диапазона рейтинга. Контролы сбрасываются и отключаются для файлов, не связанных с записью каталога; ошибка чтения не маскируется значениями по умолчанию. UI-тест проверяет начальную загрузку и сохранение изменений вместе с категорией.

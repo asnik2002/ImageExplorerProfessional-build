@@ -25,6 +25,7 @@
 #include <QDockWidget>
 #include <QFileInfo>
 #include <QFileSystemModel>
+#include <QCheckBox>
 #include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -251,6 +252,7 @@ void MainWindow::chooseAndOpenImage() {
         if (albumCopyButton_) albumCopyButton_->setEnabled(true);
         if (albumMoveButton_) albumMoveButton_->setEnabled(false);
         if (albumAssignCategoryButton_) albumAssignCategoryButton_->setEnabled(false);
+        refreshCurrentAnnotationControls();
         showImage(currentAssetPath_);
     }
 }
@@ -473,6 +475,8 @@ void MainWindow::searchOcr() {
                 if (albumCopyButton_) albumCopyButton_->setEnabled(true);
                 if (albumMoveButton_) albumMoveButton_->setEnabled(false);
                 if (albumAssignCategoryButton_) albumAssignCategoryButton_->setEnabled(currentAssetId_ > 0);
+                refreshCurrentAnnotationControls();
+                updatePropertiesPanel();
             });
     connect(closeButton, &QPushButton::clicked, &dialog, &QDialog::accept);
     journal_->log(QStringLiteral("ocr.search.completed"),
@@ -698,6 +702,7 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
                 if (albumCopyButton_) albumCopyButton_->setEnabled(true);
                 if (albumMoveButton_) albumMoveButton_->setEnabled(false);
                 if (albumAssignCategoryButton_) albumAssignCategoryButton_->setEnabled(currentAssetId_ > 0);
+                refreshCurrentAnnotationControls();
                 updatePropertiesPanel();
             });
     connect(closeButton, &QPushButton::clicked, &dialog, &QDialog::accept);
@@ -713,6 +718,7 @@ void MainWindow::loadLibrary() {
     if (albumCopyButton_) albumCopyButton_->setEnabled(false);
     if (albumMoveButton_) albumMoveButton_->setEnabled(false);
     if (albumAssignCategoryButton_) albumAssignCategoryButton_->setEnabled(false);
+    refreshCurrentAnnotationControls();
     if (assetModel_) assetModel_->reload();
     const auto count = database_->assetCount();
     if (statsLabel_) statsLabel_->setText(tr("В каталоге: %1").arg(count));
@@ -734,6 +740,7 @@ void MainWindow::showSelectedPreview() {
         if (albumCopyButton_) albumCopyButton_->setEnabled(false);
         if (albumMoveButton_) albumMoveButton_->setEnabled(false);
         if (albumAssignCategoryButton_) albumAssignCategoryButton_->setEnabled(false);
+        refreshCurrentAnnotationControls();
         if (previewCanvas_) previewCanvas_->setMessage(tr("Выберите изображение"));
         if (detailLabel_) detailLabel_->setText(tr("Выберите изображение в каталоге"));
         updatePropertiesPanel();
@@ -748,7 +755,72 @@ void MainWindow::showSelectedPreview() {
     if (albumCopyButton_) albumCopyButton_->setEnabled(true);
     if (albumMoveButton_) albumMoveButton_->setEnabled(false);
     if (albumAssignCategoryButton_) albumAssignCategoryButton_->setEnabled(currentAssetId_ > 0);
+    refreshCurrentAnnotationControls();
     if (statsLabel_) statsLabel_->setText(tr("%1 изображений · 1 выбрано").arg(database_->assetCount()));
+    updatePropertiesPanel();
+}
+
+void MainWindow::refreshCurrentAnnotationControls() {
+    if (!albumFavoriteCheck_ || !albumRatingEditCombo_ || !albumSaveAnnotationButton_) return;
+    const bool hasIndexedAsset = currentAssetId_ > 0;
+    albumFavoriteCheck_->setEnabled(hasIndexedAsset);
+    albumRatingEditCombo_->setEnabled(hasIndexedAsset);
+    albumSaveAnnotationButton_->setEnabled(hasIndexedAsset);
+    if (!hasIndexedAsset) {
+        albumFavoriteCheck_->setChecked(false);
+        albumRatingEditCombo_->setCurrentIndex(0);
+        return;
+    }
+
+    const auto stored = database_->annotationForAsset(currentAssetId_);
+    if (!stored) {
+        if (!database_->lastError().empty()) {
+            const QString error = QString::fromStdString(database_->lastError());
+            statusBar()->showMessage(tr("Не удалось загрузить метки изображения: %1").arg(error), 10000);
+            albumFavoriteCheck_->setEnabled(false);
+            albumRatingEditCombo_->setEnabled(false);
+            albumSaveAnnotationButton_->setEnabled(false);
+            return;
+        }
+        albumFavoriteCheck_->setChecked(false);
+        albumRatingEditCombo_->setCurrentIndex(0);
+        return;
+    }
+
+    albumFavoriteCheck_->setChecked(stored->favorite);
+    const int ratingIndex = albumRatingEditCombo_->findData(stored->rating);
+    albumRatingEditCombo_->setCurrentIndex(ratingIndex >= 0 ? ratingIndex : 0);
+}
+
+void MainWindow::saveCurrentAnnotation() {
+    if (currentAssetId_ <= 0 || !albumFavoriteCheck_ || !albumRatingEditCombo_) {
+        statusBar()->showMessage(tr("Выберите изображение из каталога."), 7000);
+        return;
+    }
+    const auto stored = database_->annotationForAsset(currentAssetId_);
+    if (!stored && !database_->lastError().empty()) {
+        statusBar()->showMessage(tr("Не удалось прочитать метки: %1")
+            .arg(QString::fromStdString(database_->lastError())), 10000);
+        return;
+    }
+    iep::core::AssetAnnotationRecord annotation =
+        stored.value_or(iep::core::AssetAnnotationRecord{});
+    annotation.assetId = currentAssetId_;
+    annotation.favorite = albumFavoriteCheck_->isChecked();
+    annotation.rating = albumRatingEditCombo_->currentData().toInt();
+    if (!database_->upsertAnnotation(annotation)) {
+        const QString error = QString::fromStdString(database_->lastError());
+        journal_->log(QStringLiteral("album.annotation.save_failed"), error,
+                      iep::core::SessionLogLevel::Error);
+        statusBar()->showMessage(tr("Не удалось сохранить метки: %1").arg(error), 10000);
+        return;
+    }
+    journal_->log(QStringLiteral("album.annotation.saved"),
+                  QStringLiteral("asset=%1 favorite=%2 rating=%3")
+                      .arg(currentAssetId_)
+                      .arg(annotation.favorite ? QStringLiteral("true") : QStringLiteral("false"))
+                      .arg(annotation.rating));
+    statusBar()->showMessage(tr("Избранное и рейтинг сохранены."), 7000);
     updatePropertiesPanel();
 }
 
