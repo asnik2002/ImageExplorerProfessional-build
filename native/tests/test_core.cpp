@@ -7,11 +7,10 @@
 #include "iep/core/SafeFileOps.h"
 #include "iep/core/SessionJournal.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QImage>
-#include <QPainter>
-#include <QFont>
 #include <QRegularExpression>
 #include <QIcon>
 #include <QTemporaryDir>
@@ -535,29 +534,20 @@ void NativeCoreTests::ocrEngineRecognizesEnglishAndRussianText() {
     options.dpi = 300;
     options.pageSegMode = 7;
 
-    QTemporaryDir fixtureDirectory;
-    QVERIFY(fixtureDirectory.isValid());
-    const auto createTextFixture = [&fixtureDirectory](const QString& fileName,
-                                                       const QString& text) {
-        QImage image(1800, 360, QImage::Format_RGB32);
-        image.fill(Qt::white);
-        QPainter painter(&image);
-        painter.setRenderHint(QPainter::TextAntialiasing, true);
-        painter.setPen(Qt::black);
-        painter.setFont(QFont(QStringLiteral("Arial"), 120, QFont::Bold));
-        painter.drawText(image.rect().adjusted(24, 12, -24, -12),
-                         Qt::AlignCenter, text);
-        painter.end();
-        const QString path = fixtureDirectory.filePath(fileName);
-        if (!image.save(path, "PNG")) return QString{};
-        return path;
-    };
+    // Fixtures are copied next to the test executable by CMake. This keeps OCR
+    // tests deterministic and independent from installed system fonts.
+    const QString fixtureDirectory = QDir(QCoreApplication::applicationDirPath())
+        .filePath(QStringLiteral("tests/fixtures"));
+    const QString englishPath = QDir(fixtureDirectory)
+        .filePath(QStringLiteral("ocr_en.png"));
+    const QString russianPath = QDir(fixtureDirectory)
+        .filePath(QStringLiteral("ocr_ru.png"));
 
-    // Generate valid PNG fixtures at test time. This avoids opaque/truncated binary
-    // fixtures and makes the exact OCR input reproducible on every Windows runner.
-    const QString englishPath = createTextFixture(
-        QStringLiteral("ocr-en.png"), QStringLiteral("IMAGE EXPLORER 12345"));
-    QVERIFY2(!englishPath.isEmpty(), "Could not generate the English OCR PNG fixture.");
+    QVERIFY2(QFile::exists(englishPath),
+             qPrintable(QStringLiteral("English OCR fixture is missing: %1").arg(englishPath)));
+    QVERIFY2(QFile::exists(russianPath),
+             qPrintable(QStringLiteral("Russian OCR fixture is missing: %1").arg(russianPath)));
+
     const auto englishResult = engine.recognizeFile(
         std::filesystem::path(englishPath.toStdWString()), options);
     QVERIFY2(englishResult.ok, englishResult.error.c_str());
@@ -566,9 +556,6 @@ void NativeCoreTests::ocrEngineRecognizesEnglishAndRussianText() {
     QVERIFY(englishText.contains(QStringLiteral("12345")));
     QVERIFY(!englishResult.regions.empty());
 
-    const QString russianPath = createTextFixture(
-        QStringLiteral("ocr-ru.png"), QStringLiteral("ПРИВЕТ МИР"));
-    QVERIFY2(!russianPath.isEmpty(), "Could not generate the Russian OCR PNG fixture.");
     const auto russianResult = engine.recognizeFile(
         std::filesystem::path(russianPath.toStdWString()), options);
     QVERIFY2(russianResult.ok, russianResult.error.c_str());
@@ -576,6 +563,7 @@ void NativeCoreTests::ocrEngineRecognizesEnglishAndRussianText() {
     QVERIFY(russianText.contains(QStringLiteral("ПРИВЕТ")) ||
             russianText.contains(QStringLiteral("МИР")));
     QVERIFY(russianResult.meanConfidence > 40);
+    QVERIFY(!russianResult.regions.empty());
 
     OcrOptions invalidOptions = options;
     invalidOptions.dpi = 40;

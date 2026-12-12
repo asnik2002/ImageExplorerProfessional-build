@@ -61,6 +61,21 @@ if(IEP_BUILD_TESTS)
     if(MSVC)
         target_compile_options(iep_native_tests PRIVATE /W4 /permissive- /utf-8 /EHsc /Zc:__cplusplus)
     endif()
+
+    # Deploy deterministic OCR fixtures next to the test executable. QtTest must
+    # not synthesize text with system fonts because hosted Windows runners differ.
+    add_custom_command(TARGET iep_native_tests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+            "$<TARGET_FILE_DIR:iep_native_tests>/tests/fixtures"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/ocr_en.png"
+            "$<TARGET_FILE_DIR:iep_native_tests>/tests/fixtures/ocr_en.png"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/ocr_ru.png"
+            "$<TARGET_FILE_DIR:iep_native_tests>/tests/fixtures/ocr_ru.png"
+        VERBATIM
+    )
+
     add_test(NAME iep_native_core COMMAND iep_native_tests)
     set_tests_properties(iep_native_core PROPERTIES TIMEOUT 120)
 
