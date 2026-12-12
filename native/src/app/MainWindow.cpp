@@ -941,51 +941,92 @@ void MainWindow::assignCurrentCategory() {
         statusBar()->showMessage(tr("Выберите категорию перед назначением."), 8000);
         return;
     }
-    auto stored = database_->annotationForAsset(currentAssetId_);
-    if (!stored && !database_->lastError().empty()) {
-        statusBar()->showMessage(tr("Не удалось прочитать аннотации: %1")
-            .arg(QString::fromStdString(database_->lastError())), 10000);
-        return;
+
+    std::vector<std::int64_t> assetIds;
+    if (assetList_ && assetList_->selectionModel()) {
+        const QModelIndexList selected = assetList_->selectionModel()->selectedIndexes();
+        assetIds.reserve(static_cast<std::size_t>(selected.size()));
+        for (const QModelIndex& index : selected) {
+            const auto assetId = index.data(Qt::UserRole + 1).toLongLong();
+            if (assetId > 0 &&
+                std::find(assetIds.begin(), assetIds.end(), static_cast<std::int64_t>(assetId)) == assetIds.end()) {
+                assetIds.push_back(static_cast<std::int64_t>(assetId));
+            }
+        }
     }
-    iep::core::AssetAnnotationRecord annotation =
-        stored.value_or(iep::core::AssetAnnotationRecord{});
-    annotation.assetId = currentAssetId_;
-    QJsonParseError parseError;
-    const QByteArray sourceTags(annotation.tagsJson.data(),
-                                static_cast<qsizetype>(annotation.tagsJson.size()));
-    const QJsonDocument document = QJsonDocument::fromJson(sourceTags, &parseError);
-    if (parseError.error != QJsonParseError::NoError || !document.isArray()) {
-        statusBar()->showMessage(tr("Список тегов повреждён. Аннотации не изменены."), 10000);
-        journal_->log(QStringLiteral("album.category.invalid_tags"),
-                      QStringLiteral("asset=%1 parse=%2").arg(currentAssetId_).arg(parseError.errorString()),
-                      iep::core::SessionLogLevel::Error);
-        return;
-    }
-    QJsonArray updatedTags;
-    for (const QJsonValue& value : document.array()) {
-        if (value.isString() &&
-            value.toString().startsWith(QStringLiteral("category:"), Qt::CaseInsensitive)) {
+    if (assetIds.empty()) assetIds.push_back(currentAssetId_);
+
+    const QString categoryTag = QStringLiteral("category:") + albumCategoryCombo_->currentText().trimmed();
+    int assignedCount = 0;
+    int failedCount = 0;
+    QString firstFailure;
+    for (const std::int64_t assetId : assetIds) {
+        auto stored = database_->annotationForAsset(assetId);
+        if (!stored && !database_->lastError().empty()) {
+            ++failedCount;
+            if (firstFailure.isEmpty())
+                firstFailure = QString::fromStdString(database_->lastError());
+            journal_->log(QStringLiteral("album.category.read_failed"),
+                QStringLiteral("asset=%1 error=%2").arg(assetId).arg(firstFailure),
+                iep::core::SessionLogLevel::Error);
             continue;
         }
-        updatedTags.append(value);
-    }
-    const QString categoryTag = QStringLiteral("category:") + albumCategoryCombo_->currentText().trimmed();
-    updatedTags.append(categoryTag);
-    annotation.tagsJson = QJsonDocument(updatedTags).toJson(QJsonDocument::Compact).toStdString();
-    if (!database_->upsertAnnotation(annotation)) {
-        statusBar()->showMessage(tr("Не удалось сохранить категорию: %1")
-            .arg(QString::fromStdString(database_->lastError())), 10000);
-        journal_->log(QStringLiteral("album.category.save_failed"),
-                      QString::fromStdString(database_->lastError()),
-                      iep::core::SessionLogLevel::Error);
-        return;
-    }
-    journal_->log(QStringLiteral("album.category.assigned"),
-                  QStringLiteral("asset=%1 tag=%2").arg(currentAssetId_).arg(categoryTag));
-    statusBar()->showMessage(tr("Категория «%1» назначена текущему изображению.")
-        .arg(albumCategoryCombo_->currentText()), 8000);
-}
 
+        iep::core::AssetAnnotationRecord annotation =
+            stored.value_or(iep::core::AssetAnnotationRecord{});
+        annotation.assetId = assetId;
+        QJsonParseError parseError;
+        const QByteArray sourceTags(annotation.tagsJson.data(),
+                                    static_cast<qsizetype>(annotation.tagsJson.size()));
+        const QJsonDocument document = QJsonDocument::fromJson(sourceTags, &parseError);
+        if (parseError.error != QJsonParseError::NoError || !document.isArray()) {
+            ++failedCount;
+            if (firstFailure.isEmpty())
+                firstFailure = tr("Повреждён список тегов изображения ID %1.").arg(assetId);
+            journal_->log(QStringLiteral("album.category.invalid_tags"),
+                QStringLiteral("asset=%1 parse=%2").arg(assetId).arg(parseError.errorString()),
+                iep::core::SessionLogLevel::Error);
+            continue;
+        }
+
+        QJsonArray updatedTags;
+        for (const QJsonValue& value : document.array()) {
+            if (value.isString() &&
+                value.toString().startsWith(QStringLiteral("category:"), Qt::CaseInsensitive)) {
+                continue;
+            }
+            updatedTags.append(value);
+        }
+        updatedTags.append(categoryTag);
+        annotation.tagsJson = QJsonDocument(updatedTags).toJson(QJsonDocument::Compact).toStdString();
+        if (!database_->upsertAnnotation(annotation)) {
+            ++failedCount;
+            if (firstFailure.isEmpty())
+                firstFailure = QString::fromStdString(database_->lastError());
+            journal_->log(QStringLiteral("album.category.save_failed"),
+                QStringLiteral("asset=%1 error=%2").arg(assetId).arg(firstFailure),
+                iep::core::SessionLogLevel::Error);
+            continue;
+        }
+
+        ++assignedCount;
+        journal_->log(QStringLiteral("album.category.assigned"),
+            QStringLiteral("asset=%1 category=%2").arg(assetId).arg(categoryTag));
+    }
+
+    const QString summary = tr("Категория «%1» назначена: успешно %2 из %3; ошибок: %4.")
+        .arg(categoryTag)
+        .arg(assignedCount)
+        .arg(static_cast<qulonglong>(assetIds.size()))
+        .arg(failedCount);
+    if (failedCount > 0 && assignedCount == 0) {
+        statusBar()->showMessage(tr("%1 %2").arg(summary, firstFailure), 15000);
+    } else if (failedCount > 0) {
+        statusBar()->showMessage(tr("%1 Причина первой ошибки: %2").arg(summary, firstFailure), 15000);
+    } else {
+        statusBar()->showMessage(summary, 12000);
+    }
+}
 void MainWindow::showImage(const std::filesystem::path& path) {
     currentPreview_ = QImage();
     if (ocrText_) ocrText_->clear();

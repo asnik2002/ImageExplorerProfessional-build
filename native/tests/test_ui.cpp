@@ -263,8 +263,14 @@ private slots:
             iep::core::AssetSearchQuery categoryQuery;
             categoryQuery.categoryTag = "category:Фотографии";
             const auto matches = verification.searchAssets(categoryQuery);
-            QCOMPARE(matches.size(), std::size_t(1));
-            QCOMPARE(matches.front().id, std::int64_t(1));
+            QCOMPARE(matches.size(), std::size_t(2));
+            const auto firstMatchId = matches[0].id;
+            const auto secondMatchId = matches[1].id;
+            QVERIFY((firstMatchId == 1 && secondMatchId == 2) ||
+                    (firstMatchId == 2 && secondMatchId == 1));
+            const auto secondSaved = verification.annotationForAsset(2);
+            QVERIFY(secondSaved.has_value());
+            QVERIFY(secondSaved->tagsJson.find("category:Фотографии") != std::string::npos);
         }
         settings.remove(QStringLiteral("album_root"));
         settings.sync();
