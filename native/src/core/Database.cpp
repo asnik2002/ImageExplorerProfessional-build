@@ -6,6 +6,7 @@
 #endif
 #include <algorithm>
 #include <chrono>
+#include <cctype>
 #include <cmath>
 #include <ctime>
 #include <iomanip>
@@ -698,6 +699,214 @@ std::vector<RecognitionSearchResult> Database::searchRecognition(
     if (stepResult != SQLITE_DONE) setError(sqlite3_errmsg(db_));
     sqlite3_finalize(statement);
     return results;
+}
+
+bool Database::upsertAnnotation(const AssetAnnotationRecord& annotation) {
+    std::scoped_lock lock(mutex_);
+    if (db_ == nullptr) { setError("Database is not open."); return false; }
+    if (annotation.assetId <= 0 || annotation.rating < 0 || annotation.rating > 5 ||
+        annotation.colorLabel.size() > 256 || annotation.tagsJson.size() > 65536 ||
+        annotation.albumsJson.size() > 65536 ||
+        annotation.colorLabel.find('\\0') != std::string::npos ||
+        annotation.tagsJson.find('\\0') != std::string::npos ||
+        annotation.albumsJson.find('\\0') != std::string::npos) {
+        setError("Annotation contains an invalid asset id, rating or oversized text field.");
+        return false;
+    }
+    if (!execute("BEGIN IMMEDIATE;")) return false;
+
+    sqlite3_stmt* statement = nullptr;
+    const char* sql = R"SQL(
+        INSERT INTO asset_annotations(asset_id,favorite,rating,color_label,tags_json,albums_json,updated_at)
+        VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP)
+        ON CONFLICT(asset_id) DO UPDATE SET
+            favorite=excluded.favorite,
+            rating=excluded.rating,
+            color_label=excluded.color_label,
+            tags_json=excluded.tags_json,
+            albums_json=excluded.albums_json,
+            updated_at=CURRENT_TIMESTAMP;
+    )SQL";
+    if (sqlite3_prepare_v2(db_, sql, -1, &statement, nullptr) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_));
+        (void)execute("ROLLBACK;");
+        return false;
+    }
+    bool ok =
+        sqlite3_bind_int64(statement, 1, annotation.assetId) == SQLITE_OK &&
+        sqlite3_bind_int(statement, 2, annotation.favorite ? 1 : 0) == SQLITE_OK;
+    if (ok) {
+        ok = annotation.rating == 0
+            ? sqlite3_bind_null(statement, 3) == SQLITE_OK
+            : sqlite3_bind_int(statement, 3, annotation.rating) == SQLITE_OK;
+    }
+    ok = ok &&
+        sqlite3_bind_text(statement, 4, annotation.colorLabel.c_str(),
+                          static_cast<int>(annotation.colorLabel.size()), SQLITE_TRANSIENT) == SQLITE_OK &&
+        sqlite3_bind_text(statement, 5, annotation.tagsJson.c_str(),
+                          static_cast<int>(annotation.tagsJson.size()), SQLITE_TRANSIENT) == SQLITE_OK &&
+        sqlite3_bind_text(statement, 6, annotation.albumsJson.c_str(),
+                          static_cast<int>(annotation.albumsJson.size()), SQLITE_TRANSIENT) == SQLITE_OK;
+    if (ok && sqlite3_step(statement) != SQLITE_DONE) ok = false;
+    if (!ok) setError(sqlite3_errmsg(db_));
+    sqlite3_finalize(statement);
+    if (!ok) {
+        (void)execute("ROLLBACK;");
+        return false;
+    }
+    if (!execute("COMMIT;")) {
+        (void)execute("ROLLBACK;");
+        return false;
+    }
+    lastError_.clear();
+    return true;
+}
+
+std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
+    std::scoped_lock lock(mutex_);
+    std::vector<AssetRecord> assets;
+    if (db_ == nullptr) { setError("Database is not open."); return assets; }
+    lastError_.clear();
+
+    if (query.text.size() > 4096 || query.text.find('\\0') != std::string::npos ||
+        query.rootUtf8.size() > 32768 || query.rootUtf8.find('\\0') != std::string::npos ||
+        query.minRating < 0 || query.minRating > 5 ||
+        query.minSizeBytes < 0 || query.maxSizeBytes < 0 ||
+        (query.maxSizeBytes > 0 && query.minSizeBytes > query.maxSizeBytes) ||
+        query.modifiedAfterNs < 0 || query.modifiedBeforeNs < 0 ||
+        (query.modifiedAfterNs > 0 && query.modifiedBeforeNs > 0 &&
+         query.modifiedAfterNs > query.modifiedBeforeNs)) {
+        setError("Catalog search filters contain invalid or out-of-range values.");
+        return assets;
+    }
+
+    std::string extension = query.extension;
+    if (!extension.empty() && extension.front() == '.') extension.erase(extension.begin());
+    if (extension.size() > 32 ||
+        std::any_of(extension.begin(), extension.end(), [](unsigned char ch) {
+            return !std::isalnum(ch);
+        })) {
+        setError("Catalog search extension must contain only letters and digits.");
+        return assets;
+    }
+    std::transform(extension.begin(), extension.end(), extension.begin(),
+                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    if (!extension.empty()) extension.insert(extension.begin(), '.');
+
+    const std::string textExpression = query.text.empty() ? std::string{} : ftsAndExpression(query.text);
+    if (!query.text.empty() && textExpression.empty()) {
+        setError("Catalog search text contains no searchable letters or digits.");
+        return assets;
+    }
+
+    std::string sql = R"SQL(
+        SELECT a.id,a.path,a.root,a.name,a.extension,a.size,a.mtime_ns,a.width,a.height,
+               a.format,a.mode,a.frames,a.bit_depth,COALESCE(a.sha256,''),
+               a.metadata_json,a.status,COALESCE(a.error,'')
+        FROM assets a
+        LEFT JOIN asset_annotations an ON an.asset_id=a.id
+        WHERE a.status='ok'
+    )SQL";
+    if (!extension.empty()) sql += " AND lower(a.extension)=?";
+    if (!query.rootUtf8.empty()) sql += " AND a.root=?";
+    if (query.minRating > 0) sql += " AND COALESCE(an.rating,0)>=?";
+    if (query.favoritesOnly) sql += " AND COALESCE(an.favorite,0)=1";
+    if (query.minSizeBytes > 0) sql += " AND a.size>=?";
+    if (query.maxSizeBytes > 0) sql += " AND a.size<=?";
+    if (query.modifiedAfterNs > 0) sql += " AND a.mtime_ns>=?";
+    if (query.modifiedBeforeNs > 0) sql += " AND a.mtime_ns<=?";
+    if (!textExpression.empty()) {
+        sql += R"SQL(
+            AND (
+                EXISTS (
+                    SELECT 1 FROM asset_catalog_fts
+                    WHERE asset_catalog_fts MATCH ? AND rowid=a.id
+                )
+                OR EXISTS (
+                    SELECT 1 FROM annotation_fts
+                    WHERE annotation_fts MATCH ? AND rowid=a.id
+                )
+        )SQL";
+        if (query.includeOcr) {
+            sql += R"SQL(
+                OR EXISTS (
+                    SELECT 1
+                    FROM recognition_fts
+                    JOIN recognition_results rr ON rr.id=recognition_fts.rowid
+                    WHERE recognition_fts MATCH ?
+                      AND rr.asset_id=a.id
+                      AND rr.source_mtime_ns=a.mtime_ns
+                )
+            )SQL";
+        }
+        sql += ")";
+    }
+    sql += " ORDER BY a.name COLLATE NOCASE,a.path,a.id LIMIT ? OFFSET ?;";
+
+    sqlite3_stmt* statement = nullptr;
+    if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &statement, nullptr) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_));
+        return assets;
+    }
+
+    int bindIndex = 1;
+    bool bound = true;
+    const auto bindText = [&](const std::string& value) {
+        const int result = sqlite3_bind_text(statement, bindIndex++, value.c_str(),
+                                             static_cast<int>(value.size()), SQLITE_TRANSIENT);
+        return result == SQLITE_OK;
+    };
+    const auto bindInt = [&](int value) {
+        return sqlite3_bind_int(statement, bindIndex++, value) == SQLITE_OK;
+    };
+    const auto bindInt64 = [&](std::int64_t value) {
+        return sqlite3_bind_int64(statement, bindIndex++, value) == SQLITE_OK;
+    };
+
+    if (!extension.empty()) bound = bindText(extension);
+    if (bound && !query.rootUtf8.empty()) bound = bindText(query.rootUtf8);
+    if (bound && query.minRating > 0) bound = bindInt(query.minRating);
+    if (bound && query.minSizeBytes > 0) bound = bindInt64(query.minSizeBytes);
+    if (bound && query.maxSizeBytes > 0) bound = bindInt64(query.maxSizeBytes);
+    if (bound && query.modifiedAfterNs > 0) bound = bindInt64(query.modifiedAfterNs);
+    if (bound && query.modifiedBeforeNs > 0) bound = bindInt64(query.modifiedBeforeNs);
+    if (bound && !textExpression.empty()) {
+        bound = bindText(textExpression) && bindText(textExpression);
+        if (bound && query.includeOcr) bound = bindText(textExpression);
+    }
+    if (bound) bound = bindInt(std::clamp(query.limit, 1, 500));
+    if (bound) bound = bindInt(std::clamp(query.offset, 0, 100000000));
+    if (!bound) {
+        setError(sqlite3_errmsg(db_));
+        sqlite3_finalize(statement);
+        return assets;
+    }
+
+    int stepResult = SQLITE_OK;
+    while ((stepResult = sqlite3_step(statement)) == SQLITE_ROW) {
+        AssetRecord record;
+        record.id = sqlite3_column_int64(statement, 0);
+        record.pathUtf8 = columnText(statement, 1);
+        record.rootUtf8 = columnText(statement, 2);
+        record.nameUtf8 = columnText(statement, 3);
+        record.extension = columnText(statement, 4);
+        record.size = sqlite3_column_int64(statement, 5);
+        record.mtimeNs = sqlite3_column_int64(statement, 6);
+        record.width = sqlite3_column_int(statement, 7);
+        record.height = sqlite3_column_int(statement, 8);
+        record.format = columnText(statement, 9);
+        record.mode = columnText(statement, 10);
+        record.frames = sqlite3_column_int(statement, 11);
+        record.bitDepth = sqlite3_column_int(statement, 12);
+        record.sha256 = columnText(statement, 13);
+        record.metadataJson = columnText(statement, 14);
+        record.status = columnText(statement, 15);
+        record.error = columnText(statement, 16);
+        assets.push_back(std::move(record));
+    }
+    if (stepResult != SQLITE_DONE) setError(sqlite3_errmsg(db_));
+    sqlite3_finalize(statement);
+    return assets;
 }
 
 std::vector<AssetRecord> Database::listAssets(int offset, int limit) {
