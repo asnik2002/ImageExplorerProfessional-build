@@ -13,6 +13,7 @@
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QToolBar>
+#include <QToolButton>
 #include <QTreeWidget>
 #include <QtTest>
 
@@ -48,6 +49,16 @@ private slots:
         QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPMetadataTree")));
         QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPGroupsTree")));
         QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPRecognitionTree")));
+        QVERIFY(window.findChild<QToolButton*>(QStringLiteral("IEPQuickBrightness")));
+        QVERIFY(window.findChild<QToolButton*>(QStringLiteral("IEPQuickContrast")));
+        QVERIFY(window.findChild<QToolButton*>(QStringLiteral("IEPQuickRotate")));
+        QVERIFY(window.findChild<QToolButton*>(QStringLiteral("IEPQuickMirror")));
+        QVERIFY(window.findChild<QToolButton*>(QStringLiteral("IEPQuickReset")));
+        QCOMPARE(window.findChild<QToolButton*>(QStringLiteral("IEPQuickBrightness"))->text(), QStringLiteral("☀ Яркость"));
+        QCOMPARE(window.findChild<QToolButton*>(QStringLiteral("IEPQuickContrast"))->text(), QStringLiteral("◐ Контраст"));
+        QCOMPARE(window.findChild<QToolButton*>(QStringLiteral("IEPQuickRotate"))->text(), QStringLiteral("↻ 90°"));
+        QCOMPARE(window.findChild<QToolButton*>(QStringLiteral("IEPQuickMirror"))->text(), QStringLiteral("⇆ Отразить"));
+        QCOMPARE(window.findChild<QToolButton*>(QStringLiteral("IEPQuickReset"))->text(), QStringLiteral("↺ Сброс"));
         QVERIFY(window.findChild<QSlider*>(QStringLiteral("IEPZoomSlider")));
         QVERIFY(window.findChild<QSlider*>(QStringLiteral("IEPThumbnailSize")));
         QVERIFY(window.findChild<QComboBox*>(QStringLiteral("IEPThemeSelector")));

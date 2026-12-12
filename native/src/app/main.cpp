@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFont>
 #include <QMessageBox>
 #include <QStandardPaths>
 #include <QImage>
@@ -42,6 +43,7 @@ bool writeSmokeMarker(const QString& message) {
 
 int main(int argc, char* argv[]) {
     QApplication application(argc, argv);
+    application.setFont(QFont(QStringLiteral("Segoe UI"), 9));
     QCoreApplication::setOrganizationName(QStringLiteral("IEP"));
     QCoreApplication::setApplicationName(QStringLiteral("ImageExplorerProfessional"));
     QCoreApplication::setApplicationVersion(QStringLiteral("0.4.6"));

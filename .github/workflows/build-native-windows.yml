@@ -182,10 +182,12 @@ jobs:
           import os
           from pathlib import Path
           from PySide6.QtWidgets import QApplication
+          from PySide6.QtGui import QFont
           from PySide6.QtTest import QTest
           from iep.native_ui_v04 import MainWindow
 
           app = QApplication([])
+          app.setFont(QFont("Segoe UI", 9))
           window = MainWindow()
           window.resize(1700, 1050)
           window.show()
