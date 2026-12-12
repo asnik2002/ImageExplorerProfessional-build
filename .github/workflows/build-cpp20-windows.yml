@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - cpp20-migration-0.4.6
+      - cpp20-migration-0.4.6-safeops
     paths:
       - 'native/**'
       - '.github/workflows/build-cpp20-windows.yml'

@@ -30,6 +30,7 @@ find_package(Leptonica REQUIRED)
 
 add_library(iep_core
     src/core/FileScanner.cpp
+    src/core/ImageSheet.cpp
     src/core/ImageDecoder.cpp
     src/core/ImageMetadataReader.cpp
     src/core/ImageSimilarity.cpp
@@ -47,6 +48,10 @@ if(WIN32)
     target_link_libraries(iep_core PUBLIC windowscodecs ole32 propsys)
 endif()
 target_compile_definitions(iep_core PUBLIC IEP_VERSION="0.4.6" QT_NO_CAST_FROM_ASCII QT_NO_CAST_TO_ASCII)
+if(IEP_BUILD_TESTS)
+    # Deterministic file-operation fault injection exists only in test-enabled builds.
+    target_compile_definitions(iep_core PRIVATE IEP_ENABLE_TEST_HOOKS)
+endif()
 
 if(MSVC)
     target_compile_options(iep_core PRIVATE /W4 /permissive- /utf-8 /EHsc /Zc:__cplusplus /Zc:preprocessor)
@@ -60,6 +65,7 @@ add_executable(ImageExplorerProfessional WIN32
     src/app/main.cpp
     src/app/MainWindow.cpp
     src/app/MainWindowUi.cpp
+    src/app/ImageTools.cpp
     src/app/PreviewCanvas.cpp
     include/iep/app/MainWindow.h
     include/iep/app/PreviewCanvas.h
@@ -89,6 +95,7 @@ if(IEP_BUILD_TESTS)
         include/iep/app/AssetListModel.h
     )
     target_link_libraries(iep_native_tests PRIVATE iep_core Qt6::Test Qt6::Concurrent)
+    target_compile_definitions(iep_native_tests PRIVATE IEP_ENABLE_TEST_HOOKS)
     if(MSVC)
         target_compile_options(iep_native_tests PRIVATE /W4 /permissive- /utf-8 /EHsc /Zc:__cplusplus)
     endif()
@@ -129,6 +136,7 @@ if(IEP_BUILD_TESTS)
         src/app/AssetListModel.cpp
         src/app/MainWindow.cpp
         src/app/MainWindowUi.cpp
+        src/app/ImageTools.cpp
         src/app/PreviewCanvas.cpp
         include/iep/app/MainWindow.h
         include/iep/app/PreviewCanvas.h

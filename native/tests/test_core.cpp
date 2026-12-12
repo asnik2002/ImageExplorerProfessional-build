@@ -5,6 +5,7 @@
 #include "iep/core/ImageMetadataReader.h"
 #include "iep/core/ImageSimilarity.h"
 #include "iep/core/PreviewAdjustments.h"
+#include "iep/core/ImageSheet.h"
 #include "iep/core/PreviewCache.h"
 #include "iep/core/OcrEngine.h"
 #include "iep/core/SafeFileOps.h"
@@ -98,6 +99,66 @@ bool writePngHeaderWithDimensions(const QString& path, std::uint32_t width,
     output.close();
     return written;
 }
+
+#ifdef IEP_ENABLE_TEST_HOOKS
+struct SafeFileOpsFaultContext {
+    SafeFileOpsFaultPoint point;
+    int hits{0};
+    int failOnHit{1};
+    QString probePath;
+    bool probeAttempted{false};
+    bool probeBlocked{false};
+};
+
+bool injectSafeFileOpsFault(SafeFileOpsFaultPoint point, void* opaque) {
+    auto* context = static_cast<SafeFileOpsFaultContext*>(opaque);
+    if (context == nullptr || point != context->point) return false;
+    ++context->hits;
+#ifdef _WIN32
+    if (!context->probePath.isEmpty() && !context->probeAttempted) {
+        context->probeAttempted = true;
+        const std::wstring path = context->probePath.toStdWString();
+        const HANDLE probe = CreateFileW(
+            path.c_str(), GENERIC_WRITE | DELETE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        context->probeBlocked = probe == INVALID_HANDLE_VALUE;
+        if (probe != INVALID_HANDLE_VALUE) CloseHandle(probe);
+    }
+#endif
+    return context->hits >= context->failOnHit;
+}
+
+class ScopedSafeFileOpsFault final {
+public:
+    explicit ScopedSafeFileOpsFault(SafeFileOpsFaultContext& context) {
+        SafeFileOps::setFaultInjectorForTests(&injectSafeFileOpsFault, &context);
+    }
+    ~ScopedSafeFileOpsFault() {
+        SafeFileOps::setFaultInjectorForTests(nullptr, nullptr);
+    }
+    ScopedSafeFileOpsFault(const ScopedSafeFileOpsFault&) = delete;
+    ScopedSafeFileOpsFault& operator=(const ScopedSafeFileOpsFault&) = delete;
+};
+#endif
+
+int countSafeFileOpsTemporaryFiles(const QString& directory) {
+    const auto entries = QDir(directory).entryList(
+        QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot);
+    return static_cast<int>(std::count_if(entries.begin(), entries.end(),
+        [](const QString& name) {
+            return name.startsWith(QStringLiteral(".iep-tmp-")) ||
+                   name.startsWith(QStringLiteral(".iep-write-"));
+        }));
+}
+
+bool writeTestBytes(const QString& path, const QByteArray& contents) {
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) return false;
+    const bool written = file.write(contents) == contents.size();
+    file.close();
+    return written;
+}
 } // namespace
 
 class NativeCoreTests final : public QObject {
@@ -105,6 +166,7 @@ class NativeCoreTests final : public QObject {
 private slots:
     void imageProbeAndPreview();
     void previewEditsPreserveSourceAndAlpha();
+    void imageSheetsRespectOrderAndFailures();
     void decoderRegistryListsInstalledFormats();
     void decoderMatrixDecodesInstalledFormats();
     void decoderRejectsOversizedImageHeaders();
@@ -137,8 +199,34 @@ private slots:
     void fileOperationsRejectReparsePointPaths();
     void atomicWriteCreatesNewFile();
     void atomicWriteConcurrentWritersNeverOverwrite();
+    void verifiedCopyLocksSourceAgainstReplacement();
+    void safeFileOpsInjectedFailuresDiscardTemporaryFiles();
+    void verifiedMoveRejectsDestinationTamperingAndSourceReplacement();
+    void verifiedMoveDeletesOnlyWhenBothHandlesMatch();
     void sessionJournalIsTimestampedBoundedAndVolatile();
 };
+
+void NativeCoreTests::imageSheetsRespectOrderAndFailures() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QStringList paths{dir.filePath(QStringLiteral("А.png")), dir.filePath(QStringLiteral("Б.png"))};
+    QImage tile(80, 60, QImage::Format_RGB32);
+    tile.fill(Qt::red);
+    QVERIFY(tile.save(paths[0]));
+    tile.fill(Qt::blue);
+    QVERIFY(tile.save(paths[1]));
+    std::atomic_bool cancel{false};
+    const auto collage = iep::core::buildImageSheet(paths, 2, false, cancel);
+    QCOMPARE(collage.image.size(), QSize(768, 288));
+    QCOMPARE(collage.image.pixelColor(192,144), QColor(Qt::red));
+    QCOMPARE(collage.image.pixelColor(576,144), QColor(Qt::blue));
+    const auto sheet = iep::core::buildImageSheet(paths, 1, true, cancel);
+    QCOMPARE(sheet.image.size(), QSize(256, 432));
+    QCOMPARE(sheet.image.pixelColor(128,312), QColor(Qt::blue));
+    QVERIFY(!iep::core::buildImageSheet({paths[0], dir.filePath(QStringLiteral("missing.png"))}, 2, false, cancel).ok());
+    cancel.store(true);
+    QVERIFY(!iep::core::buildImageSheet(paths, 2, false, cancel).ok());
+}
 
 void NativeCoreTests::previewEditsPreserveSourceAndAlpha() {
     QImage image(2, 1, QImage::Format_ARGB32);
@@ -158,6 +246,21 @@ void NativeCoreTests::previewEditsPreserveSourceAndAlpha() {
     rendered = edit.render(image);
     QCOMPARE(qRed(rendered.pixel(0, 0)), qRed(rendered.pixel(1, 0)));
     QCOMPARE(qAlpha(rendered.pixel(0, 0)), 90);
+    edit = {};
+    edit.blackPoint = 40;
+    edit.whitePoint = 100;
+    edit.gammaPercent = 200;
+    rendered = edit.render(image);
+    QCOMPARE(rendered.pixel(0, 0), qRgba(0, 0, 147, 90));
+    QCOMPARE(rendered.pixel(1, 0), qRgba(208, 255, 255, 150));
+    QImage histogramSource(2, 1, QImage::Format_ARGB32);
+    histogramSource.setPixel(0, 0, qRgba(255, 0, 0, 128));
+    histogramSource.setPixel(1, 0, qRgba(0, 255, 0, 0));
+    const auto histogram = iep::core::previewHistogram(histogramSource);
+    QCOMPARE(histogram[0][54], std::uint64_t{1});
+    QCOMPARE(histogram[1][255], std::uint64_t{1});
+    QCOMPARE(histogram[2][0], std::uint64_t{1});
+    QCOMPARE(histogram[2][255], std::uint64_t{0});
     QCOMPARE(image, original);
     QCOMPARE(iep::core::PreviewAdjustments{}.render(image), original);
 }
@@ -1560,6 +1663,197 @@ void NativeCoreTests::atomicWriteConcurrentWritersNeverOverwrite() {
     const bool matchesWinner = std::any_of(payloads.begin(), payloads.end(),
         [&actual](const QByteArray& payload) { return payload == actual; });
     QVERIFY(matchesWinner);
+}
+
+
+void NativeCoreTests::verifiedCopyLocksSourceAgainstReplacement() {
+#ifdef _WIN32
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString sourcePath = temporary.filePath(QStringLiteral("locked-source.bin"));
+    const QString destinationPath = temporary.filePath(QStringLiteral("locked-copy.bin"));
+    QVERIFY(writeTestBytes(sourcePath, QByteArray("source remains unchanged")));
+
+    SafeFileOpsFaultContext context{
+        SafeFileOpsFaultPoint::CopyAfterSourceLocked, 0, 1, sourcePath
+    };
+    FileOperationResult result;
+    {
+        ScopedSafeFileOpsFault fault(context);
+        result = SafeFileOps::copyVerified(
+            std::filesystem::path(sourcePath.toStdWString()),
+            std::filesystem::path(destinationPath.toStdWString()));
+    }
+
+    QVERIFY(!result.ok);
+    QVERIFY(context.probeAttempted);
+    QVERIFY(context.probeBlocked);
+    QVERIFY(QFileInfo::exists(sourcePath));
+    QVERIFY(!QFileInfo::exists(destinationPath));
+#else
+    QSKIP("Windows handle-sharing semantics are tested on the native Windows runner.");
+#endif
+}
+
+void NativeCoreTests::safeFileOpsInjectedFailuresDiscardTemporaryFiles() {
+#ifdef IEP_ENABLE_TEST_HOOKS
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QByteArray payload(2 * 1024 * 1024, 'F');
+
+    const std::array<SafeFileOpsFaultPoint, 3> copyFaults{
+        SafeFileOpsFaultPoint::CopyAfterTemporaryCreated,
+        SafeFileOpsFaultPoint::CopyDuringWrite,
+        SafeFileOpsFaultPoint::CopyBeforeCommit
+    };
+    int caseNumber = 0;
+    for (const auto point : copyFaults) {
+        const QString folder = temporary.filePath(QStringLiteral("copy-fault-%1").arg(caseNumber++));
+        QVERIFY(QDir().mkpath(folder));
+        const QString sourcePath = QDir(folder).filePath(QStringLiteral("source.bin"));
+        const QString destinationPath = QDir(folder).filePath(QStringLiteral("destination.bin"));
+        QVERIFY(writeTestBytes(sourcePath, payload));
+
+        SafeFileOpsFaultContext context{point};
+        FileOperationResult result;
+        {
+            ScopedSafeFileOpsFault fault(context);
+            result = SafeFileOps::copyVerified(
+                std::filesystem::path(sourcePath.toStdWString()),
+                std::filesystem::path(destinationPath.toStdWString()));
+        }
+        QVERIFY(!result.ok);
+        QVERIFY(QFileInfo::exists(sourcePath));
+        QVERIFY(!QFileInfo::exists(destinationPath));
+        QCOMPARE(countSafeFileOpsTemporaryFiles(folder), 0);
+    }
+
+    const QString writeFolder = temporary.filePath(QStringLiteral("write-fault"));
+    QVERIFY(QDir().mkpath(writeFolder));
+    const QString writePath = QDir(writeFolder).filePath(QStringLiteral("new.json"));
+    SafeFileOpsFaultContext writeContext{SafeFileOpsFaultPoint::WriteBeforeCommit};
+    FileOperationResult writeResult;
+    {
+        ScopedSafeFileOpsFault fault(writeContext);
+        writeResult = SafeFileOps::writeNewAtomically(
+            std::filesystem::path(writePath.toStdWString()), QByteArray("{\"safe\":true}"));
+    }
+    QVERIFY(!writeResult.ok);
+    QVERIFY(!QFileInfo::exists(writePath));
+    QCOMPARE(countSafeFileOpsTemporaryFiles(writeFolder), 0);
+
+    const QString removeFolder = temporary.filePath(QStringLiteral("remove-fault"));
+    QVERIFY(QDir().mkpath(removeFolder));
+    const QString sourcePath = QDir(removeFolder).filePath(QStringLiteral("source.bin"));
+    const QString copyPath = QDir(removeFolder).filePath(QStringLiteral("copy.bin"));
+    QVERIFY(writeTestBytes(sourcePath, QByteArray("verified source")));
+    const auto copied = SafeFileOps::copyVerified(
+        std::filesystem::path(sourcePath.toStdWString()),
+        std::filesystem::path(copyPath.toStdWString()));
+    QVERIFY2(copied.ok, copied.message.c_str());
+
+    SafeFileOpsFaultContext removeContext{SafeFileOpsFaultPoint::RemoveBeforeDelete};
+    FileOperationResult removeResult;
+    {
+        ScopedSafeFileOpsFault fault(removeContext);
+        removeResult = SafeFileOps::removeVerified(
+            std::filesystem::path(sourcePath.toStdWString()),
+            copied.sha256, copied.sizeBytes, copied.lastWriteTime);
+    }
+    QVERIFY(!removeResult.ok);
+    QVERIFY(QFileInfo::exists(sourcePath));
+    QVERIFY(QFileInfo::exists(copyPath));
+
+    const auto destinationTime = std::filesystem::last_write_time(
+        std::filesystem::path(copyPath.toStdWString()));
+    SafeFileOpsFaultContext moveContext{SafeFileOpsFaultPoint::MoveBeforeSourceDelete};
+    FileOperationResult moveResult;
+    {
+        ScopedSafeFileOpsFault fault(moveContext);
+        moveResult = SafeFileOps::removeSourceAfterVerifiedCopy(
+            std::filesystem::path(sourcePath.toStdWString()),
+            std::filesystem::path(copyPath.toStdWString()),
+            copied, destinationTime);
+    }
+    QVERIFY(!moveResult.ok);
+    QVERIFY(QFileInfo::exists(sourcePath));
+    QVERIFY(QFileInfo::exists(copyPath));
+#else
+    QSKIP("Fault injection hooks are enabled for the Windows native test target.");
+#endif
+}
+
+void NativeCoreTests::verifiedMoveRejectsDestinationTamperingAndSourceReplacement() {
+#ifdef _WIN32
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString sourcePath = temporary.filePath(QStringLiteral("original.bin"));
+    const QString destinationPath = temporary.filePath(QStringLiteral("destination.bin"));
+    const QString backupPath = temporary.filePath(QStringLiteral("original-preserved.bin"));
+    const QByteArray original("same-size-original");
+    QVERIFY(writeTestBytes(sourcePath, original));
+
+    const auto source = std::filesystem::path(sourcePath.toStdWString());
+    const auto destination = std::filesystem::path(destinationPath.toStdWString());
+    const auto copied = SafeFileOps::copyVerified(source, destination);
+    QVERIFY2(copied.ok, copied.message.c_str());
+    const auto destinationTime = std::filesystem::last_write_time(destination);
+
+    QVERIFY(writeTestBytes(destinationPath, QByteArray("same-size-tampered")));
+    std::error_code error;
+    std::filesystem::last_write_time(destination, destinationTime, error);
+    QVERIFY(!error);
+
+    const auto tamperedDestination = SafeFileOps::removeSourceAfterVerifiedCopy(
+        source, destination, copied, destinationTime);
+    QVERIFY(!tamperedDestination.ok);
+    QVERIFY(QFileInfo::exists(sourcePath));
+
+    QVERIFY(writeTestBytes(destinationPath, original));
+    std::filesystem::last_write_time(destination, destinationTime, error);
+    QVERIFY(!error);
+
+    std::filesystem::rename(source, std::filesystem::path(backupPath.toStdWString()), error);
+    QVERIFY(!error);
+    QVERIFY(writeTestBytes(sourcePath, original));
+    std::filesystem::last_write_time(source, copied.lastWriteTime, error);
+    QVERIFY(!error);
+
+    const auto replacedSource = SafeFileOps::removeSourceAfterVerifiedCopy(
+        source, destination, copied, destinationTime);
+    QVERIFY(!replacedSource.ok);
+    QVERIFY(QFileInfo::exists(sourcePath));
+    QVERIFY(QFileInfo::exists(backupPath));
+    QVERIFY(QFileInfo::exists(destinationPath));
+#else
+    QSKIP("Stable Windows file IDs are validated on the native Windows runner.");
+#endif
+}
+
+void NativeCoreTests::verifiedMoveDeletesOnlyWhenBothHandlesMatch() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString sourcePath = temporary.filePath(QStringLiteral("move-source.bin"));
+    const QString destinationPath = temporary.filePath(QStringLiteral("move-destination.bin"));
+    const QByteArray payload("move transaction content");
+    QVERIFY(writeTestBytes(sourcePath, payload));
+
+    const auto source = std::filesystem::path(sourcePath.toStdWString());
+    const auto destination = std::filesystem::path(destinationPath.toStdWString());
+    const auto copied = SafeFileOps::copyVerified(source, destination);
+    QVERIFY2(copied.ok, copied.message.c_str());
+    QVERIFY(copied.hasStableFileIdentity || !Q_OS_WIN);
+
+    const auto destinationTime = std::filesystem::last_write_time(destination);
+    const auto removed = SafeFileOps::removeSourceAfterVerifiedCopy(
+        source, destination, copied, destinationTime);
+    QVERIFY2(removed.ok, removed.message.c_str());
+    QVERIFY(!QFileInfo::exists(sourcePath));
+    QVERIFY(QFileInfo::exists(destinationPath));
+
+    QFile destinationFile(destinationPath);
+    QVERIFY(destinationFile.open(QIODevice::ReadOnly));
+    QCOMPARE(destinationFile.readAll(), payload);
 }
 
 QTEST_MAIN(NativeCoreTests)

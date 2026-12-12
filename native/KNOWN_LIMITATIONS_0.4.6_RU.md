@@ -161,3 +161,20 @@ The toolbar exposes separate exact-only (SHA-256) and visual-only (pHash/dHash) 
 - A shared zoom control is provided. The inputs are bounded previews up to 1600×1600, not full-resolution source images. The difference view is intended for visual inspection; do not treat it as a forensic or lossless pixel audit.
 - Full-resolution tiled comparison and synchronized scroll-position/pan are not yet implemented.
 - Slideshow timer and playback controls remain pending.
+
+
+## P0-03 — Windows handle-based file-operation candidate
+
+Кандидатная реализация вынесена в отдельную ветку cpp20-migration-0.4.6-safeops, основанную на проверенном коммите 6bfe4c6. Основная ветка 0.4.6 и подтверждённые артефакты не изменяются.
+
+В кандидате:
+- открытие исходного файла с запретом совместного доступа на запись и удаление; проверка обычного файла, reparse-point и стабильного File ID;
+- последовательное открытие и удержание дескрипторов всех компонентов родительского пути без FILE_SHARE_DELETE;
+- потоковое копирование через ReadFile/WriteFile с SHA-256, проверкой размера и повторным чтением источника;
+- сохранение LastWriteTime;
+- создание временного файла через CREATE_NEW и атомарное переименование по дескриптору через SetFileInformationByHandle(FileRenameInfo), без перезаписи назначения;
+- удаление источника только через проверенный handle;
+- для перемещения — повторная проверка File ID исходника, SHA-256 источника и назначения непосредственно перед запросом удаления;
+- тестовые точки fault injection для частичной записи, отказа перед commit и отказа перед удалением.
+
+Статус: **IMPLEMENTED IN CANDIDATE — NOT YET CI-VERIFIED**. Пакет P0-03 нельзя считать закрытым до полного Windows Release Gate, проверки всех новых fault-injection тестов и ревью журнала CI. Отказ файловой системы при удалении временного файла может оставить временный файл для ручной диагностики; финальный файл назначения при этом не публикуется.
