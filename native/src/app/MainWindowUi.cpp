@@ -281,7 +281,7 @@ void MainWindow::buildUi() {
     previewLayout->addLayout(previewHeader);
 
     previewCanvas_ = new PreviewCanvas(previewPanel_);
-    previewCanvas_->setMessage(tr("Выберите изображение в каталоге"));
+    previewCanvas_->setMessage(tr("Выберите изображение"));
     previewCanvas_->setZoomChangedCallback([this](int value) {
         zoomPercent_ = value;
         if (zoomSlider_ && zoomSlider_->value() != value) zoomSlider_->setValue(value);

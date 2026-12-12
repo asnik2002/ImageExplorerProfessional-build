@@ -488,8 +488,8 @@ void MainWindow::showSelectedPreview() {
         if (ocrButton_) ocrButton_->setEnabled(false);
         if (albumCopyButton_) albumCopyButton_->setEnabled(false);
         if (albumMoveButton_) albumMoveButton_->setEnabled(false);
-        if (previewCanvas_) previewCanvas_->setMessage(tr("Выберите изображение в каталоге"));
-        if (detailLabel_) detailLabel_->setText(tr("Выберите изображение в каталоге"));
+        if (previewCanvas_) previewCanvas_->setMessage(tr("Выберите изображение"));
+        if (detailLabel_) detailLabel_->setText(tr("Изображение не выбрано"));
         updatePropertiesPanel();
         return;
     }
