@@ -129,6 +129,7 @@ private:
     void adjustPreview(QuickControl control);
     void editLevels();
     void showHistogram();
+    void createImageSheet(bool captions);
     void exportPreviewCopy();
     void showCodecRegistry(bool runSamples);
     void showSettingsDialog();

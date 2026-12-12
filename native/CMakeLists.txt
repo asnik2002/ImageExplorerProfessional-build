@@ -30,6 +30,7 @@ find_package(Leptonica REQUIRED)
 
 add_library(iep_core
     src/core/FileScanner.cpp
+    src/core/ImageSheet.cpp
     src/core/ImageDecoder.cpp
     src/core/ImageMetadataReader.cpp
     src/core/ImageSimilarity.cpp

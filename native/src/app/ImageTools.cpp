@@ -1,6 +1,11 @@
 #include "iep/app/MainWindow.h"
 #include "iep/core/SafeFileOps.h"
 
+#include "iep/core/ImageSheet.h"
+#include <QInputDialog>
+#include <QListView>
+#include <QPushButton>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QBuffer>
 #include <QCheckBox>
 #include <QComboBox>
@@ -207,6 +212,77 @@ void MainWindow::exportPreviewCopy() {
         dialog.accept();
     });
     dialog.exec();
+}
+
+void MainWindow::createImageSheet(bool captions) {
+    auto selected = assetList_->selectionModel()->selectedRows();
+    const QString title = captions ? tr("Контактный лист") : tr("Коллаж");
+    if (selected.isEmpty() || selected.size() > 64) {
+        QMessageBox::information(this, title, tr("Выберите от 1 до 64 файлов в миниатюрах с помощью Ctrl или Shift."));
+        return;
+    }
+    stopSlideshow();
+    std::sort(selected.begin(), selected.end(), [](const QModelIndex& a, const QModelIndex& b) {
+        return a.row() < b.row();
+    });
+    QStringList paths;
+    for (const auto& item : selected) paths.append(item.data(Qt::UserRole).toString());
+    bool accepted = false;
+    const int maxColumns = std::min(8, static_cast<int>(paths.size()));
+    const int columns = QInputDialog::getInt(this, title, tr("Количество столбцов"),
+        std::min(4, maxColumns), 1, maxColumns, 1, &accepted);
+    if (!accepted) return;
+    QDialog dialog(this);
+    dialog.setWindowTitle(title);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* preview = new QLabel(tr("Подготовка изображений…"), &dialog);
+    preview->setAlignment(Qt::AlignCenter);
+    layout->addWidget(preview);
+    auto* info = new QLabel(&dialog);
+    layout->addWidget(info);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+    layout->addWidget(buttons);
+    buttons->button(QDialogButtonBox::Save)->setEnabled(false);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    QFutureWatcher<iep::core::PreviewResult> watcher;
+    auto cancelled = std::make_shared<std::atomic_bool>(false);
+    connect(&watcher, &QFutureWatcher<iep::core::PreviewResult>::finished, &dialog, [&] {
+        const auto result = watcher.result();
+        if (!result.ok()) { preview->setTextFormat(Qt::PlainText); preview->setText(result.error); return; }
+        preview->setPixmap(QPixmap::fromImage(result.image.scaled(700, 480, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+        info->setText(tr("%1 изображений · %2 × %3 пикс.").arg(paths.size()).arg(result.image.width()).arg(result.image.height()));
+        buttons->button(QDialogButtonBox::Save)->setEnabled(true);
+    });
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        QFileDialog picker(&dialog, tr("Сохранить новую копию PNG"), QFileInfo(paths.first()).absolutePath(), tr("PNG (*.png)"));
+        picker.setAcceptMode(QFileDialog::AcceptSave);
+        picker.setDefaultSuffix(QStringLiteral("png"));
+        picker.setOption(QFileDialog::DontConfirmOverwrite);
+        picker.selectFile(captions ? QStringLiteral("contact-sheet.png") : QStringLiteral("collage.png"));
+        if (!picker.exec() || picker.selectedFiles().isEmpty()) return;
+        const QString path = picker.selectedFiles().first();
+        if (QFileInfo(path).suffix().compare(QStringLiteral("png"), Qt::CaseInsensitive) != 0) {
+            QMessageBox::warning(&dialog, title, tr("Укажите имя с расширением .png."));
+            return;
+        }
+        QBuffer encoded;
+        encoded.open(QIODevice::WriteOnly);
+        QImageWriter writer(&encoded, "png");
+        if (!writer.write(watcher.result().image)) {
+            QMessageBox::warning(&dialog, title, writer.errorString());
+            return;
+        }
+        const auto saved = iep::core::SafeFileOps::writeNewAtomically(std::filesystem::path(path.toStdWString()), encoded.data());
+        if (!saved.ok) { QMessageBox::warning(&dialog, title, QString::fromStdString(saved.message)); return; }
+        journal_->log(captions ? QStringLiteral("sheet.export") : QStringLiteral("collage.export"), QFileInfo(path).fileName());
+        statusBar()->showMessage(tr("Копия сохранена: %1").arg(path), 8000);
+        dialog.accept();
+    });
+    watcher.setFuture(QtConcurrent::run([paths, columns, captions, cancelled] {
+        return iep::core::buildImageSheet(paths, columns, captions, *cancelled);
+    }));
+    dialog.exec();
+    cancelled->store(true, std::memory_order_relaxed);
 }
 
 } // namespace iep::app

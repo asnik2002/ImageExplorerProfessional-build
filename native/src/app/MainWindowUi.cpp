@@ -1042,9 +1042,9 @@ void MainWindow::buildMenus() {
     addMenuAction(toolsMenu_, tr("Пакетная обработка"), this,
         [this]() { showPlaceholderDialog(tr("Пакетная обработка"), tr("Конвейер пакетной обработки изображений.")); });
     addMenuAction(toolsMenu_, tr("Создать контактный лист…"), this,
-        [this]() { showPlaceholderDialog(tr("Контактный лист"), tr("Создание листа миниатюр с подписями файлов.")); });
+        [this]() { createImageSheet(true); });
     addMenuAction(toolsMenu_, tr("Склеить изображения…"), this,
-        [this]() { showPlaceholderDialog(tr("Коллаж"), tr("Сборка нескольких изображений в единый файл.")); });
+        [this]() { createImageSheet(false); });
     addMenuAction(toolsMenu_, tr("Гистограмма…"), this,
         [this]() { showHistogram(); })->setObjectName(QStringLiteral("IEPHistogramAction"));
     addMenuAction(toolsMenu_, tr("Редактировать EXIF…"), this,

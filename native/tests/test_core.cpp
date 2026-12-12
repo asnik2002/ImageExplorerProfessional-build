@@ -5,6 +5,7 @@
 #include "iep/core/ImageMetadataReader.h"
 #include "iep/core/ImageSimilarity.h"
 #include "iep/core/PreviewAdjustments.h"
+#include "iep/core/ImageSheet.h"
 #include "iep/core/PreviewCache.h"
 #include "iep/core/OcrEngine.h"
 #include "iep/core/SafeFileOps.h"
@@ -105,6 +106,7 @@ class NativeCoreTests final : public QObject {
 private slots:
     void imageProbeAndPreview();
     void previewEditsPreserveSourceAndAlpha();
+    void imageSheetsRespectOrderAndFailures();
     void decoderRegistryListsInstalledFormats();
     void decoderMatrixDecodesInstalledFormats();
     void decoderRejectsOversizedImageHeaders();
@@ -139,6 +141,28 @@ private slots:
     void atomicWriteConcurrentWritersNeverOverwrite();
     void sessionJournalIsTimestampedBoundedAndVolatile();
 };
+
+void NativeCoreTests::imageSheetsRespectOrderAndFailures() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QStringList paths{dir.filePath(QStringLiteral("А.png")), dir.filePath(QStringLiteral("Б.png"))};
+    QImage tile(80, 60, QImage::Format_RGB32);
+    tile.fill(Qt::red);
+    QVERIFY(tile.save(paths[0]));
+    tile.fill(Qt::blue);
+    QVERIFY(tile.save(paths[1]));
+    std::atomic_bool cancel{false};
+    const auto collage = iep::core::buildImageSheet(paths, 2, false, cancel);
+    QCOMPARE(collage.image.size(), QSize(768, 288));
+    QCOMPARE(collage.image.pixelColor(192,144), QColor(Qt::red));
+    QCOMPARE(collage.image.pixelColor(576,144), QColor(Qt::blue));
+    const auto sheet = iep::core::buildImageSheet(paths, 1, true, cancel);
+    QCOMPARE(sheet.image.size(), QSize(256, 432));
+    QCOMPARE(sheet.image.pixelColor(128,312), QColor(Qt::blue));
+    QVERIFY(!iep::core::buildImageSheet({paths[0], dir.filePath(QStringLiteral("missing.png"))}, 2, false, cancel).ok());
+    cancel.store(true);
+    QVERIFY(!iep::core::buildImageSheet(paths, 2, false, cancel).ok());
+}
 
 void NativeCoreTests::previewEditsPreserveSourceAndAlpha() {
     QImage image(2, 1, QImage::Format_ARGB32);
