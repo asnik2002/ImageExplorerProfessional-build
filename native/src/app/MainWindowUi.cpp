@@ -371,6 +371,7 @@ void MainWindow::buildUi() {
         addDockWidget(Qt::RightDockWidgetArea, thumbnailsDock_);
 
     updateThumbPositionButton();
+    applyThumbnailSettings();
     applyTheme(savedTheme);
 
     auto* helpShortcut = new QShortcut(QKeySequence(Qt::Key_F1), this);
