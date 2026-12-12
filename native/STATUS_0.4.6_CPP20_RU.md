@@ -1,0 +1,196 @@
+# Статус миграции 0.4.5 → C++20 / 0.4.6
+
+Обновляется по фактически проверенным commit и CI. Наличие исходного кода или тестового сценария само по себе не означает PASS.
+
+## Базовая точка
+
+- Функциональная база: 0.4.5, commit `84c558cd7c6d41088021aded8d95838e84a1e634`.
+- Нативная ветка: `cpp20-migration-0.4.6`.
+- PR: #2, Draft, target `professional-0.4.5-search-index`.
+- Исходная реализация 0.4.5 остаётся нетронутой и должна сохраняться как fallback.
+
+## Пакеты
+
+| Пакет | Состояние | Что реально реализовано в ветке | Что остаётся до закрытия |
+|---|---|---|---|
+| P0-01 | PASS на контрольном native commit b477; текущая OCR-ветка проверяется | C++20, CMake, Qt 6.8.3, pinned vcpkg, MSVC 2022, deployment, smoke и SHA-256 pipeline | Полный повторный gate для OCR/UI commit bf007b8 и reproducibility package |
+| P0-02 | Частично / контрольная база PASS | На b477: 20 QtTest passed, CTest 2/2 и 100k benchmark PASS. В OCR-пакете добавлены проверки stale-index, FTS query escaping, invalid OCR options и timestamp roles; новый CI ожидается | Полная parity-матрица 0.4.5 и acceptance на чистой Windows 11 |
+| P0-03 | Частично | Проверяемое копирование, SHA-256, atomic no-replace, транзакционный batch upsert, 8-writer race test; OCR save/search сверяет индексированный mtime с фактическим временем файла | Fault injection, symlink/path traversal, source mutation and crash-recovery tests |
+| P0-04 | Частично | Qt decoder, content probing, dimension/pixel guards, corrupt-file test, PNG/JPEG/TIFF/WebP; OCR дополнительно ограничивает 12M пикселей и отказывает, если decoder не умеет предварительное масштабирование | Все codec fixtures, multi-frame, full-read integrity и decoder isolation |
+| P0-05 | Не закрыт | Release linker options и smoke-test pipeline | Сравнительные EXE/package size и cold-start benchmark |
+| P0-06 | Частично / benchmark PASS | Keyset paging, background scan, SQLite batch indexing (256 rows/transaction), async preview, thumbnail grid (2 workers / 64 queued), shared 128 MiB RAM LRU cache; 100k CTest PASS (2.15 s) | RSS/memory budget, scan throughput and UI responsiveness gate on large real folders |
+| P0-07 | Частично | Local-only base flow, RAM-only timestamped journal | Network audit, archive/path hardening, explicit diagnostic export |
+| P1-01—P1-12 | Частично | Реализован первый OCR vertical slice: локальное распознавание выбранного изображения, русский/английский, отображение текста, word regions, SQLite/FTS5 поиск и открытие результата | Batch OCR, язык/PSM settings, полный перенос 0.4.5, редактор, сравнение, дубликаты, альбомы и расширенный поиск |
+| P2-01—P2-09 | Не начаты | Архитектурная дорожная карта | AI-анализ, видео, workflow, облачные адаптеры, SDK и comparative native benchmarks; базовый OCR не считать AI-функцией |
+
+## Подтверждённые результаты CI — 2026-12-11
+
+### Нативная контрольная база b477b6f
+
+- C++20 workflow #48850643706: SUCCESS; Windows Server 2022, MSVC 2022 x64, Qt 6.8.3, CMake configure/build, CTest, windeployqt, EXE smoke, SHA-256 и upload.
+- Native QtTest: 20 passed, 0 failed, 0 skipped; CTest 2/2, 100k benchmark 2.15 s.
+- Native smoke marker: `ok|0.4.6|cpp20-native-qt|no-http-server`.
+- EXE SHA-256: `60f6d8213639f0f5747182059552e82a1232f85e67efd33ed85dfbd18e63d10b`.
+- ZIP SHA-256: `65794a6c42f0e2f465638f68f9480f74d391411d095f45bc4fdc7a009189f226`.
+- Эти контрольные суммы относятся только к commit b477b6f, не к текущему OCR кандидату.
+
+### OCR-core commit 5db07c3
+
+- Legacy 0.4.5 workflow #48853606832: SUCCESS.
+- C++20 build дошёл до компиляции тестов, но остановился на C++23-only `std::string::contains` в тестовом assertion; C++20 engine и UI файлы скомпилировались.
+- Несовместимое assertion заменено на C++20-compatible `find` в следующем development commit.
+
+### OCR/UI candidate bf007b8
+
+- Legacy 0.4.5 workflow #48856315383: SUCCESS; 77 тестов за 21.458 s, OCR tests/benchmark, single-file EXE, Qt startup smoke и upload.
+- Legacy smoke marker: `ok|0.4.5|native-qt-window|no-http-server`.
+- Legacy EXE SHA-256: `68d20404b7bbad2f1c213db30ed7f92b8d34c0b823e5dc7cfb60aa9882aa2d57`.
+- Legacy artifact digest: `sha256:32c09b671c301744e17170f7c0353f30c12840a5c2c8dc100e558341faa6a3c8`.
+- Native C++20 workflow #48856315417 для commit bf007b8: CMake configure и C++20 Release build прошли; pinned OCR data скачаны. QtTest: 22 passed, 1 failed — OCR fixture зависел от Arial/Qt font directory, отсутствовавшего на runner. Исправлено в development PR #4 предварительно отрисованными PNG-fixture без системных шрифтов; повторный полный gate ожидается.
+
+CI PASS относится только к указанному commit и пройденным gate. Это не доказывает feature parity или интерактивную приёмку на Windows 11.
+
+## CI и Release Gate
+
+Не присваивать статус PASS до получения результата для одного и того же commit:
+1. C++20 configure/build;
+2. полный native test suite;
+3. 100,000-row catalogue benchmark;
+4. legacy 0.4.5 regression suite;
+5. windeployqt deployment;
+6. фактический запуск собранного EXE с отдельным временным каталогом;
+7. SHA-256 EXE и архива;
+8. отсутствие P0 дефектов.
+
+Если workflow падает на настройке runner или DLL search path, это исправление CI, а не автоматическое доказательство ошибки/исправности прикладного кода. Сохранять исходные логи.
+
+## Следующий приоритет
+
+1. Получить независимую повторную сборку и проверить детерминированность manifest/архива.
+2. Добавить RSS, p50/p95 каталога и throughput scanner в benchmark JSON.
+3. Завершить fault-injection, symlink/path traversal, source mutation and crash-recovery tests P0-03.
+4. Добавить codec fixture matrix, multi-frame и full-read integrity tests P0-04.
+5. Завершить native CI для OCR/UI, затем добавить пакетное OCR с отменой и прогрессом.
+6. Закрыть fault-injection и codec fixture matrix до следующего release candidate.
+
+
+## Дополнительный аудит каталожного поиска — кандидат 12.12.2026
+
+В ветке добавлены исправления двух граничных случаев, выявленных статическим ревью:
+
+- верхняя граница размера теперь имеет отдельный флаг активности, поэтому фильтр size<1b может корректно выразить верхнюю границу 0 байт;
+- fav:0 / favorite:false теперь формирует SQL-условие исключения избранных файлов;
+- конфликтующие фильтры избранного и пустые диапазоны размера отклоняются явно;
+- добавлены SQLite-регрессии для нулевого размера, исключения избранного и конфликтующих условий.
+
+**Статус:** исходный код изменён; результаты сборки и тестов на новом commit ожидаются. До успешного CI эти исправления не считаются подтверждёнными.
+
+
+## UI smoke-test findings and correction candidate — 12.12.2026
+
+Диагностический артефакт прерванного запуска 48954222011 восстановлен и изучен:
+
+- C++20 Release compilation на commit 54a909d завершилась успешно.
+- Core QtTest: 31 passed, 0 failed.
+- UI test выявил расхождение: QDockWidget свойств имел ширину 127 px при ожидаемом диапазоне 120–124 px. По эталонному скриншоту 0.4.5 видимая область правой панели составляет около 124 px; ширина UI ограничена 124 px.
+- Полноэкранный UI-тест использовал одноразовый таймер, который мог сработать до фактического появления модального окна. Тест переведён на опрос видимого диалога и watchdog 5 секунд, чтобы CI не зависал при регрессии.
+
+**Статус:** изменения подготовлены отдельным кандидатом; требуется полный повторный C++20 и UI CI.
+
+
+## Оптимизация нативного CI — 12.12.2026
+
+Анализ полного лога run 48954222011 показал двойную установку зависимостей vcpkg: явная команда vcpkg install устанавливала Tesseract, затем CMake toolchain повторно запускал manifest install. Повторная установка Tesseract занимала ещё около 2,9 минуты; весь этап CMake configure завершался примерно за 365 секунд.
+
+В workflow добавлена проверка наличия SQLite и Tesseract для целевого triplet и параметр VCPKG_MANIFEST_INSTALL=OFF при CMake configure. Это должно использовать уже установленные пакеты и исключить повторную установку.
+
+**Статус:** изменение CI отправлено; экономия времени и корректность конфигурации должны быть подтверждены новым run. Это оптимизация CI, а не результат сборки приложения.
+
+
+## Исправление ложного отказа vcpkg verification — 12.12.2026
+
+Run #178 подтвердил, что установка SQLite и Tesseract завершалась успешно, однако дополнительная проверка вызывала команду vcpkg list без указания install root. В manifest mode эта команда читала классическую директорию Visual Studio и возвращала "No packages are installed", хотя зависимости находились в manifest install tree.
+
+В workflow устранена ошибочная проверка:
+- задан единый абсолютный install root: build/native/vcpkg_installed;
+- vcpkg install получает этот путь через --x-install-root;
+- наличие SQLite и Tesseract проверяется по фактическим заголовкам и share metadata в triplet-каталоге;
+- тот же путь передаётся CMake через VCPKG_INSTALLED_DIR;
+- VCPKG_MANIFEST_INSTALL=OFF сохраняется, чтобы CMake не запускал вторую установку.
+
+**Статус:** изменение CI подготовлено и отправляется; успешность подтверждается только новым полным run.
+
+
+## Рабочая область альбомов — функциональный этап
+
+В кандидате подключены реальные операции вместо двух UI-заглушек:
+
+- «Копировать фото сюда» выполняет проверенное копирование через SafeFileOps: исходник остаётся неизменным, SHA-256/размер сверяются, перезапись существующего файла запрещена, reparse/symlink-пути отклоняются.
+- «Переместить фото сюда» явно отключено до реализации отдельной атомарной операции перемещения. Кнопка больше не имитирует выполнение.
+- Назначение категории записывает специальный тег category:<категория> в аннотацию, сохраняя существующие избранное, рейтинг, цветовую метку, теги и альбомы.
+- Фильтр категорий использует точное совпадение JSON-тега в SQLite.
+- Добавлен безопасный read API для аннотаций и тесты сохранения/чтения.
+- Добавлен UI-интеграционный тест: копирование файла в альбом, сохранность оригинала, назначение категории и сохранение ранее существовавших аннотаций.
+
+**Статус:** реализация и тесты добавлены в кандидат. Ожидается полный C++20 CI; до его завершения пакет не считается подтверждённым.
+
+
+## Run #179 — первый подтверждённый нативный Release build
+
+На commit b1fdec3 CI прошёл следующие этапы:
+- MSVC 2022 x64 Release compilation — PASS;
+- Qt 6.12.1, SQLite 3.55.0 (FTS5/JSON1) и Tesseract 5.5.5 — PASS;
+- core QtTest — 31 passed / 0 failed;
+- UI QtTest — 4 passed / 0 failed;
+- CTest — 3/3 passed;
+- тест каталога на 100 000 записей — PASS (9,35 с);
+- запуск настоящего C++20 Qt EXE в smoke mode — PASS;
+- 20 запусков обычного режима — PASS; медиана 157,89 мс, p95 175,56 мс.
+
+Run получил итоговый статус failure только на отдельном сборщике метрик: PowerShell Get-Content вернул null для файла, в который был направлен stdout/stderr QtTest при запуске с -v1. Сам CTest benchmark прошёл. Скрипт заменён на штатный QtTest report file (-v2 -o report,txt), с резервным чтением stdout/stderr и проверкой на пустой отчёт.
+
+Добавлены обязательная генерация NATIVE_BUILD_MANIFEST.json с размером и SHA-256 каждого файла и upload native candidate artifact до UI screenshot step, чтобы собранный EXE не терялся из-за ошибки последующего benchmark-репортинга.
+
+
+## Run #180 — compile regression and correction
+
+После включения операций альбомов run #180 остановился на компиляции MainWindow.cpp: MSVC C2027, incomplete type QFileSystemModel на строках вызова filePath() и rootPath(). Причина — файл использовал методы QFileSystemModel через указатель, но не включал полный заголовок типа. В кандидат добавлен явный #include <QFileSystemModel>. Это исправление compile-time зависимости, поведение функций не меняет. Повторный Release build и тесты обязательны; до их завершения кандидат остаётся неподтверждённым.
+
+
+## Этап: редактирование избранного и рейтинга
+
+В рабочей области альбомов добавлены реальные элементы редактирования текущего изображения:
+- флажок «Избранное»;
+- рейтинг от 1 до 5 звёзд и вариант «Без оценки»;
+- команда «Сохранить метки».
+
+При выборе изображения значения загружаются из SQLite. Сохранение обновляет только favorite/rating и сохраняет цветовую метку, теги, категории и альбомы. Свойства выбранного изображения показывают избранное и рейтинг. Справка обновлена, прежнее описание заглушек копирования заменено актуальным состоянием.
+
+UI-интеграционный тест расширен: он проверяет загрузку исходного рейтинга, изменение favorite/rating, сохранение, последующее назначение категории и сохранность всех полей аннотации.
+
+
+## Run #182 — точная причина compile failure и исправление
+
+На commit 7c61b4d84d9956a6aaacfc31eb0a691efd0420e0:
+- MSVC x64, Qt 6.12.1, pinned vcpkg bootstrap и CMake configure прошли успешно.
+- Release compilation остановилась на MainWindow.cpp:889, MSVC C2280: удалённый конструктор QString(const QByteArray&).
+- Причина: QByteArray sourceTags передавался в SessionJournal::log(), где ожидается QString. В Qt 6 неявное преобразование QByteArray в QString запрещено.
+- Исправление: явное QString::fromUtf8(sourceTags.constData(), sourceTags.size()).
+- Unit/UI tests, EXE smoke, startup benchmark и UI comparison в этом run не выполнялись, так как компиляция остановилась.
+- Артефакт C++20-кандидата не создан; run #182 не является успешной сборкой 0.4.6.
+
+## Почему в CI видна версия 0.4.5
+
+Run #286 (тот же исходный commit 7c61b4d) — отдельная Python/PySide6 0.4.5 reference-сборка. Workflow извлекает закреплённый IEP_0.2.0_NATIVE_SOURCE.zip, применяет старые Python-патчи и создаёт эталонный UI_REFERENCE_0.4.5.png. C++20 workflow скачивает этот снимок для сравнения интерфейса. Это не checkout ветки 0.4.5 и не откат C++20-кода.
+
+Артефакт run #286: 181225443 bytes; SHA-256 ff1afc7a96a3a1679063329446264dedb3c7ae4ab8d45c03824de131f922f100. Он содержит Python 0.4.5 reference package и служит только контрольной базой; не считать его результатом разработки C++20.
+
+## Исправление прозрачности CI и справки
+
+- Legacy workflow и его artifact переименованы, чтобы явно обозначать Python 0.4.5 UI reference.
+- C++20 workflow использует новое имя reference artifact.
+- Генерация native build manifest и upload промежуточного C++20 candidate теперь выполняются только при успешности предыдущих шагов; отсутствие файлов считается ошибкой, а не успешной загрузкой.
+- Диагностические логи по-прежнему загружаются при отказе сборки.
+- Исправлены устаревшие пункты справки: копирование в альбом, назначение категории, избранное/рейтинг и общий поиск уже подключены; перемещение оригинала остаётся отключённым.
+
+**Статус:** исправления внесены в исходный кандидат. Требуется новый полный C++20 CI; до него сборка, тесты и EXE остаются неподтверждёнными.

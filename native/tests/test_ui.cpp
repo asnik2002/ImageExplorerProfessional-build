@@ -1,0 +1,373 @@
+#include "iep/app/MainWindow.h"
+
+#include <QApplication>
+#include <QDialog>
+#include <QComboBox>
+#include <QCheckBox>
+#include <QCoreApplication>
+#include <QDir>
+#include <QDockWidget>
+#include <QStatusBar>
+#include <QImage>
+#include <QColor>
+#include <QFileInfo>
+#include <QFile>
+#include <QSettings>
+#include <QLineEdit>
+#include <QLabel>
+#include <QAction>
+#include <QListView>
+#include <QMenuBar>
+#include <QSlider>
+#include <QSplitter>
+#include <QTabWidget>
+#include <QTemporaryDir>
+#include <QToolBar>
+#include <QToolButton>
+#include <QPushButton>
+#include <QTimer>
+#include <QTreeWidget>
+#include <QtTest>
+
+#include <filesystem>
+#include <chrono>
+
+class NativeUiParityTests final : public QObject {
+    Q_OBJECT
+
+private slots:
+    void initTestCase() {
+        QCoreApplication::setOrganizationName(QStringLiteral("IEP-Tests"));
+        QCoreApplication::setApplicationName(QStringLiteral("ImageExplorerProfessional-UI-Comparison"));
+    }
+
+    void workspaceContains045PanelsAndCapturesScreenshot() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+
+        const QString databasePath = QDir(temporary.path()).filePath(QStringLiteral("ui-test.sqlite3"));
+        iep::app::MainWindow window(std::filesystem::path(databasePath.toStdWString()));
+        window.resize(1700, 1050);
+        window.show();
+        QTest::qWait(120);
+        QCoreApplication::processEvents();
+
+        QVERIFY(window.findChild<QToolBar*>(QStringLiteral("IEPMainToolbar")));
+        QVERIFY(window.findChild<QLineEdit*>(QStringLiteral("IEPLibrarySearch")));
+        QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPRootsTree")));
+        QVERIFY(window.findChild<QListView*>(QStringLiteral("IEPThumbnailList")));
+        QVERIFY(window.findChild<QTabWidget*>(QStringLiteral("IEPAlbumWorkspaceTabs")));
+        QVERIFY(window.findChild<QWidget*>(QStringLiteral("IEPPreviewCanvas")));
+        QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPPropertiesTree")));
+        QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPMetadataTree")));
+        auto* ocrAction = window.findChild<QAction*>(QStringLiteral("IEPToolbarOcr"));
+        auto* infoDock = window.findChild<QDockWidget*>(QStringLiteral("IEPInfoDock"));
+        auto* mainSplitter = window.findChild<QSplitter*>(QStringLiteral("IEPMainSplitter"));
+        auto* leftWorkspace = window.findChild<QWidget*>(QStringLiteral("IEPLeftWorkspace"));
+        auto* destinationLabel = window.findChild<QLabel*>(QStringLiteral("IEPAlbumDestinationLabel"));
+        QVERIFY(ocrAction && ocrAction->isEnabled());
+        QVERIFY(mainSplitter && leftWorkspace);
+        qInfo().noquote() << QStringLiteral("UI layout metrics: splitter=%1, left=%2, preview=%3, properties=%4")
+            .arg(mainSplitter->width())
+            .arg(leftWorkspace->width())
+            .arg(mainSplitter->count() > 1 ? mainSplitter->widget(1)->width() : -1)
+            .arg(infoDock ? infoDock->width() : -1);
+        QVERIFY2(leftWorkspace->width() >= 218 && leftWorkspace->width() <= 222,
+                 qPrintable(QStringLiteral("0.4.5 library pane width mismatch: %1 px").arg(leftWorkspace->width())));
+        QVERIFY2(infoDock && infoDock->width() >= 120 && infoDock->width() <= 124,
+                 qPrintable(QStringLiteral("0.4.5 properties pane width mismatch: %1 px").arg(infoDock ? infoDock->width() : -1)));
+        QVERIFY(destinationLabel && destinationLabel->text().contains(QChar(u'\\')));
+        QVERIFY(window.statusBar()->currentMessage().isEmpty());
+        QCOMPARE(window.findChild<QLabel*>(QStringLiteral("IEPStatusLabel"))->text(), QStringLiteral("Готово"));
+        QCOMPARE(window.findChild<QLabel*>(QStringLiteral("IEPStatsLabel"))->text(), QStringLiteral("В каталоге: 0"));
+        QVERIFY(window.findChild<QLabel*>(QStringLiteral("IEPPreviewInfo"))->text().isEmpty());
+        QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPGroupsTree")));
+        QVERIFY(window.findChild<QTreeWidget*>(QStringLiteral("IEPRecognitionTree")));
+        auto* previousButton = window.findChild<QToolButton*>(QStringLiteral("IEPPreviousImage"));
+        auto* nextButton = window.findChild<QToolButton*>(QStringLiteral("IEPNextImage"));
+        QVERIFY(previousButton);
+        QVERIFY(nextButton);
+        QCOMPARE(previousButton->text(), QStringLiteral("◀ Назад"));
+        QCOMPARE(nextButton->text(), QStringLiteral("Вперёд ▶"));
+        QVERIFY(window.findChild<QToolButton*>(QStringLiteral("IEPQuickBrightness")));
+        QVERIFY(window.findChild<QToolButton*>(QStringLiteral("IEPQuickContrast")));
+        QVERIFY(window.findChild<QToolButton*>(QStringLiteral("IEPQuickRotate")));
+        QVERIFY(window.findChild<QToolButton*>(QStringLiteral("IEPQuickMirror")));
+        QVERIFY(window.findChild<QToolButton*>(QStringLiteral("IEPQuickReset")));
+        QCOMPARE(window.findChild<QToolButton*>(QStringLiteral("IEPQuickBrightness"))->text(), QStringLiteral("☀ Яркость"));
+        QCOMPARE(window.findChild<QToolButton*>(QStringLiteral("IEPQuickContrast"))->text(), QStringLiteral("◐ Контраст"));
+        QCOMPARE(window.findChild<QToolButton*>(QStringLiteral("IEPQuickRotate"))->text(), QStringLiteral("↻ 90°"));
+        QCOMPARE(window.findChild<QToolButton*>(QStringLiteral("IEPQuickMirror"))->text(), QStringLiteral("⇆ Отразить"));
+        QCOMPARE(window.findChild<QToolButton*>(QStringLiteral("IEPQuickReset"))->text(), QStringLiteral("↺ Сброс"));
+        auto* zoomSlider = window.findChild<QSlider*>(QStringLiteral("IEPZoomSlider"));
+        QVERIFY(zoomSlider);
+        QCOMPARE(zoomSlider->minimum(), 10);
+        QCOMPARE(zoomSlider->maximum(), 1000);
+        QVERIFY(window.findChild<QSlider*>(QStringLiteral("IEPThumbnailSize")));
+        QVERIFY(window.findChild<QComboBox*>(QStringLiteral("IEPThemeSelector")));
+        QVERIFY(window.findChild<QComboBox*>(QStringLiteral("IEPLanguageSelector")));
+
+        auto* thumbnails = window.findChild<QDockWidget*>(QStringLiteral("IEPThumbDock"));
+        auto* properties = window.findChild<QDockWidget*>(QStringLiteral("IEPInfoDock"));
+        auto* groups = window.findChild<QDockWidget*>(QStringLiteral("IEPGroupsDock"));
+        auto* recognition = window.findChild<QDockWidget*>(QStringLiteral("IEPRecognitionDock"));
+        QVERIFY(thumbnails);
+        QVERIFY(properties);
+        QVERIFY(groups);
+        QVERIFY(recognition);
+        QCOMPARE(window.dockWidgetArea(thumbnails), Qt::BottomDockWidgetArea);
+        QVERIFY(!groups->isVisible());
+        QVERIFY(!recognition->isVisible());
+        QVERIFY(window.menuBar()->actions().size() >= 5);
+
+        const QImage screenshot = window.grab().toImage();
+        QVERIFY(!screenshot.isNull());
+        QVERIFY(screenshot.width() >= 1280);
+        QVERIFY(screenshot.height() >= 800);
+
+        QString output = qEnvironmentVariable("IEP_UI_SNAPSHOT");
+        if (output.isEmpty())
+            output = QDir::current().filePath(QStringLiteral("ui-comparison-cpp20.png"));
+        QVERIFY2(screenshot.save(output), qPrintable(QStringLiteral("Cannot save UI screenshot: %1").arg(output)));
+    }
+    void albumCopyAndCategoryAssignmentAreFunctional() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const QString sourcePath = QDir(temporary.path()).filePath(QStringLiteral("source.png"));
+        const QString albumRoot = QDir(temporary.path()).filePath(QStringLiteral("albums"));
+        QVERIFY(QDir().mkpath(albumRoot));
+        QImage source(320, 180, QImage::Format_RGB32);
+        source.fill(QColor(40, 90, 160));
+        QVERIFY(source.save(sourcePath, "PNG"));
+        const QString databasePath = QDir(temporary.path()).filePath(QStringLiteral("album-actions.sqlite3"));
+        const std::filesystem::path nativeDatabasePath(databasePath.toStdWString());
+        const std::filesystem::path nativeSourcePath(sourcePath.toStdWString());
+
+        iep::core::Database seed(nativeDatabasePath);
+        QVERIFY2(seed.open(), seed.lastError().c_str());
+        iep::core::AssetRecord asset;
+        asset.pathUtf8 = sourcePath.toUtf8().toStdString();
+        asset.rootUtf8 = temporary.path().toUtf8().toStdString();
+        asset.nameUtf8 = QFileInfo(sourcePath).fileName().toUtf8().toStdString();
+        asset.extension = ".png";
+        asset.format = "png";
+        asset.mode = "RGB";
+        asset.size = QFileInfo(sourcePath).size();
+        const auto modified = std::filesystem::last_write_time(nativeSourcePath);
+        asset.mtimeNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            modified.time_since_epoch()).count();
+        asset.width = 320;
+        asset.height = 180;
+        asset.frames = 1;
+        asset.bitDepth = 24;
+        QVERIFY2(seed.upsertAsset(asset), seed.lastError().c_str());
+
+        iep::core::AssetAnnotationRecord annotation;
+        annotation.assetId = 1;
+        annotation.favorite = true;
+        annotation.rating = 5;
+        annotation.colorLabel = "blue";
+        annotation.tagsJson = "[\"existing-tag\"]";
+        annotation.albumsJson = "[\"Existing album\"]";
+        QVERIFY2(seed.upsertAnnotation(annotation), seed.lastError().c_str());
+        seed.close();
+
+        QSettings settings;
+        settings.setValue(QStringLiteral("album_root"), albumRoot);
+        settings.sync();
+        {
+            iep::app::MainWindow window(nativeDatabasePath);
+            window.resize(1500, 950);
+            window.show();
+            auto* list = window.findChild<QListView*>(QStringLiteral("IEPThumbnailList"));
+            auto* copyButton = window.findChild<QPushButton*>(QStringLiteral("IEPAlbumCopyButton"));
+            auto* moveButton = window.findChild<QPushButton*>(QStringLiteral("IEPAlbumMoveButton"));
+            auto* categoryCombo = window.findChild<QComboBox*>(QStringLiteral("IEPAlbumCategoryFilter"));
+            auto* categoryButton = window.findChild<QPushButton*>(QStringLiteral("IEPAlbumAssignCategory"));
+            auto* favoriteCheck = window.findChild<QCheckBox*>(QStringLiteral("IEPAlbumFavoriteCheck"));
+            auto* ratingEdit = window.findChild<QComboBox*>(QStringLiteral("IEPAlbumRatingEdit"));
+            auto* saveAnnotationButton = window.findChild<QPushButton*>(QStringLiteral("IEPAlbumSaveAnnotation"));
+            QVERIFY(list && copyButton && moveButton && categoryCombo && categoryButton &&
+                    favoriteCheck && ratingEdit && saveAnnotationButton);
+            QTRY_COMPARE_WITH_TIMEOUT(list->model()->rowCount(), 1, 5000);
+            list->setCurrentIndex(list->model()->index(0, 0));
+            QTRY_VERIFY_WITH_TIMEOUT(copyButton->isEnabled(), 5000);
+            QTRY_VERIFY_WITH_TIMEOUT(categoryButton->isEnabled(), 5000);
+            QTRY_VERIFY_WITH_TIMEOUT(saveAnnotationButton->isEnabled(), 5000);
+            QVERIFY(favoriteCheck->isChecked());
+            QCOMPARE(ratingEdit->currentData().toInt(), 5);
+            QVERIFY(!moveButton->isEnabled());
+
+            copyButton->click();
+            const QString copiedPath = QDir(albumRoot).filePath(QStringLiteral("source.png"));
+            QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(copiedPath), 5000);
+            QFile original(sourcePath);
+            QFile copied(copiedPath);
+            QVERIFY(original.open(QIODevice::ReadOnly));
+            QVERIFY(copied.open(QIODevice::ReadOnly));
+            QCOMPARE(copied.readAll(), original.readAll());
+
+            favoriteCheck->setChecked(false);
+            ratingEdit->setCurrentIndex(ratingEdit->findData(3));
+            saveAnnotationButton->click();
+            QVERIFY(window.statusBar()->currentMessage().contains(QStringLiteral("сохранены")));
+
+            categoryCombo->setCurrentIndex(1);
+            categoryButton->click();
+            QVERIFY(window.statusBar()->currentMessage().contains(QStringLiteral("назначена")));
+
+            iep::core::Database verification(nativeDatabasePath);
+            QVERIFY2(verification.open(), verification.lastError().c_str());
+            const auto saved = verification.annotationForAsset(1);
+            QVERIFY(saved.has_value());
+            QVERIFY(!saved->favorite);
+            QCOMPARE(saved->rating, 3);
+            QVERIFY(saved->colorLabel == "blue");
+            QVERIFY(saved->tagsJson.find("existing-tag") != std::string::npos);
+            QVERIFY(saved->tagsJson.find("category:Фотографии") != std::string::npos);
+            QVERIFY(saved->albumsJson.find("Existing album") != std::string::npos);
+            iep::core::AssetSearchQuery categoryQuery;
+            categoryQuery.categoryTag = "category:Фотографии";
+            const auto matches = verification.searchAssets(categoryQuery);
+            QCOMPARE(matches.size(), std::size_t(1));
+            QCOMPARE(matches.front().id, std::int64_t(1));
+        }
+        settings.remove(QStringLiteral("album_root"));
+        settings.sync();
+    }
+
+    void fullscreenShowsOnlyImageAndEscapeClosesIt() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+
+        const QString imagePath = QDir(temporary.path()).filePath(QStringLiteral("fullscreen-test.png"));
+        QImage source(640, 360, QImage::Format_RGB32);
+        source.fill(QColor(35, 110, 185));
+        QVERIFY(source.save(imagePath, "PNG"));
+
+        const QString databasePath = QDir(temporary.path()).filePath(QStringLiteral("fullscreen.sqlite3"));
+        const std::filesystem::path nativeDatabasePath(databasePath.toStdWString());
+        const std::filesystem::path nativeImagePath(imagePath.toStdWString());
+        iep::core::Database database(nativeDatabasePath);
+        QVERIFY2(database.open(), database.lastError().c_str());
+
+        iep::core::AssetRecord asset;
+        asset.pathUtf8 = imagePath.toUtf8().toStdString();
+        asset.rootUtf8 = temporary.path().toUtf8().toStdString();
+        asset.nameUtf8 = QFileInfo(imagePath).fileName().toUtf8().toStdString();
+        asset.extension = ".png";
+        asset.format = "png";
+        asset.mode = "RGB";
+        asset.size = QFileInfo(imagePath).size();
+        const auto modified = std::filesystem::last_write_time(nativeImagePath);
+        asset.mtimeNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            modified.time_since_epoch()).count();
+        asset.width = 640;
+        asset.height = 360;
+        asset.frames = 1;
+        asset.bitDepth = 24;
+        QVERIFY2(database.upsertAsset(asset), database.lastError().c_str());
+        database.close();
+
+        iep::app::MainWindow window(nativeDatabasePath);
+        window.show();
+        auto* list = window.findChild<QListView*>(QStringLiteral("IEPThumbnailList"));
+        QVERIFY(list);
+        QTRY_COMPARE_WITH_TIMEOUT(list->model()->rowCount(), 1, 5000);
+        list->setCurrentIndex(list->model()->index(0, 0));
+
+        auto* details = window.findChild<QLabel*>(QStringLiteral("IEPPreviewInfo"));
+        QVERIFY(details);
+        QTRY_VERIFY_WITH_TIMEOUT(details->text().contains(QStringLiteral("×")), 5000);
+
+        // Exercise the user-facing brightness dialog, cancellation and reset.
+        // The shot has a solid centre, so offscreen rendering is deterministic.
+        auto* canvas = window.findChild<QWidget*>(QStringLiteral("IEPPreviewCanvas"));
+        auto* brightness = window.findChild<QToolButton*>(QStringLiteral("IEPQuickBrightness"));
+        auto* reset = window.findChild<QToolButton*>(QStringLiteral("IEPQuickReset"));
+        QVERIFY(canvas && brightness && reset);
+        const auto centreColor = [canvas]() {
+            const QImage capture = canvas->grab().toImage();
+            return capture.pixelColor(capture.width() / 2, capture.height() / 2);
+        };
+        const QColor before = centreColor();
+        bool sliderFound = false;
+        QColor adjusted;
+        QTimer::singleShot(0, &window, [&]() {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            auto* slider = dialog->findChild<QSlider*>();
+            if (slider) {
+                sliderFound = true;
+                slider->setValue(50);
+                adjusted = centreColor();
+            }
+            dialog->reject();
+        });
+        brightness->click();
+        QVERIFY(sliderFound);
+        QVERIFY(adjusted.blue() < before.blue());
+        QCOMPARE(centreColor(), before);
+        reset->click();
+        QCOMPARE(centreColor(), before);
+
+        auto* fullscreenAction = window.findChild<QAction*>(QStringLiteral("IEPFullscreenAction"));
+        auto* fullscreenButton = window.findChild<QToolButton*>(QStringLiteral("IEPFullscreenButton"));
+        QVERIFY(fullscreenAction);
+        QVERIFY(fullscreenButton);
+        QCOMPARE(fullscreenAction->shortcut().toString(), QStringLiteral("F11"));
+
+        bool modalFound = false;
+        bool onlyImageVisible = false;
+        bool mainWindowHidden = false;
+        bool escapeClosedDialog = false;
+
+        // Poll until the fullscreen dialog is actually visible. A one-shot timer
+        // can fire while showFullScreen() is still preparing the offscreen window,
+        // before QDialog::exec() enters its nested event loop.
+        QTimer modalPoll;
+        modalPoll.setInterval(20);
+        connect(&modalPoll, &QTimer::timeout, &window, [&]() {
+            auto* modal = window.findChild<QDialog*>(QStringLiteral("IEPFullscreenPreview"));
+            if (!modal || !modal->isVisible()) return;
+
+            modalFound = true;
+            const auto labels = modal->findChildren<QLabel*>();
+            onlyImageVisible = modal->windowFlags().testFlag(Qt::FramelessWindowHint) &&
+                labels.size() == 1 && !labels.front()->pixmap(Qt::ReturnByValue).isNull() &&
+                modal->findChildren<QToolButton*>().isEmpty() &&
+                modal->findChildren<QPushButton*>().isEmpty() &&
+                modal->findChildren<QMenuBar*>().isEmpty();
+            mainWindowHidden = !window.isVisible();
+
+            QTest::keyClick(modal, Qt::Key_Escape);
+            QCoreApplication::processEvents();
+            escapeClosedDialog = !modal->isVisible();
+            modalPoll.stop();
+        });
+
+        // Never let a regression in the modal event loop hang the whole CI job.
+        QTimer watchdog;
+        watchdog.setSingleShot(true);
+        connect(&watchdog, &QTimer::timeout, &window, [&]() {
+            if (auto* modal = window.findChild<QDialog*>(QStringLiteral("IEPFullscreenPreview")))
+                modal->reject();
+        });
+
+        modalPoll.start();
+        watchdog.start(5000);
+        fullscreenAction->trigger();
+        modalPoll.stop();
+        watchdog.stop();
+
+        QVERIFY(modalFound);
+        QVERIFY(onlyImageVisible);
+        QVERIFY(mainWindowHidden);
+        QVERIFY(escapeClosedDialog);
+        QVERIFY(window.isVisible());
+    }
+
+};
+
+QTEST_MAIN(NativeUiParityTests)
+#include "test_ui.moc"

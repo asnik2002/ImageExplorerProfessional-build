@@ -1,0 +1,17 @@
+{
+  "name": "image-explorer-professional-native",
+  "version-string": "0.4.6",
+  "builtin-baseline": "dc0f219e397cea305777b0f86782fbcdb7ac8850",
+  "dependencies": [
+    {
+      "name": "sqlite3",
+      "features": [
+        "fts5"
+      ]
+    },
+    {
+      "name": "tesseract",
+      "default-features": false
+    }
+  ]
+}

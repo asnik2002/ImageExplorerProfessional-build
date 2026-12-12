@@ -1,4 +1,4 @@
-name: Build Native Windows EXE — IEP 0.4.5 candidate validation
+name: Build Python 0.4.5 UI reference baseline — comparison only
 
 on:
   workflow_dispatch:
@@ -7,13 +7,21 @@ on:
       - professional-0.4.0
       - professional-0.4.4-album-workspace
       - professional-0.4.5-search-index
+      # Intentional: 0.4.6 uses this Python build only as the 0.4.5 visual reference.
+      - cpp20-migration-0.4.6
     paths:
       - 'IEP_0.2.0_NATIVE_SOURCE.zip'
       - '.github/workflows/build-native-windows.yml'
+      - '.github/workflows/build-cpp20-windows.yml'
       - 'apply_iep_0_3_patch.py'
       - 'apply_iep_0_4_patch.py'
       - 'v04/**'
       - 'build-payload/**'
+      - 'native/**'
+
+concurrency:
+  group: iep-legacy-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -163,6 +171,57 @@ jobs:
         run: |
           'Windows Qt startup smoke test: PASS (offscreen CI)' | Add-Content QA_REPORT_RU.md
 
+      - name: Capture original 0.4.5 UI reference screenshot
+        shell: pwsh
+        working-directory: source/ImageExplorerProfessional
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $env:IEP_DATA_DIR = Join-Path $env:RUNNER_TEMP 'iep-045-ui-reference-data'
+          New-Item -ItemType Directory -Force $env:IEP_DATA_DIR | Out-Null
+          @'
+          import os
+          from pathlib import Path
+          from PySide6.QtWidgets import QApplication
+          from PySide6.QtGui import QFont, QFontDatabase
+          from PySide6.QtTest import QTest
+          from iep.native_ui_v04 import MainWindow
+
+          app = QApplication([])
+          font_candidates = [
+              Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts" / "segoeui.ttf",
+              Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts" / "arial.ttf",
+          ]
+          font_family = None
+          for font_path in font_candidates:
+              if not font_path.exists():
+                  continue
+              font_id = QFontDatabase.addApplicationFont(str(font_path))
+              families = QFontDatabase.applicationFontFamilies(font_id)
+              if font_id >= 0 and families:
+                  font_family = families[0]
+                  break
+          if not font_family:
+              raise SystemExit("Unable to register Segoe UI or Arial for the 0.4.5 UI reference.")
+          app.setFont(QFont(font_family, 9))
+          print(f"UI comparison font: {font_family}")
+          window = MainWindow()
+          window.resize(1280, 800)
+          window.show()
+          app.processEvents()
+          QTest.qWait(350)
+          Path("dist").mkdir(parents=True, exist_ok=True)
+          screenshot = window.grab()
+          target = Path("dist/UI_REFERENCE_0.4.5.png")
+          if screenshot.isNull() or not screenshot.save(str(target)):
+              raise SystemExit("Unable to capture the original 0.4.5 UI reference.")
+          print(f"Captured {target} ({screenshot.width()}x{screenshot.height()})")
+          window.close()
+          app.quit()
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'Original 0.4.5 UI screenshot capture failed.' }
+          if (!(Test-Path 'dist/UI_REFERENCE_0.4.5.png')) { throw 'Original 0.4.5 UI reference screenshot is missing.' }
+
       - name: Package patched source snapshot
         shell: pwsh
         run: |
@@ -202,10 +261,11 @@ jobs:
       - name: Upload native Windows release candidate
         uses: actions/upload-artifact@v4
         with:
-          name: ImageExplorerProfessional-0.4.5-Ultimate-Windows-x64
+          name: ImageExplorerProfessional-0.4.5-Python-UI-REFERENCE-Windows-x64
           path: |
             source/ImageExplorerProfessional/dist/ImageExplorerProfessional.exe
             source/ImageExplorerProfessional/dist/ImageExplorerProfessional.exe.sha256.txt
+            source/ImageExplorerProfessional/dist/UI_REFERENCE_0.4.5.png
             source/ImageExplorerProfessional/dist/EXE_SIZE.txt
             source/ImageExplorerProfessional/BENCHMARK.json
             source/ImageExplorerProfessional/OCR_BENCHMARK.json

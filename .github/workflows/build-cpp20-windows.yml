@@ -1,0 +1,804 @@
+name: Build C++20 Native Windows — IEP 0.4.6
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - cpp20-migration-0.4.6
+    paths:
+      - 'native/**'
+      - '.github/workflows/build-cpp20-windows.yml'
+      - '.github/workflows/build-native-windows.yml'
+
+concurrency:
+  group: iep-cpp20-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build-native:
+    name: C++20 / Qt 6 / MSVC 2022 / x64
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - name: Checkout migration branch
+        uses: actions/checkout@v4
+
+      - name: Configure MSVC x64
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install Qt 6.12.1 for MSVC 2022
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.12.1'
+          aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4'
+          host: 'windows'
+          target: 'desktop'
+          arch: 'win64_msvc2022_64'
+          modules: 'qtimageformats'
+          cache: true
+
+      - name: Cache vcpkg binary packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/vcpkg-binary-cache
+            ${{ runner.temp }}/vcpkg-downloads
+          key: vcpkg-win2022-x64-dc0f219e-${{ hashFiles('native/vcpkg.json') }}
+          restore-keys: |
+            vcpkg-win2022-x64-dc0f219e-
+
+      - name: Checkout pinned vcpkg baseline
+        uses: actions/checkout@v4
+        with:
+          repository: microsoft/vcpkg
+          ref: dc0f219e397cea305777b0f86782fbcdb7ac8850
+          path: .tools/vcpkg
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Bootstrap pinned vcpkg baseline
+        shell: pwsh
+        timeout-minutes: 30
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:VCPKG_ROOT = Join-Path $env:GITHUB_WORKSPACE '.tools/vcpkg'
+          $env:VCPKG_DEFAULT_BINARY_CACHE = Join-Path $env:RUNNER_TEMP 'vcpkg-binary-cache'
+          $env:VCPKG_DOWNLOADS = Join-Path $env:RUNNER_TEMP 'vcpkg-downloads'
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+          New-Item -ItemType Directory -Force $env:VCPKG_DOWNLOADS | Out-Null
+          if (!(Test-Path (Join-Path $env:VCPKG_ROOT 'bootstrap-vcpkg.bat'))) {
+            throw "Pinned vcpkg checkout is incomplete: $env:VCPKG_ROOT"
+          }
+          $actualBaseline = (git -C $env:VCPKG_ROOT rev-parse HEAD).Trim()
+          $expectedBaseline = 'dc0f219e397cea305777b0f86782fbcdb7ac8850'
+          if ($actualBaseline -ne $expectedBaseline) {
+            throw "Unexpected vcpkg baseline. Expected $expectedBaseline; got $actualBaseline."
+          }
+          Write-Host "Pinned vcpkg baseline: $actualBaseline"
+          & (Join-Path $env:VCPKG_ROOT 'bootstrap-vcpkg.bat') -disableMetrics
+          if ($LASTEXITCODE -ne 0) { throw 'vcpkg bootstrap failed.' }
+          $installedRoot = Join-Path $env:GITHUB_WORKSPACE 'build/native/vcpkg_installed'
+          New-Item -ItemType Directory -Force $installedRoot | Out-Null
+          & (Join-Path $env:VCPKG_ROOT 'vcpkg.exe') install --triplet x64-windows-static-md --x-manifest-root=native "--x-install-root=$installedRoot"
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned vcpkg dependencies failed to install.' }
+          # Manifest-mode packages live in the explicit install root; list without
+          # --x-install-root would inspect an unrelated classic-mode directory.
+          $tripletRoot = Join-Path $installedRoot 'x64-windows-static-md'
+          $requiredFiles = @(
+            'include/sqlite3.h',
+            'include/tesseract/baseapi.h',
+            'share/sqlite3/copyright',
+            'share/tesseract/copyright'
+          )
+          foreach ($relativePath in $requiredFiles) {
+            $packageFile = Join-Path $tripletRoot $relativePath
+            if (!(Test-Path $packageFile)) {
+              throw "Required vcpkg package file is missing: $packageFile"
+            }
+          }
+          Write-Host "Verified SQLite and Tesseract under $tripletRoot"
+          "VCPKG_ROOT=$env:VCPKG_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "VCPKG_DOWNLOADS=$env:VCPKG_DOWNLOADS" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "VCPKG_INSTALLED_DIR=$installedRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Configure CMake
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (!(Test-Path $env:QT_ROOT_DIR)) { throw "Qt root was not set by install-qt-action: $env:QT_ROOT_DIR" }
+          # Dependencies were installed and verified in the preceding step. Reuse them instead of running manifest install a second time.
+          cmake -S native -B build/native -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md -DVCPKG_INSTALLED_DIR="$env:VCPKG_INSTALLED_DIR" -DVCPKG_MANIFEST_INSTALL=OFF -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" -DIEP_ENABLE_IPO=ON -DIEP_BUILD_TESTS=ON
+          if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed.' }
+
+      - name: Build C++20 Release
+        run: cmake --build build/native --parallel
+
+      - name: Download pinned offline OCR language data
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tessdataDir = Join-Path $env:GITHUB_WORKSPACE 'build/native/tessdata'
+          New-Item -ItemType Directory -Force $tessdataDir | Out-Null
+          $tessdataCommit = '87416418657359cb625c412a48b6e1d6d41c29bd'
+          $fileHashes = @{}
+          foreach ($language in @('eng', 'rus')) {
+            $url = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/$tessdataCommit/$language.traineddata"
+            $output = Join-Path $tessdataDir "$language.traineddata"
+            Invoke-WebRequest -Uri $url -OutFile $output
+            if ((Get-Item $output).Length -lt 1000000) { throw "OCR traineddata download is incomplete: $language" }
+            $fileHashes[$language] = (Get-FileHash -Path $output -Algorithm SHA256).Hash.ToLowerInvariant()
+          }
+          $tessdataManifest = @{
+            source = 'tesseract-ocr/tessdata_fast'
+            commit = $tessdataCommit
+            languages = @('eng', 'rus')
+            sha256 = $fileHashes
+          }
+          $tessdataManifest | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $tessdataDir 'tessdata_manifest.json') -Encoding utf8
+          "IEP_TEST_TESSDATA=$tessdataDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "IEP_TESSDATA_COMMIT=$tessdataCommit" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Run native regression tests with captured QtTest report
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
+          $env:QT_PLUGIN_PATH = Join-Path $env:QT_ROOT_DIR 'plugins'
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $testExe = (Resolve-Path 'build/native/iep_native_tests.exe').Path
+          foreach ($dll in @('Qt6Test.dll', 'Qt6Core.dll', 'Qt6Gui.dll')) {
+            $dllPath = Join-Path $env:QT_ROOT_DIR "bin/$dll"
+            if (!(Test-Path $dllPath)) { throw "Required Qt runtime DLL is missing: $dllPath" }
+          }
+          $testReport = Join-Path $env:RUNNER_TEMP 'iep-native-qttest.txt'
+          $testStdout = Join-Path $env:RUNNER_TEMP 'iep-native-qttest-stdout.txt'
+          $testStderr = Join-Path $env:RUNNER_TEMP 'iep-native-qttest-stderr.txt'
+          Remove-Item $testReport, $testStdout, $testStderr -ErrorAction SilentlyContinue
+          $proc = Start-Process -FilePath $testExe -ArgumentList @('-v2', '-o', "$testReport,txt") -PassThru -Wait -NoNewWindow -RedirectStandardOutput $testStdout -RedirectStandardError $testStderr
+          Write-Host "Native QtTest process exit code: $($proc.ExitCode)"
+          if (Test-Path $testReport) { Get-Content $testReport -Raw | Write-Host }
+          if (Test-Path $testStdout) { Get-Content $testStdout -Raw | Write-Host }
+          if (Test-Path $testStderr) { Get-Content $testStderr -Raw | Write-Host }
+          if ($proc.ExitCode -ne 0) { throw 'Native C++20 QtTest executable failed; captured reports are printed above.' }
+
+          # Run the GUI test directly as well as through CTest. This preserves
+          # QtTest's assertion/geometry diagnostics when a headless UI check fails.
+          $uiTestExe = (Resolve-Path 'build/native/iep_ui_smoke_tests.exe').Path
+          $uiTestReport = Join-Path $env:RUNNER_TEMP 'iep-ui-qttest.txt'
+          $uiTestStdout = Join-Path $env:RUNNER_TEMP 'iep-ui-qttest-stdout.txt'
+          $uiTestStderr = Join-Path $env:RUNNER_TEMP 'iep-ui-qttest-stderr.txt'
+          Remove-Item $uiTestReport, $uiTestStdout, $uiTestStderr -ErrorAction SilentlyContinue
+          $uiProc = Start-Process -FilePath $uiTestExe -ArgumentList @('-v2', '-o', "$uiTestReport,txt") -PassThru -Wait -NoNewWindow -RedirectStandardOutput $uiTestStdout -RedirectStandardError $uiTestStderr
+          Write-Host "Native UI QtTest process exit code: $($uiProc.ExitCode)"
+          if (Test-Path $uiTestReport) { Get-Content $uiTestReport -Raw | Write-Host }
+          if (Test-Path $uiTestStdout) { Get-Content $uiTestStdout -Raw | Write-Host }
+          if (Test-Path $uiTestStderr) { Get-Content $uiTestStderr -Raw | Write-Host }
+
+          $ctestReport = Join-Path $env:RUNNER_TEMP 'iep-ctest.txt'
+          $ctestXml = Join-Path $env:GITHUB_WORKSPACE 'build/native/ctest-results.xml'
+          ctest --test-dir build/native --output-on-failure --verbose --output-junit $ctestXml *> $ctestReport
+          $ctestExitCode = $LASTEXITCODE
+          if (Test-Path $ctestReport) { Get-Content $ctestReport -Raw | Write-Host }
+          if ($uiProc.ExitCode -ne 0) { throw 'Native C++20 UI QtTest executable failed; captured UI diagnostics are printed above.' }
+          if ($ctestExitCode -ne 0) { throw 'Native C++20 CTest gate failed.' }
+
+      - name: Upload native test diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: IEP-0.4.6-native-test-diagnostics
+          path: |
+            ${{ runner.temp }}/iep-native-qttest.txt
+            ${{ runner.temp }}/iep-native-qttest-stdout.txt
+            ${{ runner.temp }}/iep-native-qttest-stderr.txt
+            ${{ runner.temp }}/iep-ui-qttest.txt
+            ${{ runner.temp }}/iep-ui-qttest-stdout.txt
+            ${{ runner.temp }}/iep-ui-qttest-stderr.txt
+            ${{ runner.temp }}/iep-ctest.txt
+            build/native/ctest-results.xml
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Deploy Qt runtime and package native application
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path 'build/native/ImageExplorerProfessional.exe').Path
+          $stage = Join-Path $env:GITHUB_WORKSPACE 'dist/native'
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item $exe (Join-Path $stage 'ImageExplorerProfessional.exe') -Force
+          $deploy = Join-Path $env:QT_ROOT_DIR 'bin/windeployqt.exe'
+          if (!(Test-Path $deploy)) { throw "windeployqt not found: $deploy" }
+          & $deploy --release --no-translations --compiler-runtime --no-system-d3d-compiler --no-opengl-sw --dir $stage (Join-Path $stage 'ImageExplorerProfessional.exe')
+          if ($LASTEXITCODE -ne 0) { throw 'windeployqt deployment failed.' }
+          $tessdataSource = Join-Path $env:GITHUB_WORKSPACE 'build/native/tessdata'
+          if (!(Test-Path (Join-Path $tessdataSource 'eng.traineddata')) -or !(Test-Path (Join-Path $tessdataSource 'rus.traineddata'))) {
+            throw 'Offline OCR traineddata files are missing from the build output.'
+          }
+          Copy-Item -Path $tessdataSource -Destination (Join-Path $stage 'tessdata') -Recurse -Force
+          $ocrSmokeDir = Join-Path $stage 'ocr-smoke'
+          New-Item -ItemType Directory -Force $ocrSmokeDir | Out-Null
+          $ocrSmokeFixture = Join-Path $env:GITHUB_WORKSPACE 'native/tests/fixtures/ocr_en.png'
+          if (!(Test-Path $ocrSmokeFixture)) { throw "OCR smoke fixture is missing: $ocrSmokeFixture" }
+          Copy-Item -LiteralPath $ocrSmokeFixture -Destination (Join-Path $ocrSmokeDir 'ocr_en.png') -Force
+
+          $imagePluginDir = Join-Path $stage 'imageformats'
+          $sourceImagePluginDir = Join-Path $env:QT_ROOT_DIR 'plugins/imageformats'
+          if (!(Test-Path $sourceImagePluginDir)) { throw "Qt imageformats plugin directory is missing: $sourceImagePluginDir" }
+          New-Item -ItemType Directory -Force $imagePluginDir | Out-Null
+          Get-ChildItem -Path $sourceImagePluginDir -Filter '*.dll' |
+            Where-Object { $_.Name -notlike '*d.dll' } |
+            ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $imagePluginDir -Force }
+          foreach ($plugin in @('qtiff.dll', 'qwebp.dll')) {
+            $pluginPath = Join-Path $imagePluginDir $plugin
+            if (!(Test-Path $pluginPath)) { throw "Required Qt image format plugin is missing from deployment: $pluginPath" }
+          }
+          foreach ($unusedRuntime in @('opengl32sw.dll', 'd3dcompiler_47.dll')) {
+            if (Test-Path (Join-Path $stage $unusedRuntime)) {
+              throw "Unused graphics runtime was unexpectedly deployed: $unusedRuntime"
+            }
+          }
+          if (Get-ChildItem -Path $imagePluginDir -Filter '*d.dll' -ErrorAction SilentlyContinue) {
+            throw 'Debug-only Qt image plugins must not be included in the Release package.'
+          }
+          $platformDir = Join-Path $stage 'platforms'
+          New-Item -ItemType Directory -Force $platformDir | Out-Null
+          $offscreenPlugin = Join-Path $env:QT_ROOT_DIR 'plugins/platforms/qoffscreen.dll'
+          if (!(Test-Path $offscreenPlugin)) { throw "Qt offscreen platform plugin is missing: $offscreenPlugin" }
+          Copy-Item -LiteralPath $offscreenPlugin -Destination (Join-Path $platformDir 'qoffscreen.dll') -Force
+
+      - name: Smoke test the actual native Qt EXE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path 'dist/native/ImageExplorerProfessional.exe').Path
+          $env:IEP_DATA_DIR = Join-Path $env:RUNNER_TEMP 'iep-cpp20-smoke-data'
+          $env:IEP_SMOKE_MARKER = Join-Path $env:RUNNER_TEMP 'iep-cpp20-smoke.txt'
+          $env:IEP_SMOKE_ERROR = Join-Path $env:RUNNER_TEMP 'iep-cpp20-smoke-error.txt'
+          Remove-Item $env:IEP_SMOKE_MARKER -ErrorAction SilentlyContinue
+          Remove-Item $env:IEP_SMOKE_ERROR -ErrorAction SilentlyContinue
+          $proc = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -PassThru
+          try {
+            if (!$proc.WaitForExit(60000)) {
+              Stop-Process -Id $proc.Id -Force
+              throw 'Native Qt smoke test timed out.'
+            }
+            $proc.Refresh()
+            if ($proc.ExitCode -ne 0) {
+              if (Test-Path $env:IEP_SMOKE_ERROR) { Get-Content $env:IEP_SMOKE_ERROR -Raw | Write-Host }
+              throw "Native EXE returned exit code $($proc.ExitCode)"
+            }
+            if (!(Test-Path $env:IEP_SMOKE_MARKER)) {
+              if (Test-Path $env:IEP_SMOKE_ERROR) { Get-Content $env:IEP_SMOKE_ERROR -Raw | Write-Host }
+              throw 'Native EXE did not create the smoke marker.'
+            }
+            $marker = (Get-Content $env:IEP_SMOKE_MARKER -Raw).Trim()
+            if ($marker -ne 'ok|0.4.6|cpp20-native-qt|no-http-server|ocr=ready') {
+              throw "Unexpected smoke marker: $marker"
+            }
+            Write-Host "Native C++20 smoke test passed: $marker"
+          }
+          finally {
+            if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          }
+
+      - name: Benchmark normal-mode startup (20 fresh processes)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path 'dist/native/ImageExplorerProfessional.exe').Path
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
+          $env:QT_PLUGIN_PATH = (Resolve-Path 'dist/native').Path
+          $env:QT_QPA_PLATFORM_PLUGIN_PATH = (Resolve-Path 'dist/native/platforms').Path
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $measurements = [System.Collections.Generic.List[double]]::new()
+          for ($i = 1; $i -le 20; $i++) {
+            $sampleName = "iep-startup-$i"
+            $env:IEP_DATA_DIR = Join-Path $env:RUNNER_TEMP "$sampleName-data"
+            $env:IEP_SMOKE_MARKER = Join-Path $env:RUNNER_TEMP "$sampleName.txt"
+            $env:IEP_SMOKE_ERROR = Join-Path $env:RUNNER_TEMP "$sampleName-error.txt"
+            Remove-Item $env:IEP_SMOKE_MARKER, $env:IEP_SMOKE_ERROR -ErrorAction SilentlyContinue
+            $timer = [System.Diagnostics.Stopwatch]::StartNew()
+            $proc = Start-Process -FilePath $exe -ArgumentList '--startup-benchmark' -PassThru
+            try {
+              if (!$proc.WaitForExit(30000)) {
+                Stop-Process -Id $proc.Id -Force
+                throw "Startup benchmark sample $i timed out."
+              }
+              $proc.Refresh()
+              $timer.Stop()
+              if ($proc.ExitCode -ne 0) {
+                if (Test-Path $env:IEP_SMOKE_ERROR) { Get-Content $env:IEP_SMOKE_ERROR -Raw | Write-Host }
+                throw "Startup benchmark sample $i returned exit code $($proc.ExitCode)."
+              }
+              if (!(Test-Path $env:IEP_SMOKE_MARKER)) {
+                if (Test-Path $env:IEP_SMOKE_ERROR) { Get-Content $env:IEP_SMOKE_ERROR -Raw | Write-Host }
+                throw "Startup benchmark sample $i did not create its marker."
+              }
+              $marker = (Get-Content $env:IEP_SMOKE_MARKER -Raw).Trim()
+              if ($marker -ne 'ok|0.4.6|cpp20-native-qt|startup-ready|ocr=lazy') {
+                throw "Unexpected startup marker in sample ${i}: $marker"
+              }
+              $measurements.Add([Math]::Round($timer.Elapsed.TotalMilliseconds, 2))
+            }
+            finally {
+              if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+              if ($timer.IsRunning) { $timer.Stop() }
+            }
+          }
+          $sorted = @($measurements | Sort-Object)
+          $median = [Math]::Round(($sorted[9] + $sorted[10]) / 2, 2)
+          $p95 = [Math]::Round($sorted[[Math]::Ceiling($sorted.Count * 0.95) - 1], 2)
+          $report = [ordered]@{
+            measurement = 'process launch to first shown window marker'
+            sampleCount = $measurements.Count
+            samplesMs = @($measurements)
+            minMs = $sorted[0]
+            medianMs = $median
+            p95ObservedMs = $p95
+            maxMs = $sorted[-1]
+            postShowDelayMs = 50
+            osCache = 'warm after first sample; fresh process and fresh empty database per sample'
+            ocrInitialization = 'lazy; excluded from normal startup'
+            thresholdMs = 2500
+            result = $(if ($p95 -le 2500) { 'PASS' } else { 'FAIL' })
+          }
+          $report | ConvertTo-Json -Depth 5 | Set-Content 'dist/native/STARTUP_BENCHMARK.json' -Encoding utf8
+          Write-Host "Normal-mode startup median: $median ms; observed p95: $p95 ms"
+          if ($p95 -gt 2500) { throw "Startup benchmark exceeded 2500 ms: observed p95 $p95 ms." }
+
+      - name: Capture 100k catalogue benchmark metrics
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
+          $benchmarkExe = (Resolve-Path 'build/native/iep_catalog_benchmark.exe').Path
+          $benchmarkLog = Join-Path $env:RUNNER_TEMP 'iep-catalog-benchmark.txt'
+          $benchmarkStdout = Join-Path $env:RUNNER_TEMP 'iep-catalog-benchmark-stdout.txt'
+          $benchmarkStderr = Join-Path $env:RUNNER_TEMP 'iep-catalog-benchmark-stderr.txt'
+          Remove-Item $benchmarkLog, $benchmarkStdout, $benchmarkStderr -ErrorAction SilentlyContinue
+          $benchmarkProc = Start-Process -FilePath $benchmarkExe -ArgumentList @('-v2', '-o', "$benchmarkLog,txt") -PassThru -Wait -NoNewWindow -RedirectStandardOutput $benchmarkStdout -RedirectStandardError $benchmarkStderr
+          $benchmarkExit = $benchmarkProc.ExitCode
+          $benchmarkTextParts = [System.Collections.Generic.List[string]]::new()
+          foreach ($outputPath in @($benchmarkLog, $benchmarkStdout, $benchmarkStderr)) {
+            if (Test-Path -LiteralPath $outputPath) {
+              $part = Get-Content -LiteralPath $outputPath -Raw
+              if (![string]::IsNullOrWhiteSpace($part)) { $benchmarkTextParts.Add($part) }
+            }
+          }
+          $benchmarkText = $benchmarkTextParts -join [Environment]::NewLine
+          if (![string]::IsNullOrWhiteSpace($benchmarkText)) { Write-Host $benchmarkText }
+          if ($benchmarkExit -ne 0) { throw "100k catalogue benchmark returned exit code $benchmarkExit." }
+          if ([string]::IsNullOrWhiteSpace($benchmarkText)) {
+            throw '100k catalogue benchmark produced no captured output; inspect the uploaded stdout/stderr diagnostics.'
+          }
+          $match = [regex]::Match($benchmarkText, 'IEP_CATALOG_BENCHMARK rows=(\d+) batch_size=(\d+) page_size=(\d+) pages=(\d+) insert_ms=(\d+) query_ms=(\d+) initial_model_rows=(\d+)')
+          if (!$match.Success) { throw '100k catalogue benchmark metrics were not emitted; inspect the captured QtTest report.' }
+          $benchmark = [ordered]@{
+            rows = [int]$match.Groups[1].Value
+            batchSize = [int]$match.Groups[2].Value
+            pageSize = [int]$match.Groups[3].Value
+            pages = [int]$match.Groups[4].Value
+            insertMs = [long]$match.Groups[5].Value
+            queryMs = [long]$match.Groups[6].Value
+            initialModelRows = [int]$match.Groups[7].Value
+            pagingStrategy = 'keyset by monotonically increasing asset id'
+            source = 'iep_catalog_benchmark.exe -v2 -o report,txt'
+          }
+          if ($benchmark.rows -ne 100000 -or $benchmark.pages -ne 100) { throw '100k catalogue benchmark did not process all expected rows/pages.' }
+          $benchmark | ConvertTo-Json -Depth 4 | Set-Content 'dist/native/CATALOG_BENCHMARK.json' -Encoding utf8
+
+      - name: Generate native build manifest
+        if: success()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = Join-Path $env:GITHUB_WORKSPACE 'dist/native'
+          $exePath = Join-Path $stage 'ImageExplorerProfessional.exe'
+          if (!(Test-Path -LiteralPath $exePath)) {
+            Write-Warning 'Native package is not available; build manifest was skipped.'
+            exit 0
+          }
+          $files = @(Get-ChildItem -LiteralPath $stage -File -Recurse |
+            Where-Object { $_.Name -ne 'NATIVE_BUILD_MANIFEST.json' } |
+            Sort-Object FullName |
+            ForEach-Object {
+              $relative = $_.FullName.Substring($stage.Length).TrimStart('\','/')
+              [ordered]@{
+                path = $relative
+                bytes = [long]$_.Length
+                sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              }
+            })
+          $exe = $files | Where-Object { $_.path -eq 'ImageExplorerProfessional.exe' } | Select-Object -First 1
+          if (!$exe) { throw 'Native EXE is missing from the build manifest.' }
+          $manifest = [ordered]@{
+            product = 'ImageExplorerProfessional'
+            version = '0.4.6'
+            build = 'cpp20-native-qt'
+            configuration = 'Release'
+            architecture = 'x64'
+            compiler = 'MSVC 2022'
+            qt = '6.12.1'
+            dependencies = @('SQLite 3.55.0 with FTS5/JSON1', 'Tesseract 5.5.5')
+            executable = $exe
+            fileCount = $files.Count
+            files = $files
+          }
+          $manifest | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $stage 'NATIVE_BUILD_MANIFEST.json') -Encoding utf8
+          Write-Host "Native EXE size: $($exe.bytes) bytes; SHA-256: $($exe.sha256); package files: $($files.Count)"
+
+      - name: Upload native C++20 candidate package
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: IEP-0.4.6-cpp20-native-candidate
+          path: dist/native/**
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload native benchmark diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: IEP-0.4.6-native-benchmark-diagnostics
+          path: |
+            ${{ runner.temp }}/iep-catalog-benchmark.txt
+            ${{ runner.temp }}/iep-catalog-benchmark-stdout.txt
+            ${{ runner.temp }}/iep-catalog-benchmark-stderr.txt
+            dist/native/STARTUP_BENCHMARK.json
+            dist/native/CATALOG_BENCHMARK.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Capture actual C++20 executable UI screenshot
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path 'dist/native/ImageExplorerProfessional.exe').Path
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
+          $env:QT_PLUGIN_PATH = (Resolve-Path 'dist/native').Path
+          $env:QT_QPA_PLATFORM_PLUGIN_PATH = (Resolve-Path 'dist/native/platforms').Path
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $env:IEP_DATA_DIR = Join-Path $env:RUNNER_TEMP 'iep-cpp20-ui-snapshot-data'
+          $env:IEP_UI_SNAPSHOT = Join-Path $env:RUNNER_TEMP 'iep-ui-comparison-cpp20.png'
+          $env:IEP_SMOKE_MARKER = Join-Path $env:RUNNER_TEMP 'iep-ui-comparison-cpp20.txt'
+          $env:IEP_SMOKE_ERROR = Join-Path $env:RUNNER_TEMP 'iep-ui-comparison-cpp20-error.txt'
+          Remove-Item $env:IEP_SMOKE_MARKER, $env:IEP_SMOKE_ERROR, $env:IEP_UI_SNAPSHOT -ErrorAction SilentlyContinue
+          $proc = Start-Process -FilePath $exe -ArgumentList '--ui-snapshot' -PassThru
+          try {
+            if (!$proc.WaitForExit(60000)) {
+              Stop-Process -Id $proc.Id -Force
+              throw 'C++20 UI screenshot capture timed out.'
+            }
+            $proc.Refresh()
+            if ($proc.ExitCode -ne 0) {
+              if (Test-Path $env:IEP_SMOKE_ERROR) { Get-Content $env:IEP_SMOKE_ERROR -Raw | Write-Host }
+              throw "C++20 EXE UI screenshot mode returned exit code $($proc.ExitCode)"
+            }
+            if (!(Test-Path $env:IEP_UI_SNAPSHOT)) {
+              if (Test-Path $env:IEP_SMOKE_ERROR) { Get-Content $env:IEP_SMOKE_ERROR -Raw | Write-Host }
+              throw 'C++20 UI screenshot was not created.'
+            }
+            Add-Type -AssemblyName System.Drawing
+            $uiImage = [System.Drawing.Image]::FromFile($env:IEP_UI_SNAPSHOT)
+            try {
+              if ($uiImage.Width -ne 1280 -or $uiImage.Height -ne 800) {
+                throw "C++20 UI screenshot has unexpected dimensions: $($uiImage.Width)x$($uiImage.Height)"
+              }
+            }
+            finally { $uiImage.Dispose() }
+            $marker = (Get-Content $env:IEP_SMOKE_MARKER -Raw).Trim()
+            if ($marker -ne 'ok|0.4.6|cpp20-native-qt|ui-snapshot|reference=0.4.5') {
+              throw "Unexpected UI screenshot marker: $marker"
+            }
+            Copy-Item -LiteralPath $env:IEP_UI_SNAPSHOT -Destination 'dist/native/UI_COMPARISON_CPP20.png' -Force
+            Write-Host "Captured C++20 UI comparison screenshot: $env:IEP_UI_SNAPSHOT"
+          }
+          finally {
+            if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          }
+
+      - name: Wait for Python 0.4.5 UI reference baseline
+        id: legacy-ui
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{
+            Authorization = "Bearer $env:GH_TOKEN"
+            Accept = 'application/vnd.github+json'
+            'X-GitHub-Api-Version' = '2022-11-28'
+          }
+          $uri = "https://api.github.com/repos/${{ github.repository }}/actions/workflows/build-native-windows.yml/runs?branch=${{ github.ref_name }}&per_page=20"
+          $legacyRun = $null
+          for ($attempt = 1; $attempt -le 60; $attempt++) {
+            $runs = Invoke-RestMethod -Headers $headers -Uri $uri
+            $legacyRun = $runs.workflow_runs |
+              Where-Object { $_.head_sha -eq '${{ github.sha }}' } |
+              Sort-Object created_at -Descending |
+              Select-Object -First 1
+            if ($legacyRun -and $legacyRun.status -eq 'completed') { break }
+            Write-Host "Waiting for the 0.4.5 UI reference workflow ($attempt/60)..."
+            Start-Sleep -Seconds 10
+          }
+          if (!$legacyRun) { throw 'The original 0.4.5 UI reference workflow was not found for this commit.' }
+          if ($legacyRun.conclusion -ne 'success') {
+            throw "The original 0.4.5 UI reference workflow did not pass: $($legacyRun.conclusion)"
+          }
+          "run_id=$($legacyRun.id)" | Add-Content $env:GITHUB_OUTPUT
+          Write-Host "Using 0.4.5 reference run $($legacyRun.id)."
+
+      - name: Download Python 0.4.5 UI reference screenshot
+        uses: actions/download-artifact@v4
+        with:
+          name: ImageExplorerProfessional-0.4.5-Python-UI-REFERENCE-Windows-x64
+          run-id: ${{ steps.legacy-ui.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/iep-045-ui-reference
+
+      - name: Include original UI reference in comparison package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $reference = Get-ChildItem -Path "${{ runner.temp }}/iep-045-ui-reference" -Filter 'UI_REFERENCE_0.4.5.png' -Recurse | Select-Object -First 1
+          if (!$reference) { throw 'The original 0.4.5 UI screenshot is missing from the legacy artifact.' }
+          Copy-Item -LiteralPath $reference.FullName -Destination 'dist/native/UI_REFERENCE_0.4.5.png' -Force
+          $hash = (Get-FileHash 'dist/native/UI_REFERENCE_0.4.5.png' -Algorithm SHA256).Hash.ToLower()
+          "$hash  UI_REFERENCE_0.4.5.png" | Set-Content 'dist/native/UI_REFERENCE_0.4.5_SHA256.txt'
+          Write-Host "Included reference screenshot: $($reference.FullName)"
+
+      - name: Compare native UI screenshot with original 0.4.5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
+          $compare = (Resolve-Path 'build/native/iep_ui_compare.exe').Path
+          $report = (Join-Path $env:GITHUB_WORKSPACE 'dist/native/UI_COMPARISON_METRICS.json')
+          & $compare 'dist/native/UI_REFERENCE_0.4.5.png' 'dist/native/UI_COMPARISON_CPP20.png' $report
+          if ($LASTEXITCODE -ne 0) { throw 'Native UI screenshot comparison failed.' }
+          if (!(Test-Path 'dist/native/UI_COMPARISON_DIFF.png')) { throw 'Native UI difference image is missing.' }
+          $metrics = Get-Content $report -Raw | ConvertFrom-Json
+          $global = $metrics.global
+          Write-Host ("UI comparison: exact pixels={0:N2}%, MAE={1:N4}, global SSIM={2:N5}" -f $global.exactPixelPercent, $global.meanAbsoluteErrorRgb, $global.ssimGlobal)
+
+      - name: Add Russian package documentation
+        shell: pwsh
+        run: |
+          Copy-Item 'native/PACKAGE_README_RU.md' 'dist/native/README_RU.md' -Force
+          Copy-Item 'native/KNOWN_LIMITATIONS_0.4.6_RU.md' 'dist/native/KNOWN_LIMITATIONS_RU.md' -Force
+          Copy-Item 'native/CODE_REVIEW_0.4.6_CPP20_RU.md' 'dist/native/CODE_REVIEW_RU.md' -Force
+
+      - name: Record build manifest and SHA-256
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = Join-Path $env:GITHUB_WORKSPACE 'dist/native'
+          if (!(Test-Path $stage)) { throw "Native staging directory is missing: $stage" }
+          $exe = Join-Path $stage 'ImageExplorerProfessional.exe'
+          $exeHash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          "$exeHash  ImageExplorerProfessional.exe" | Set-Content 'dist/native/ImageExplorerProfessional.exe.sha256.txt'
+          if ([string]::IsNullOrWhiteSpace($env:VCToolsVersion)) {
+            throw 'Visual Studio did not expose VCToolsVersion; build provenance cannot be recorded.'
+          }
+          $compilerVersion = "MSVC $env:VCToolsVersion (Visual Studio $env:VisualStudioVersion, x64)"
+
+          $qtTestReport = Join-Path $env:RUNNER_TEMP 'iep-native-qttest.txt'
+          $qtTestText = Get-Content $qtTestReport -Raw
+          $qtTotals = [regex]::Match($qtTestText, 'Totals:\s+(\d+) passed,\s+(\d+) failed,\s+(\d+) skipped')
+          if (!$qtTotals.Success) { throw 'QtTest summary is missing from the captured report.' }
+          $qtPassed = [int]$qtTotals.Groups[1].Value
+          $qtFailed = [int]$qtTotals.Groups[2].Value
+          $qtSkipped = [int]$qtTotals.Groups[3].Value
+          if ($qtFailed -ne 0 -or $qtSkipped -ne 0) {
+            throw "QtTest gate failed: $qtFailed failed, $qtSkipped skipped."
+          }
+
+          $ctestDocument = [xml](Get-Content 'build/native/ctest-results.xml' -Raw)
+          $ctestCases = @($ctestDocument.SelectNodes('//testcase'))
+          $ctestFailures = @($ctestDocument.SelectNodes('//testcase/failure')).Count + @($ctestDocument.SelectNodes('//testcase/error')).Count
+          $ctestSkipped = @($ctestDocument.SelectNodes('//testcase/skipped')).Count
+          $ctestNames = @($ctestCases | ForEach-Object { $_.GetAttribute('name') })
+          if ($ctestFailures -ne 0 -or $ctestSkipped -ne 0 -or $ctestCases.Count -lt 3) {
+            throw "CTest gate failed: $ctestFailures failed, $ctestSkipped skipped, $($ctestCases.Count) test cases."
+          }
+          if ($ctestNames -notcontains 'iep_catalog_100k') { throw 'The 100k catalogue benchmark is missing from CTest results.' }
+          if ($ctestNames -notcontains 'iep_ui_layout') { throw 'The 0.4.5-compatible UI layout test is missing from CTest results.' }
+          if (!(Test-Path 'dist/native/UI_COMPARISON_CPP20.png')) { throw 'The actual C++20 EXE UI screenshot is missing.' }
+          if (!(Test-Path 'dist/native/UI_REFERENCE_0.4.5.png')) { throw 'The original 0.4.5 UI reference screenshot is missing.' }
+
+          $exeSize = (Get-Item $exe).Length
+          $uiComparison = Get-Content 'dist/native/UI_COMPARISON_METRICS.json' -Raw | ConvertFrom-Json
+          $uiGlobal = $uiComparison.global
+          $startupBenchmark = Get-Content 'dist/native/STARTUP_BENCHMARK.json' -Raw | ConvertFrom-Json
+          $catalogBenchmark = Get-Content 'dist/native/CATALOG_BENCHMARK.json' -Raw | ConvertFrom-Json
+          if ($catalogBenchmark.rows -ne 100000 -or $catalogBenchmark.pages -ne 100) {
+            throw 'Catalogue benchmark report is missing or incomplete.'
+          }
+          if ($startupBenchmark.result -ne 'PASS' -or $startupBenchmark.sampleCount -ne 20) {
+            throw 'Normal-mode startup benchmark is missing or did not pass.'
+          }
+          $tessdataHashes = @{}
+          foreach ($file in (Get-ChildItem -Path (Join-Path $stage 'tessdata') -Filter '*.traineddata')) {
+            $tessdataHashes[$file.BaseName] = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          }
+          $uiReport = @"
+          # Image Explorer Professional 0.4.6 — UI Comparison Build
+
+          Это сравнительная сборка интерфейса C++20 с исходной версией Python/PySide6 0.4.5.
+
+          ## Автоматическое сравнение изображений
+
+          - Точное совпадение RGB-пикселей: $([Math]::Round($uiGlobal.exactPixelPercent, 2))%
+          - Средняя абсолютная ошибка RGB: $([Math]::Round($uiGlobal.meanAbsoluteErrorRgb, 4))
+          - Глобальный SSIM: $([Math]::Round($uiGlobal.ssimGlobal, 5))
+          - Размер скриншотов: $($uiComparison.width) × $($uiComparison.height)
+          - Каталог 100 000 записей: вставка $($catalogBenchmark.insertMs) мс; keyset-чтение $($catalogBenchmark.queryMs) мс.
+          - Метрики по областям интерфейса: UI_COMPARISON_METRICS.json
+          - Визуальная карта отличий (усиление ×4): UI_COMPARISON_DIFF.png
+
+          ## Состав
+
+          - UI_REFERENCE_0.4.5.png — эталонный интерфейс 0.4.5.
+          - UI_COMPARISON_CPP20.png — скриншот реального C++20 EXE.
+          - STARTUP_BENCHMARK.json — измерения запуска.
+          - BUILD_MANIFEST.json — происхождение сборки и SHA-256.
+
+          В этой сборке временные заглушки допустимы для функций, бизнес-логика которых ещё не перенесена. Это не production-релиз и он не должен заменять рабочую версию 0.4.5. Выпуск требует функционального соответствия, полного регрессионного тестирования, ревью кода и отдельного Release Gate.
+          "@
+          $uiReport | Set-Content 'dist/native/UI_COMPARISON_REPORT_RU.md' -Encoding utf8
+          $payloadFiles = @(
+            Get-ChildItem -Path $stage -File -Recurse -Force |
+              Where-Object { $_.Name -notin @('BUILD_MANIFEST.json', 'acceptance_latest.json', 'SHA256SUMS.txt') } |
+              Sort-Object FullName |
+              ForEach-Object {
+                $relative = [System.IO.Path]::GetRelativePath($stage, $_.FullName).Replace('\', '/')
+                [ordered]@{
+                  path = $relative
+                  sizeBytes = [long]$_.Length
+                  sha256 = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+                }
+              }
+          )
+          $manifest = [ordered]@{
+            product = 'Image Explorer Professional'
+            version = '0.4.6'
+            buildType = 'UI_COMPARISON_ONLY'
+            uiParityTarget = '0.4.5'
+            productionReleaseEligible = $false
+            uiScreenshot = 'UI_COMPARISON_CPP20.png'
+            uiReferenceScreenshot = 'UI_REFERENCE_0.4.5.png'
+            language = 'C++20'
+            compiler = $compilerVersion
+            releaseOptimization = 'MSVC /GL + /LTCG (CMake IPO)'
+            qt = '6.12.1'
+            ocrEngine = 'Tesseract 5.5.5'
+            ocrLanguages = @('eng', 'rus')
+            tessdataCommit = $env:IEP_TESSDATA_COMMIT
+            tessdataSha256 = $tessdataHashes
+            vcpkgBaseline = 'dc0f219e397cea305777b0f86782fbcdb7ac8850'
+            triplet = 'x64-windows-static-md'
+            sourceCommit = '${{ github.sha }}'
+            nativeTests = 'PASS'
+            nativeTestPassedCount = $qtPassed
+            nativeTestSkippedCount = $qtSkipped
+            ctestTestCaseCount = $ctestCases.Count
+            ctestSkippedCount = $ctestSkipped
+            catalogBenchmark = 'PASS'
+            catalogBenchmarkMetrics = 'RECORDED'
+            catalogRows = $catalogBenchmark.rows
+            catalogInsertMs = $catalogBenchmark.insertMs
+            catalogQueryMs = $catalogBenchmark.queryMs
+            catalogInitialModelRows = $catalogBenchmark.initialModelRows
+            exeSmokeTest = 'PASS'
+            ocrEngineSmokeTest = 'PASS'
+            uiLayoutTest = 'PASS'
+            uiScreenshotCapture = 'PASS'
+            uiComparisonMetrics = 'RECORDED'
+            uiDifferenceImage = 'UI_COMPARISON_DIFF.png'
+            uiExactPixelPercent = [Math]::Round($uiGlobal.exactPixelPercent, 4)
+            uiMeanAbsoluteErrorRgb = [Math]::Round($uiGlobal.meanAbsoluteErrorRgb, 6)
+            uiGlobalSsim = [Math]::Round($uiGlobal.ssimGlobal, 6)
+            startupBenchmark = 'PASS'
+            startupBenchmarkSampleCount = $startupBenchmark.sampleCount
+            startupMedianMs = $startupBenchmark.medianMs
+            startupP95ObservedMs = $startupBenchmark.p95ObservedMs
+            startupBenchmarkFile = 'STARTUP_BENCHMARK.json'
+            exeSizeBytes = $exeSize
+            exeSha256 = $exeHash
+            ocrSmokeFixtureSha256 = (Get-FileHash 'dist/native/ocr-smoke/ocr_en.png' -Algorithm SHA256).Hash.ToLower()
+            payloadFileCount = $payloadFiles.Count
+            payloadHashScope = 'All staged files except BUILD_MANIFEST.json, acceptance_latest.json and SHA256SUMS.txt'
+            sha256ListFile = 'SHA256SUMS.txt'
+            files = $payloadFiles
+          }
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content 'dist/native/BUILD_MANIFEST.json' -Encoding utf8
+
+          $acceptance = [ordered]@{
+            product = 'Image Explorer Professional'
+            version = '0.4.6'
+            sourceCommit = '${{ github.sha }}'
+            status = 'UI_COMPARISON_ONLY'
+            productionReleaseEligible = $false
+            uiParityTarget = '0.4.5'
+            uiScreenshot = 'UI_COMPARISON_CPP20.png'
+            uiReferenceScreenshot = 'UI_REFERENCE_0.4.5.png'
+            builtAtUtc = (Get-Date).ToUniversalTime().ToString('o')
+            compiler = $compilerVersion
+            releaseOptimization = 'MSVC /GL + /LTCG (CMake IPO)'
+            qt = '6.12.1'
+            tests = [ordered]@{
+              qtTestPassed = $qtPassed
+              qtTestFailed = $qtFailed
+              qtTestSkipped = $qtSkipped
+              ctestTestCases = $ctestCases.Count
+              ctestFailures = $ctestFailures
+              ctestSkipped = $ctestSkipped
+              catalog100kBenchmark = 'PASS'
+              catalogBenchmarkMetrics = 'RECORDED'
+              catalogInsertMs = $catalogBenchmark.insertMs
+              catalogQueryMs = $catalogBenchmark.queryMs
+              catalogInitialModelRows = $catalogBenchmark.initialModelRows
+              ocrEngine = 'PASS'
+              uiLayout = 'PASS'
+              uiScreenshot = 'PASS'
+              uiReferenceScreenshot = 'PASS'
+              uiComparisonMetrics = 'RECORDED'
+              uiDifferenceImage = 'UI_COMPARISON_DIFF.png'
+              uiExactPixelPercent = [Math]::Round($uiGlobal.exactPixelPercent, 4)
+              uiMeanAbsoluteErrorRgb = [Math]::Round($uiGlobal.meanAbsoluteErrorRgb, 6)
+              uiGlobalSsim = [Math]::Round($uiGlobal.ssimGlobal, 6)
+              startupBenchmark = 'PASS'
+              startupMedianMs = $startupBenchmark.medianMs
+              startupP95ObservedMs = $startupBenchmark.p95ObservedMs
+              ocrLanguages = @('eng', 'rus')
+              payloadFileCount = $payloadFiles.Count
+              sha256ListFile = 'SHA256SUMS.txt'
+            }
+            exe = [ordered]@{
+              sizeBytes = $exeSize
+              sha256 = $exeHash
+              smokeTest = 'PASS'
+              startupBenchmark = 'PASS'
+              startupMedianMs = $startupBenchmark.medianMs
+              startupP95ObservedMs = $startupBenchmark.p95ObservedMs
+            }
+          }
+          $acceptance | ConvertTo-Json -Depth 6 | Set-Content 'dist/native/acceptance_latest.json' -Encoding utf8
+
+          $checksumLines = @(
+            Get-ChildItem -Path $stage -File -Recurse -Force |
+              Where-Object { $_.Name -ne 'SHA256SUMS.txt' } |
+              Sort-Object FullName |
+              ForEach-Object {
+                $relative = [System.IO.Path]::GetRelativePath($stage, $_.FullName).Replace('\', '/')
+                $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+                "$hash  $relative"
+              }
+          )
+          $checksumLines | Set-Content 'dist/native/SHA256SUMS.txt' -Encoding ascii
+
+          Compress-Archive -Path 'dist/native/*' -DestinationPath 'IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64.zip' -Force
+          $zipHash = (Get-FileHash 'IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64.zip' -Algorithm SHA256).Hash.ToLower()
+          "$zipHash  IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64.zip" | Set-Content 'IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64_SHA256.txt'
+          Get-Item $exe | Select-Object Name,Length | Format-Table
+          Get-Content 'dist/native/ImageExplorerProfessional.exe.sha256.txt'
+          Get-Content 'IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64_SHA256.txt'
+
+      - name: Upload native C++20 candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: ImageExplorerProfessional-0.4.6-UI-COMPARISON-Windows-x64
+          path: |
+            dist/native/**
+            IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64.zip
+            IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64_SHA256.txt
+          if-no-files-found: error
+          retention-days: 30
