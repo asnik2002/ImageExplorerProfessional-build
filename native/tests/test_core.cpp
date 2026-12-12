@@ -47,6 +47,7 @@ private slots:
     void ocrEngineRecognizesEnglishAndRussianText();
     void previewCacheEvictsLeastRecentlyUsedEntry();
     void verifiedCopyPreservesOriginalAndRejectsOverwrite();
+    void verifiedCopyConcurrentWritersNeverOverwrite();
     void atomicWriteCreatesNewFile();
     void atomicWriteConcurrentWritersNeverOverwrite();
     void sessionJournalIsTimestampedBoundedAndVolatile();
@@ -68,6 +69,11 @@ void NativeCoreTests::imageProbeAndPreview() {
         std::filesystem::path(imagePath.toStdWString()), QSize(100, 100));
     QVERIFY2(preview.ok(), qPrintable(preview.error));
     QCOMPARE(preview.image.size(), QSize(100, 56));
+
+    const auto invalidBounds = ImageDecoder::decodePreview(
+        std::filesystem::path(imagePath.toStdWString()), QSize(0, 100));
+    QVERIFY(!invalidBounds.ok());
+    QVERIFY(!invalidBounds.error.isEmpty());
 }
 
 void NativeCoreTests::decoderRegistryListsInstalledFormats() {
@@ -637,6 +643,49 @@ void NativeCoreTests::verifiedCopyPreservesOriginalAndRejectsOverwrite() {
     QFile destination(destinationPath);
     QVERIFY(destination.open(QIODevice::ReadOnly));
     QCOMPARE(destination.readAll(), original);
+}
+
+void NativeCoreTests::verifiedCopyConcurrentWritersNeverOverwrite() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    constexpr std::size_t writerCount = 8;
+    std::array<QString, writerCount> sourcePaths;
+    std::array<QByteArray, writerCount> payloads;
+    std::array<FileOperationResult, writerCount> results{};
+    std::vector<std::thread> writers;
+    writers.reserve(writerCount);
+
+    for (std::size_t i = 0; i < writerCount; ++i) {
+        sourcePaths[i] = QDir(temporary.path()).filePath(
+            QStringLiteral("source-%1.bin").arg(static_cast<qulonglong>(i)));
+        payloads[i] = QByteArray(1024 * 1024, static_cast<char>('A' + i));
+        QFile source(sourcePaths[i]);
+        QVERIFY(source.open(QIODevice::WriteOnly));
+        QCOMPARE(source.write(payloads[i]), qint64(payloads[i].size()));
+        source.close();
+    }
+
+    const auto destination = std::filesystem::path(
+        QDir(temporary.path()).filePath(QStringLiteral("single-copy-winner.bin")).toStdWString());
+    for (std::size_t i = 0; i < writerCount; ++i) {
+        writers.emplace_back([&, i]() {
+            results[i] = SafeFileOps::copyVerified(
+                std::filesystem::path(sourcePaths[i].toStdWString()), destination);
+        });
+    }
+    for (auto& writer : writers) writer.join();
+
+    const auto successes = std::count_if(results.begin(), results.end(),
+        [](const FileOperationResult& result) { return result.ok; });
+    QCOMPARE(successes, 1);
+
+    QFile copied(QString::fromStdWString(destination.native()));
+    QVERIFY(copied.open(QIODevice::ReadOnly));
+    const QByteArray actual = copied.readAll();
+    const bool matchesWinner = std::any_of(payloads.begin(), payloads.end(),
+        [&actual](const QByteArray& payload) { return payload == actual; });
+    QVERIFY(matchesWinner);
 }
 
 void NativeCoreTests::sessionJournalIsTimestampedBoundedAndVolatile() {

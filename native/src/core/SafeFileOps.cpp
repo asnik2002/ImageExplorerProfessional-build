@@ -132,18 +132,35 @@ FileOperationResult SafeFileOps::copyVerified(
         return {false, "Source and destination must be different files."};
     }
 
+    const auto sourceSizeBefore = std::filesystem::file_size(source, error);
+    if (error) return {false, "Cannot read source file size before copying."};
+    const auto sourceMtimeBefore = std::filesystem::last_write_time(source, error);
+    if (error) return {false, "Cannot read source modification time before copying."};
+
     const auto temporary = temporaryPath(destination, L".iep-tmp-");
     std::filesystem::copy_file(source, temporary, std::filesystem::copy_options::none, error);
     if (error) return {false, "Copy to temporary file failed: " + error.message()};
 
-    const auto sourceSize = std::filesystem::file_size(source, error);
+    const auto cleanupTemporary = [&temporary]() {
+        std::error_code cleanupError;
+        std::filesystem::remove(temporary, cleanupError);
+    };
+
+    const auto sourceSizeAfterCopy = std::filesystem::file_size(source, error);
     if (error) {
-        std::filesystem::remove(temporary, error);
-        return {false, "Cannot read source file size."};
+        cleanupTemporary();
+        return {false, "Cannot re-read source size after copying."};
     }
+    const auto sourceMtimeAfterCopy = std::filesystem::last_write_time(source, error);
+    if (error || sourceSizeAfterCopy != sourceSizeBefore ||
+        sourceMtimeAfterCopy != sourceMtimeBefore) {
+        cleanupTemporary();
+        return {false, "Source changed during copy; destination was not committed."};
+    }
+
     const auto temporarySize = std::filesystem::file_size(temporary, error);
-    if (error || sourceSize != temporarySize) {
-        std::filesystem::remove(temporary, error);
+    if (error || sourceSizeBefore != temporarySize) {
+        cleanupTemporary();
         return {false, "Copied file size verification failed."};
     }
 
@@ -152,8 +169,32 @@ FileOperationResult SafeFileOps::copyVerified(
     const QByteArray sourceHash = fileHash(toQString(source), &sourceHashOk);
     const QByteArray temporaryHash = fileHash(toQString(temporary), &temporaryHashOk);
     if (!sourceHashOk || !temporaryHashOk || sourceHash != temporaryHash) {
-        std::filesystem::remove(temporary, error);
+        cleanupTemporary();
         return {false, "SHA-256 verification failed; original file was not modified."};
+    }
+
+    const auto sourceSizeBeforeCommit = std::filesystem::file_size(source, error);
+    if (error) {
+        cleanupTemporary();
+        return {false, "Cannot re-read source size before final commit."};
+    }
+    const auto sourceMtimeBeforeCommit = std::filesystem::last_write_time(source, error);
+    if (error) {
+        cleanupTemporary();
+        return {false, "Cannot re-read source modification time before final commit."};
+    }
+    const auto sourceStatusBeforeCommit = std::filesystem::symlink_status(source, error);
+    if (error || std::filesystem::is_symlink(sourceStatusBeforeCommit) ||
+        isReparsePoint(source) || !std::filesystem::is_regular_file(sourceStatusBeforeCommit) ||
+        sourceSizeBeforeCommit != sourceSizeBefore ||
+        sourceMtimeBeforeCommit != sourceMtimeBefore) {
+        cleanupTemporary();
+        return {false, "Source identity or metadata changed before final commit."};
+    }
+    const auto sourceCanonicalBeforeCommit = std::filesystem::weakly_canonical(source, error);
+    if (error || sourceCanonicalBeforeCommit != sourceCanonical || !validParent(destination)) {
+        cleanupTemporary();
+        return {false, "Source path or destination directory changed before final commit."};
     }
 
     if (!renameNoReplace(temporary, destination, error)) {

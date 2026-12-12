@@ -1,5 +1,6 @@
 #include "iep/core/ImageDecoder.h"
 #include <QImageReader>
+#include <QImageIOHandler>
 
 #include <algorithm>
 #include <cstdint>
@@ -103,18 +104,50 @@ PreviewResult ImageDecoder::decodePreview(const std::filesystem::path& path, con
         result.error = QStringLiteral("Image dimensions exceed the configured safe decode limit.");
         return result;
     }
+    const auto originalPixels = static_cast<std::uint64_t>(original.width()) *
+                                static_cast<std::uint64_t>(original.height());
     QSize target = original;
     target.scale(maximumSize, Qt::KeepAspectRatio);
-    if (target.isValid() && target != original) reader.setScaledSize(target);
+    const bool needsScaling = target.isValid() && target != original;
+    const bool canScaleBeforeDecode = reader.supportsOption(QImageIOHandler::ScaledSize);
+
+    if (needsScaling && canScaleBeforeDecode) {
+        reader.setScaledSize(target);
+    } else if (originalPixels >
+               static_cast<std::uint64_t>(MaxUnscaledDecodeBytes / 4)) {
+        result.error = QStringLiteral(
+            "The decoder cannot safely downscale this image before loading; "
+            "estimated unscaled memory exceeds the preview budget.");
+        return result;
+    }
+
     result.image = reader.read();
     if (result.image.isNull()) {
         result.error = reader.errorString();
         return result;
     }
+
+    const auto decodedPixels = static_cast<std::uint64_t>(result.image.width()) *
+                               static_cast<std::uint64_t>(result.image.height());
+    if (decodedPixels > static_cast<std::uint64_t>(MaxPixels)) {
+        result.image = QImage();
+        result.error = QStringLiteral("Decoder returned an image above the configured pixel limit.");
+        return result;
+    }
+
     if (result.image.width() > maximumSize.width() ||
         result.image.height() > maximumSize.height()) {
-        result.image = QImage();
-        result.error = QStringLiteral("Decoder returned an image larger than the requested preview bounds.");
+        if (!canScaleBeforeDecode && needsScaling) {
+            // Small non-scalable formats may be decoded in full within the strict
+            // 128 MiB estimate, then reduced in memory for the preview.
+            result.image = result.image.scaled(
+                maximumSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        } else {
+            result.image = QImage();
+            result.error = QStringLiteral(
+                "Decoder returned an image larger than the requested preview bounds.");
+            return result;
+        }
     }
     return result;
 }

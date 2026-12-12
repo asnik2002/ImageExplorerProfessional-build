@@ -22,6 +22,8 @@ struct PreviewResult {
 class ImageDecoder final {
 public:
     static constexpr qint64 MaxPixels = 250'000'000;
+    // Maximum estimated RGBA memory for a decoder that cannot downscale before read().
+    static constexpr qint64 MaxUnscaledDecodeBytes = 128ll * 1024ll * 1024ll;
     static constexpr int MaxDimension = 100'000;
     [[nodiscard]] static ImageInfo probe(const std::filesystem::path& path);
     [[nodiscard]] static PreviewResult decodePreview(
