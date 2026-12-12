@@ -206,6 +206,7 @@ private slots:
             auto* saveAnnotationButton = window.findChild<QPushButton*>(QStringLiteral("IEPAlbumSaveAnnotation"));
             QVERIFY(list && copyButton && moveButton && categoryCombo && categoryButton &&
                     favoriteCheck && ratingEdit && saveAnnotationButton);
+            QCOMPARE(categoryButton->text(), QStringLiteral("Назначить категорию выделенным фото"));
             QTRY_COMPARE_WITH_TIMEOUT(list->model()->rowCount(), 2, 5000);
             const QModelIndex firstIndex = list->model()->index(0, 0);
             const QModelIndex secondIndex = list->model()->index(1, 0);
