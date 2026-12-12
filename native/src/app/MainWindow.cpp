@@ -813,7 +813,6 @@ void MainWindow::editCurrentAnnotation() {
     tags->setObjectName(QStringLiteral("IEPAnnotationTags"));
     tags->setPlaceholderText(tr("Каждый тег — с новой строки"));
     tags->setPlainText(tagLines.join(QLatin1Char('\n')));
-    tags->setMaximumBlockCount(100);
     form->addRow(tr("Теги"), tags);
 
     layout->addLayout(form);
