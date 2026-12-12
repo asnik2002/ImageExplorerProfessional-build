@@ -114,6 +114,7 @@ private slots:
     void databaseBatchUpsertIsAtomic();
     void recognitionResultsPersistAndSearch();
     void catalogSearchFiltersNameTagsAndOcr();
+    void databaseV3MigrationBuildsCatalogSearchIndexes();
     void databaseV2MigrationRebuildsRecognitionFts();
     void databaseMigratesLegacyRowsWithoutDroppingData();
     void assetModelLoadsCatalogByKeysetPages();
@@ -593,10 +594,13 @@ void NativeCoreTests::catalogSearchFiltersNameTagsAndOcr() {
     QCOMPARE(results.size(), std::size_t(1));
     QCOMPARE(results.front().id, stored[0].id);
 
+    annotation.assetId = stored[0].id;
+    annotation.favorite = true;
+    annotation.rating = 4;
+    annotation.colorLabel = "blue";
     annotation.tagsJson = "[\"Архив\",\"Старые материалы\"]";
-    QVERIFY2(database.upsertAnnotation(annotation = AssetAnnotationRecord{
-        stored[0].id, true, 4, "blue", annotation.tagsJson, "[\"Рабочие проекты\"]"
-    }), database.lastError().c_str());
+    annotation.albumsJson = "[\"Рабочие проекты\"]";
+    QVERIFY2(database.upsertAnnotation(annotation), database.lastError().c_str());
     results = database.searchAssets(query);
     QVERIFY(results.empty());
 
@@ -626,6 +630,75 @@ void NativeCoreTests::catalogSearchFiltersNameTagsAndOcr() {
     query.extension = "../png";
     QVERIFY(database.searchAssets(query).empty());
     QVERIFY(!database.lastError().empty());
+}
+
+void NativeCoreTests::databaseV3MigrationBuildsCatalogSearchIndexes() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString dbFile = QDir(temporary.path()).filePath(QStringLiteral("legacy-v3-search.sqlite3"));
+    const std::filesystem::path dbPath(dbFile.toStdWString());
+
+    std::int64_t assetId = 0;
+    {
+        Database database(dbPath);
+        QVERIFY2(database.open(), database.lastError().c_str());
+        AssetRecord asset;
+        asset.pathUtf8 = "C:/Migration/legacy-catalog-marker.png";
+        asset.rootUtf8 = "C:/Migration";
+        asset.nameUtf8 = "legacy-catalog-marker.png";
+        asset.extension = ".png";
+        asset.format = "png";
+        asset.mtimeNs = 9876;
+        QVERIFY2(database.upsertAsset(asset), database.lastError().c_str());
+        const auto stored = database.listAssetsAfterId(0, 10);
+        QCOMPARE(stored.size(), std::size_t(1));
+        assetId = stored.front().id;
+
+        AssetAnnotationRecord annotation;
+        annotation.assetId = assetId;
+        annotation.tagsJson = "[\"migration-tag-marker\"]";
+        QVERIFY2(database.upsertAnnotation(annotation), database.lastError().c_str());
+        database.close();
+    }
+
+    const QByteArray dbUtf8 = dbFile.toUtf8();
+    sqlite3* raw = nullptr;
+    QCOMPARE(sqlite3_open(dbUtf8.constData(), &raw), SQLITE_OK);
+    char* error = nullptr;
+    const char* downgradeSql =
+        "DROP TRIGGER IF EXISTS assets_catalog_ai;"
+        "DROP TRIGGER IF EXISTS assets_catalog_ad;"
+        "DROP TRIGGER IF EXISTS assets_catalog_au;"
+        "DROP TRIGGER IF EXISTS annotations_fts_ai;"
+        "DROP TRIGGER IF EXISTS annotations_fts_ad;"
+        "DROP TRIGGER IF EXISTS annotations_fts_au;"
+        "DROP TABLE IF EXISTS asset_catalog_fts;"
+        "DROP TABLE IF EXISTS annotation_fts;"
+        "PRAGMA user_version=3;";
+    const int downgradeResult = sqlite3_exec(raw, downgradeSql, nullptr, nullptr, &error);
+    if (error != nullptr) sqlite3_free(error);
+    QCOMPARE(downgradeResult, SQLITE_OK);
+    sqlite3_close(raw);
+
+    Database migrated(dbPath);
+    QVERIFY2(migrated.open(), migrated.lastError().c_str());
+    QCOMPARE(migrated.userVersion(), 4);
+
+    AssetSearchQuery query;
+    query.text = "legacy-catalog-marker";
+    query.includeOcr = false;
+    auto results = migrated.searchAssets(query);
+    QCOMPARE(results.size(), std::size_t(1));
+    QCOMPARE(results.front().id, assetId);
+
+    query.text = "migration-tag-marker";
+    results = migrated.searchAssets(query);
+    QCOMPARE(results.size(), std::size_t(1));
+    QCOMPARE(results.front().id, assetId);
+
+    const auto backups = QDir(temporary.path()).entryList(
+        {QStringLiteral("legacy-v3-search.sqlite3.pre_cpp20_*.bak")}, QDir::Files);
+    QVERIFY2(!backups.isEmpty(), "Schema v3 migration must create a backup before catalog FTS rebuild.");
 }
 
 void NativeCoreTests::databaseV2MigrationRebuildsRecognitionFts() {
