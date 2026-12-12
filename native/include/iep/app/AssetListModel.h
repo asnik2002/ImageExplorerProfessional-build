@@ -32,14 +32,14 @@ public:
 private:
     struct ThumbnailTaskResult {
         QString cacheKey;
-        QString pathUtf8;
+        std::int64_t assetId{0};
         bool ok{false};
     };
 
     [[nodiscard]] QVariant thumbnailData(const iep::core::AssetRecord& asset) const;
     void requestThumbnail(const std::filesystem::path& path,
                           const QString& cacheKey,
-                          const QString& pathUtf8);
+                          std::int64_t assetId);
 
     iep::core::Database* database_{nullptr};
     std::vector<iep::core::AssetRecord> assets_;

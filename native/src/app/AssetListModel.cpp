@@ -69,8 +69,11 @@ QVariant AssetListModel::data(const QModelIndex& index, int role) const {
 QVariant AssetListModel::thumbnailData(const iep::core::AssetRecord& asset) const {
     if (!thumbnailCache_) return {};
     const auto path = pathFromUtf8(asset.pathUtf8);
-    const std::string key = iep::core::ImageDecoder::cacheKey(path);
-    if (key.empty()) return {};
+    const std::string fileKey = iep::core::ImageDecoder::cacheKey(path);
+    if (fileKey.empty()) return {};
+    // MainWindow shares this LRU with the large preview. Resolution is part
+    // of the cached representation, independently of the file fingerprint.
+    const std::string key = "thumb:160x120:" + fileKey;
 
     const auto cached = thumbnailCache_->get(key);
     if (cached.has_value()) return QVariant::fromValue(QIcon(QPixmap::fromImage(*cached)));
@@ -80,14 +83,14 @@ QVariant AssetListModel::thumbnailData(const iep::core::AssetRecord& asset) cons
         !failedThumbnailKeys_.contains(cacheKey) &&
         pendingThumbnailKeys_.size() < 64) {
         auto* self = const_cast<AssetListModel*>(this);
-        self->requestThumbnail(path, cacheKey, qStringFromUtf8(asset.pathUtf8));
+        self->requestThumbnail(path, cacheKey, asset.id);
     }
     return {};
 }
 
 void AssetListModel::requestThumbnail(const std::filesystem::path& path,
                                       const QString& cacheKey,
-                                      const QString& pathUtf8) {
+                                      std::int64_t assetId) {
     if (pendingThumbnailKeys_.contains(cacheKey) || !thumbnailCache_) return;
     pendingThumbnailKeys_.insert(cacheKey);
 
@@ -98,22 +101,23 @@ void AssetListModel::requestThumbnail(const std::filesystem::path& path,
         if (!result.ok) {
             failedThumbnailKeys_.insert(result.cacheKey);
         } else {
-            for (std::size_t row = 0; row < assets_.size(); ++row) {
-                if (qStringFromUtf8(assets_[row].pathUtf8) == result.pathUtf8) {
-                    const QModelIndex item = index(static_cast<int>(row), 0);
-                    emit dataChanged(item, item, {Qt::DecorationRole});
-                    break;
-                }
+            // Keyset pages are ordered by ID. A reset may have removed this
+            // asset while the worker was running.
+            const auto hit = std::lower_bound(assets_.begin(), assets_.end(), result.assetId,
+                [](const iep::core::AssetRecord& asset, std::int64_t id) { return asset.id < id; });
+            if (hit != assets_.end() && hit->id == result.assetId) {
+                const QModelIndex item = index(static_cast<int>(hit - assets_.begin()), 0);
+                emit dataChanged(item, item, {Qt::DecorationRole});
             }
         }
         watcher->deleteLater();
     });
 
     const auto cache = thumbnailCache_;
-    watcher->setFuture(QtConcurrent::run(&thumbnailPool_, [path, cacheKey, pathUtf8, cache]() {
+    watcher->setFuture(QtConcurrent::run(&thumbnailPool_, [path, cacheKey, assetId, cache]() {
         ThumbnailTaskResult result;
         result.cacheKey = cacheKey;
-        result.pathUtf8 = pathUtf8;
+        result.assetId = assetId;
         const auto decoded = iep::core::ImageDecoder::decodePreview(path, QSize(160, 120));
         result.ok = decoded.ok();
         if (result.ok) cache->put(cacheKey.toStdString(), decoded.image);

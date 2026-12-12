@@ -979,12 +979,19 @@ void NativeCoreTests::assetModelLoadsThumbnailsAsynchronously() {
 
     auto cache = std::make_shared<PreviewCache>(1024u * 1024u);
     iep::app::AssetListModel model(&database, 10, nullptr, cache);
+    // A pre-existing full preview in the shared cache must never satisfy a
+    // thumbnail request, nor may the thumbnail replace the full preview.
+    const std::string fileKey = ImageDecoder::cacheKey(path);
+    cache->put(fileKey, source);
     model.reload();
     QCOMPARE(model.rowCount(), 1);
     const QModelIndex item = model.index(0, 0);
     QVERIFY(!model.data(item, Qt::DecorationRole).isValid());
     QTRY_VERIFY_WITH_TIMEOUT(model.data(item, Qt::DecorationRole).canConvert<QIcon>(), 5000);
-    QCOMPARE(cache->entryCount(), std::size_t(1));
+    QCOMPARE(cache->entryCount(), std::size_t(2));
+    const auto fullPreview = cache->get(fileKey);
+    QVERIFY(fullPreview.has_value());
+    QCOMPARE(*fullPreview, source);
 }
 
 void NativeCoreTests::ocrEngineRecognizesEnglishAndRussianText() {
