@@ -503,10 +503,10 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
         if (!ok || number < 0.0) return false;
         const QString unit = unitText.toLower();
         long double multiplier = 1.0L;
-        if (unit == "kb" || unit == "kib") multiplier = 1024.0L;
-        else if (unit == "mb" || unit == "mib") multiplier = 1024.0L * 1024.0L;
-        else if (unit == "gb" || unit == "gib") multiplier = 1024.0L * 1024.0L * 1024.0L;
-        else if (unit == "tb" || unit == "tib") multiplier = 1024.0L * 1024.0L * 1024.0L * 1024.0L;
+        if (unit == QStringLiteral("kb") || unit == QStringLiteral("kib")) multiplier = 1024.0L;
+        else if (unit == QStringLiteral("mb") || unit == QStringLiteral("mib")) multiplier = 1024.0L * 1024.0L;
+        else if (unit == QStringLiteral("gb") || unit == QStringLiteral("gib")) multiplier = 1024.0L * 1024.0L * 1024.0L;
+        else if (unit == QStringLiteral("tb") || unit == QStringLiteral("tib")) multiplier = 1024.0L * 1024.0L * 1024.0L * 1024.0L;
         const long double value = static_cast<long double>(number) * multiplier;
         if (value > static_cast<long double>(std::numeric_limits<std::int64_t>::max())) return false;
         bytes = static_cast<std::int64_t>(std::llround(value));
@@ -533,9 +533,9 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
         if (token.startsWith(QStringLiteral("fav:"), Qt::CaseInsensitive) ||
             token.startsWith(QStringLiteral("favorite:"), Qt::CaseInsensitive)) {
             const QString value = token.mid(token.indexOf(QLatin1Char(':')) + 1).toCaseFolded();
-            if (value == "1" || value == "true" || value == "yes" || value == "да")
+            if (value == QStringLiteral("1") || value == QStringLiteral("true") || value == QStringLiteral("yes") || value == QStringLiteral("да"))
                 query.favoritesOnly = true;
-            else if (value != "0" && value != "false" && value != "no" && value != "нет") {
+            else if (value != QStringLiteral("0") && value != QStringLiteral("false") && value != QStringLiteral("no") && value != QStringLiteral("нет")) {
                 statusBar()->showMessage(tr("Фильтр избранного: используйте fav:1 или fav:0."), 8000);
                 return;
             }
@@ -549,15 +549,15 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
                 return;
             }
             const QString operation = sizeMatch.captured(1);
-            if (operation == ">" || operation == ">=") {
-                if (operation == ">" && bytes == std::numeric_limits<std::int64_t>::max()) {
+            if (operation == QStringLiteral(">") || operation == QStringLiteral(">=")) {
+                if (operation == QStringLiteral(">") && bytes == std::numeric_limits<std::int64_t>::max()) {
                     statusBar()->showMessage(tr("Размер в фильтре слишком велик."), 8000);
                     return;
                 }
-                const std::int64_t minimum = operation == ">" ? bytes + 1 : bytes;
+                const std::int64_t minimum = operation == QStringLiteral(">") ? bytes + 1 : bytes;
                 query.minSizeBytes = std::max(query.minSizeBytes, minimum);
             } else {
-                const std::int64_t maximum = operation == "<"
+                const std::int64_t maximum = operation == QStringLiteral("<")
                     ? (bytes > 0 ? bytes - 1 : -1)
                     : bytes;
                 if (maximum < 0) {
@@ -596,10 +596,10 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
             query.extension = albumFormatCombo_->currentData().toString().toStdString();
         if (albumRatingCombo_) {
             const QString rating = albumRatingCombo_->currentData().toString();
-            if (rating.endsWith(QLatin1Char('+')) || rating == "5")
+            if (rating.endsWith(QLatin1Char('+')) || rating == QStringLiteral("5"))
                 query.minRating = rating.left(1).toInt();
         }
-        if (albumScopeCombo_ && albumScopeCombo_->currentData().toString() == "current") {
+        if (albumScopeCombo_ && albumScopeCombo_->currentData().toString() == QStringLiteral("current")) {
             if (currentRoot_.isEmpty()) {
                 statusBar()->showMessage(tr("Сначала выберите текущую папку библиотеки."), 8000);
                 return;
