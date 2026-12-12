@@ -11,6 +11,7 @@
 #include <QDir>
 #include <QFile>
 #include <QImage>
+#include <QColor>
 #include <QRegularExpression>
 #include <QIcon>
 #include <QTemporaryDir>
@@ -23,6 +24,10 @@
 #include <cstdint>
 #include <thread>
 #include <vector>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 using namespace iep::core;
 
