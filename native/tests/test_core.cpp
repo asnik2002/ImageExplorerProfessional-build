@@ -637,6 +637,18 @@ void NativeCoreTests::decoderReadsReadOnlyTgaAndSvgzFixtures() {
     QCOMPARE(tgaPreview.image.size(), QSize(2, 2));
     QCOMPARE(tgaPreview.image.pixelColor(0, 0), QColor(Qt::red));
 
+    // A .tga suffix alone must not force the TGA plugin for an invalid header.
+    const QString invalidTgaPath = temporary.filePath(QStringLiteral("invalid.tga"));
+    QFile invalidTga(invalidTgaPath);
+    QVERIFY(invalidTga.open(QIODevice::WriteOnly));
+    QCOMPARE(invalidTga.write(QByteArray(18, char(0))), qint64(18));
+    invalidTga.close();
+    const auto invalidTgaInfo =
+        ImageDecoder::probe(std::filesystem::path(invalidTgaPath.toStdWString()));
+    QVERIFY(!invalidTgaInfo.ok);
+    QVERIFY(!ImageDecoder::decodePreview(
+        std::filesystem::path(invalidTgaPath.toStdWString()), QSize(16, 16)).ok());
+
     // SVGZ is a gzip-wrapped SVG. The helper emits a standards-compliant stored DEFLATE block.
     const QByteArray svgBytes(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"96\" height=\"64\">"

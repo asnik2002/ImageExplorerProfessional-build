@@ -3,6 +3,7 @@
 #include <QImageReader>
 #include <QImageWriter>
 #include <QImageIOHandler>
+#include <QFile>
 
 #include <algorithm>
 #include <cstdint>
@@ -17,6 +18,74 @@ void enforceDecoderAllocationLimit() {
         QImageReader::setAllocationLimit(static_cast<int>(
             ImageDecoder::MaxUnscaledDecodeBytes / (1024ll * 1024ll)));
     });
+}
+
+// TGA has no mandatory magic signature. A valid TGA can begin with the same
+// bytes as a Windows CUR file, so Qt's content sniffer may select the wrong
+// plugin. Validate the structural header and use the TGA plugin only for a
+// plausible .tga file; all other formats retain content-based detection.
+bool hasPlausibleTgaHeader(const QString& fileName) {
+    QFile file(fileName);
+    if (!file.open(QIODevice::ReadOnly)) return false;
+
+    const QByteArray header = file.read(18);
+    if (header.size() != 18) return false;
+
+    const auto byte = [&header](qsizetype index) -> std::uint32_t {
+        return static_cast<unsigned char>(header.at(index));
+    };
+    const auto word = [&byte](qsizetype lowIndex) -> std::uint32_t {
+        return byte(lowIndex) | (byte(lowIndex + 1) << 8);
+    };
+
+    const std::uint32_t colorMapType = byte(1);
+    const std::uint32_t imageType = byte(2);
+    const bool colorMapped = imageType == 1u || imageType == 9u;
+    const bool trueColor = imageType == 2u || imageType == 10u;
+    const bool grayscale = imageType == 3u || imageType == 11u;
+    if (!(colorMapped || trueColor || grayscale)) return false;
+    if (colorMapType != (colorMapped ? 1u : 0u)) return false;
+
+    const std::uint32_t width = word(12);
+    const std::uint32_t height = word(14);
+    const std::uint32_t pixelDepth = byte(16);
+    if (width == 0u || height == 0u) return false;
+    if ((byte(17) & 0xC0u) != 0u) return false; // Reserved descriptor bits.
+
+    const bool validPixelDepth =
+        colorMapped ? (pixelDepth == 8u || pixelDepth == 16u) :
+        trueColor ? (pixelDepth == 15u || pixelDepth == 16u ||
+                     pixelDepth == 24u || pixelDepth == 32u) :
+                    (pixelDepth == 8u || pixelDepth == 16u);
+    if (!validPixelDepth) return false;
+
+    qint64 dataOffset = 18 + static_cast<qint64>(byte(0)); // Optional image ID.
+    if (colorMapType == 1u) {
+        const std::uint32_t firstColor = word(3);
+        const std::uint32_t colorCount = word(5);
+        const std::uint32_t colorDepth = byte(7);
+        const bool validColorDepth = colorDepth == 15u || colorDepth == 16u ||
+                                     colorDepth == 24u || colorDepth == 32u;
+        if (colorCount == 0u || !validColorDepth ||
+            firstColor + colorCount > 65536u) return false;
+        dataOffset += static_cast<qint64>(colorCount) *
+                      static_cast<qint64>((colorDepth + 7u) / 8u);
+    }
+
+    const qint64 pixelBytes = static_cast<qint64>((pixelDepth + 7u) / 8u);
+    const qint64 minimumPixelData =
+        imageType >= 9u ? 1 + pixelBytes :
+        static_cast<qint64>(width) * static_cast<qint64>(height) * pixelBytes;
+    return file.size() >= dataOffset + minimumPixelData;
+}
+
+void configureImageReader(QImageReader& reader, const QString& fileName) {
+    if (fileName.endsWith(QStringLiteral(".tga"), Qt::CaseInsensitive) &&
+        hasPlausibleTgaHeader(fileName)) {
+        reader.setFormat(QByteArrayLiteral("tga"));
+        return;
+    }
+    reader.setDecideFormatFromContent(true);
 }
 } // namespace
 
@@ -106,8 +175,9 @@ std::string ImageDecoder::cacheKey(const std::filesystem::path& path) {
 
 int ImageDecoder::tiffPageCount(const std::filesystem::path& path) {
     enforceDecoderAllocationLimit();
-    QImageReader reader(toQString(path));
-    reader.setDecideFormatFromContent(true);
+    const QString fileName = toQString(path);
+    QImageReader reader(fileName);
+    configureImageReader(reader, fileName);
     if (!reader.canRead() || reader.format().toLower() != "tiff") return 0;
     return reader.imageCount();
 }
@@ -115,8 +185,9 @@ int ImageDecoder::tiffPageCount(const std::filesystem::path& path) {
 ImageInfo ImageDecoder::probe(const std::filesystem::path& path, int page) {
     enforceDecoderAllocationLimit();
     ImageInfo info;
-    QImageReader reader(toQString(path));
-    reader.setDecideFormatFromContent(true);
+    const QString fileName = toQString(path);
+    QImageReader reader(fileName);
+    configureImageReader(reader, fileName);
     reader.setAutoTransform(true);
     if (!reader.canRead()) {
         info.error = reader.errorString();
@@ -155,8 +226,9 @@ PreviewResult ImageDecoder::decodePreview(const std::filesystem::path& path, con
         return result;
     }
 
-    QImageReader reader(toQString(path));
-    reader.setDecideFormatFromContent(true);
+    const QString fileName = toQString(path);
+    QImageReader reader(fileName);
+    configureImageReader(reader, fileName);
     reader.setAutoTransform(true);
     if (!reader.canRead()) {
         result.error = reader.errorString();
