@@ -52,6 +52,12 @@ def evaluate_release_gate(
             )
         except Exception:
             source_valid = False
+    if source_commit and source_manifest.get("sourceCommit") != source_commit:
+        source_valid = False
+        blockers.append("Source manifest commit does not match the requested commit.")
+    if source_branch and source_manifest.get("sourceBranch") != source_branch:
+        source_valid = False
+        blockers.append("Source manifest branch does not match the requested branch.")
     if not source_valid:
         blockers.append("Source manifest is missing, invalid or contains audit errors.")
 
@@ -65,8 +71,16 @@ def evaluate_release_gate(
         if str(item.get("status", "PENDING")).upper() != "PASS":
             blockers.append(f"Dependency license is not cleared: {item.get('name', 'unknown')} ({item.get('status', 'PENDING')}).")
         notice_file = item.get("noticeFile")
-        if item.get("noticeRequired") and notice_file:
-            if package_root_path is None or not (package_root_path / str(notice_file)).is_file():
+        if item.get("noticeRequired"):
+            if not notice_file and item.get("noticePackage"):
+                notice_file = f"licenses/vcpkg/{item['noticePackage']}.txt"
+            valid_notice = False
+            if notice_file and package_root_path is not None:
+                root = package_root_path.resolve()
+                target = (root / str(notice_file)).resolve()
+                valid_notice = (target.is_relative_to(root) and target.is_file()
+                                and target.stat().st_size > 0)
+            if not valid_notice:
                 blockers.append(f"Required license notice file is missing from package: {item.get('name', 'unknown')} ({notice_file}).")
     project_license = license_audit.get("projectLicense", {})
     if str(project_license.get("status", "UNDECLARED")).upper() != "PASS":

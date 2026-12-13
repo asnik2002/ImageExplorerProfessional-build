@@ -1168,7 +1168,8 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
 
     iep::core::AssetSearchQuery query;
     QStringList textTerms;
-    const QRegularExpression tokenPattern(QStringLiteral("\"([^\"]*)\"|(\\S+)"));
+    QStringList ocrTerms;
+    const QRegularExpression tokenPattern(QStringLiteral(R"iep((?:[\w-]+:)?"[^"]*"|\S+)iep"));
     auto tokens = tokenPattern.globalMatch(source);
     const QRegularExpression sizePattern(
         QStringLiteral("^size(>=|>|<=|<)([0-9]+(?:[.,][0-9]+)?)(b|kb|kib|mb|mib|gb|gib|tb|tib)?$"),
@@ -1188,14 +1189,18 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
         else if (unit == QStringLiteral("gb") || unit == QStringLiteral("gib")) multiplier = 1024.0L * 1024.0L * 1024.0L;
         else if (unit == QStringLiteral("tb") || unit == QStringLiteral("tib")) multiplier = 1024.0L * 1024.0L * 1024.0L * 1024.0L;
         const long double value = static_cast<long double>(number) * multiplier;
-        if (value > static_cast<long double>(std::numeric_limits<std::int64_t>::max())) return false;
-        bytes = static_cast<std::int64_t>(std::llround(value));
+        const long double rounded = std::round(value);
+        // 2^63 is exactly representable even where MSVC long double equals double.
+        if (!std::isfinite(rounded) || rounded >= 9223372036854775808.0L) return false;
+        bytes = static_cast<std::int64_t>(rounded);
         return true;
     };
 
     while (tokens.hasNext()) {
         const auto match = tokens.next();
-        QString token = match.captured(1).isEmpty() ? match.captured(2) : match.captured(1);
+        QString token = match.captured(0);
+        if (token.startsWith(QLatin1Char('"')) && token.endsWith(QLatin1Char('"')))
+            token = token.mid(1, token.size() - 2);
         token = token.trimmed();
         if (token.isEmpty()) continue;
 
@@ -1263,7 +1268,14 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
         }
         if (token.startsWith(QStringLiteral("ocr:"), Qt::CaseInsensitive)) {
             token = token.mid(4).trimmed();
-            if (token.isEmpty()) continue;
+            if (token.startsWith(QLatin1Char('"')) && token.endsWith(QLatin1Char('"')))
+                token = token.mid(1, token.size() - 2).trimmed();
+            if (token.isEmpty()) {
+                statusBar()->showMessage(tr("Введите текст после ocr:."), 8000);
+                return;
+            }
+            ocrTerms.push_back(token);
+            continue;
         }
         const QString folded = token.toCaseFolded();
         static const QStringList commandWords{
@@ -1282,6 +1294,7 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
         return;
     }
     query.text = textTerms.join(QLatin1Char(' ')).toUtf8().toStdString();
+    query.ocrText = ocrTerms.join(QLatin1Char(' ')).toUtf8().toStdString();
 
     if (useAlbumFilters) {
         if (albumFormatCombo_ && !albumFormatCombo_->currentData().toString().isEmpty())
@@ -1304,7 +1317,7 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
         }
     }
 
-    if (query.text.empty() && query.extension.empty() && query.rootUtf8.empty() &&
+    if (query.text.empty() && query.ocrText.empty() && query.extension.empty() && query.rootUtf8.empty() &&
         query.minRating == 0 && !query.favoritesOnly && !query.excludeFavorites &&
         query.categoryTag.empty() && query.minSizeBytes == 0 &&
         !query.hasMaxSize && query.maxSizeBytes == 0) {

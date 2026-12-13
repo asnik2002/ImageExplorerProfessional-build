@@ -829,6 +829,7 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
     lastError_.clear();
 
     if (query.text.size() > 4096 || query.text.find('\0') != std::string::npos ||
+        query.ocrText.size() > 4096 || query.ocrText.find('\0') != std::string::npos ||
         query.rootUtf8.size() > 32768 || query.rootUtf8.find('\0') != std::string::npos ||
         query.categoryTag.size() > 256 || query.categoryTag.find('\0') != std::string::npos ||
         query.minRating < 0 || query.minRating > 5 ||
@@ -858,6 +859,12 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
     const std::string textExpression = query.text.empty() ? std::string{} : ftsAndExpression(query.text);
     if (!query.text.empty() && textExpression.empty()) {
         setError("Catalog search text contains no searchable letters or digits.");
+        return assets;
+    }
+
+    const std::string ocrExpression = query.ocrText.empty() ? std::string{} : ftsAndExpression(query.ocrText);
+    if (!query.ocrText.empty() && ocrExpression.empty()) {
+        setError("OCR filter contains no searchable letters or digits.");
         return assets;
     }
 
@@ -906,6 +913,16 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
         }
         sql += ")";
     }
+    if (!ocrExpression.empty()) {
+        sql += R"SQL(
+            AND EXISTS (
+                SELECT 1 FROM recognition_fts
+                JOIN recognition_results rr ON rr.id=recognition_fts.rowid
+                WHERE recognition_fts MATCH ? AND rr.asset_id=a.id
+                  AND rr.source_mtime_ns=a.mtime_ns
+            )
+        )SQL";
+    }
     sql += " ORDER BY a.name COLLATE NOCASE,a.path,a.id LIMIT ? OFFSET ?;";
 
     sqlite3_stmt* statement = nullptr;
@@ -940,6 +957,7 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
         bound = bindText(textExpression) && bindText(textExpression);
         if (bound && query.includeOcr) bound = bindText(textExpression);
     }
+    if (bound && !ocrExpression.empty()) bound = bindText(ocrExpression);
     if (bound) bound = bindInt(std::clamp(query.limit, 1, 500));
     if (bound) bound = bindInt(std::clamp(query.offset, 0, 100000000));
     if (!bound) {

@@ -1356,6 +1356,23 @@ void NativeCoreTests::catalogSearchFiltersNameTagsAndOcr() {
     query.includeOcr = false;
     QVERIFY(database.searchAssets(query).empty());
 
+    // Explicit OCR terms never match names or annotations; combine with ordinary text.
+    AssetSearchQuery ocrOnly;
+    ocrOnly.ocrText = "смета";
+    results = database.searchAssets(ocrOnly);
+    QCOMPARE(results.size(), std::size_t(1));
+    QCOMPARE(results.front().id, stored[1].id);
+    ocrOnly.text = "scan";
+    QCOMPARE(database.searchAssets(ocrOnly).size(), std::size_t(1));
+    ocrOnly.text = "Северный";
+    QVERIFY(database.searchAssets(ocrOnly).empty());
+    ocrOnly.text.clear();
+    ocrOnly.ocrText = "Северный";
+    QVERIFY(database.searchAssets(ocrOnly).empty());
+    ocrOnly.ocrText = "!!!";
+    QVERIFY(database.searchAssets(ocrOnly).empty());
+    QVERIFY(!database.lastError().empty());
+
     query = AssetSearchQuery{};
     query.extension = ".PNG";
     query.rootUtf8 = "C:/Проекты";

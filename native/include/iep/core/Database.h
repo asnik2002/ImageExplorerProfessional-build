@@ -53,6 +53,7 @@ struct AssetHashUpdate {
 
 struct AssetSearchQuery {
     std::string text;          // Searches filename, path, tags and (optionally) current OCR text.
+    std::string ocrText;       // Explicit OCR-only filter, ANDed with other filters.
     std::string extension;     // Optional extension, with or without a leading dot.
     std::string rootUtf8;      // Optional exact library root.
     std::string categoryTag;   // Exact category tag stored as category:<label>.
