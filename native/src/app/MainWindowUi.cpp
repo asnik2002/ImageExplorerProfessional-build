@@ -225,7 +225,9 @@ void MainWindow::buildUi() {
     previewLayout->setContentsMargins(0, 0, 0, 0);
     previewLayout->setSpacing(6);
 
-    auto* previewHeader = new QHBoxLayout;
+    auto* previewHeaderWidget = new QWidget(previewPanel_);
+    previewHeaderWidget->setObjectName(QStringLiteral("IEPPreviewHeaderContent"));
+    auto* previewHeader = new QHBoxLayout(previewHeaderWidget);
     previewHeader->setContentsMargins(0, 0, 0, 0);
     previewHeader->setSpacing(6);
     previewTitle_ = new QLabel(tr("ПРЕДВАРИТЕЛЬНЫЙ ПРОСМОТР"), previewPanel_);
@@ -317,7 +319,7 @@ void MainWindow::buildUi() {
     // to remain as wide as the sum of every button. At narrower window sizes the
     // toolbar scrolls horizontally, leaving the main splitter and dock separators
     // free to resize.
-    previewHeader->adjustSize();
+    previewHeaderWidget->adjustSize();
     auto* previewHeaderScroll = new QScrollArea(previewPanel_);
     previewHeaderScroll->setObjectName(QStringLiteral("IEPPreviewHeaderScroll"));
     previewHeaderScroll->setFrameShape(QFrame::NoFrame);
@@ -326,8 +328,8 @@ void MainWindow::buildUi() {
     previewHeaderScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     previewHeaderScroll->setMinimumSize(0, 0);
     previewHeaderScroll->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    previewHeader->setMinimumWidth(0);
-    previewHeaderScroll->setWidget(previewHeader);
+    previewHeaderWidget->setMinimumWidth(0);
+    previewHeaderScroll->setWidget(previewHeaderWidget);
     previewLayout->addWidget(previewHeaderScroll);
     previewLayout->setSizeConstraint(QLayout::SetNoConstraint);
     previewPanel_->setMinimumWidth(260);
