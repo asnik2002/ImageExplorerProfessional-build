@@ -89,9 +89,11 @@
       "name": "tessdata_fast",
       "version": "87416418657359cb625c412a48b6e1d6d41c29bd",
       "license": "Apache-2.0",
-      "status": "PENDING_NOTICE",
+      "status": "PASS",
       "noticeRequired": true,
-      "noticePackage": "tessdata_fast"
+      "noticePackage": "tessdata_fast",
+      "noticeFile": "licenses/tessdata_fast_LICENSE.txt",
+      "noticeSource": "Pinned tessdata_fast LICENSE at commit 87416418657359cb625c412a48b6e1d6d41c29bd"
     }
   ],
   "externalRuntimeComponents": [

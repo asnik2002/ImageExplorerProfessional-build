@@ -22,7 +22,7 @@ Tesseract optional curl/libarchive features are disabled in the manifest. Lepton
 - Qt 6.12.1 Core/Gui/Widgets/Concurrent/Test and deployed plugins: license mode is not recorded in the build provenance. Applicable LGPL/GPL/commercial terms and the matching Qt third-party notices must be verified and included.
 - MSVC 2022 compiler runtime is deployed through windeployqt --compiler-runtime. The exact redistributable provenance and Microsoft redistribution evidence must be retained.
 - dxcompiler.dll and dxil.dll are present in the package, but the current build record does not identify the exact source/version/license. Do not treat their redistribution as approved until this is resolved.
-- Tesseract language data uses a pinned tessdata_fast commit; Apache-2.0 attribution/license text must accompany it.
+- Tesseract language data uses pinned tessdata_fast commit 87416418657359cb625c412a48b6e1d6d41c29bd; its Apache-2.0 license text is bundled as licenses/tessdata_fast_LICENSE.txt.
 
 ## Project license
 

@@ -33,6 +33,7 @@ def evaluate_release_gate(
     manual_evidence: dict[str, Any],
     source_commit: str | None = None,
     source_branch: str | None = None,
+    package_root: str | Path | None = None,
 ) -> dict[str, Any]:
     blockers: list[str] = []
     source_path = Path(source_manifest_path)
@@ -58,10 +59,15 @@ def evaluate_release_gate(
     if automated != "PASS":
         blockers.append("Automated Windows build/test evidence is not PASS.")
 
-    audit_items = license_audit.get("runtimeDependencies", [])
+    audit_items = list(license_audit.get("runtimeDependencies", [])) + list(license_audit.get("externalRuntimeComponents", []))
+    package_root_path = Path(package_root) if package_root else None
     for item in audit_items:
         if str(item.get("status", "PENDING")).upper() != "PASS":
             blockers.append(f"Dependency license is not cleared: {item.get('name', 'unknown')} ({item.get('status', 'PENDING')}).")
+        notice_file = item.get("noticeFile")
+        if item.get("noticeRequired") and notice_file:
+            if package_root_path is None or not (package_root_path / str(notice_file)).is_file():
+                blockers.append(f"Required license notice file is missing from package: {item.get('name', 'unknown')} ({notice_file}).")
     project_license = license_audit.get("projectLicense", {})
     if str(project_license.get("status", "UNDECLARED")).upper() != "PASS":
         blockers.append("Project license is not declared/approved.")
@@ -154,6 +160,7 @@ def main() -> int:
     parser.add_argument("--manual-evidence", required=True)
     parser.add_argument("--source-commit")
     parser.add_argument("--source-branch")
+    parser.add_argument("--package-root", required=True)
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
     try:
@@ -166,6 +173,7 @@ def main() -> int:
             read_json(args.manual_evidence),
             args.source_commit,
             args.source_branch,
+            args.package_root,
         )
         output = Path(args.output)
         output.parent.mkdir(parents=True, exist_ok=True)

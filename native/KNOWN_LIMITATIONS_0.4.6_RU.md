@@ -1,12 +1,31 @@
 # Image Explorer Professional 0.4.6 — известные ограничения
 
-**Текущая контрольная сборка:** Run #214 PASS, commit 1708c792bc7e470dc34ad3a20c2c272f8c9ec88b; Windows x64 / MSVC 2022 / Qt 6.12.1 / C++20 Release.  
-**Артефакт:** `IEP-0.4.6-cpp20-native-candidate`; EXE 7 186 432 байта; SHA-256 `9ad423539c7ddeae3af074eb059ca05eea766fc914958e84f5adfe0e4a19ae71`.  
-**Тесты:** 37 core + 7 UI + 3 CTest; 0 failed, 0 skipped. Startup median 151.26 ms / observed P95 164.00 ms (warm OS cache); 100k catalogue insert 6.742 s, 100 pages query 102 ms. UI empty-workspace comparison: 91.77% exact pixels, SSIM 0.93989; this is not a full-screen-by-screen parity claim.  
-**Последние функциональные изменения:** отмена OCR с остановкой Tesseract без сохранения неполного результата; слайд-шоу с паузой, интервалом 1–60 секунд и циклической навигацией. Оба изменения прошли Release CI.  
-**CI #213:** компиляция остановилась из-за отсутствующего include `QToolButton`; исправлено в commit 1708c79, после чего полный Run #214 завершился PASS.  
-**Эталон:** Python/PySide6 0.4.5  
-**Язык:** C++20 / Qt 6 Widgets
+**Текущая контрольная сборка:** Actions #259 PASS, exact source commit 2c684cb6d1669c71db7710b93c2166d5c3b01f0a; Windows x64 / MSVC 2022 / Qt 6.12.1 / C++20 Release.  
+**Final artifact:** 107 007 505 bytes; SHA-256 632755e462dbce3411a8ca5926dcda1dd0eabd9a6b52bed9f9a116aefa8b26d2.  
+**EXE:** 7 333 888 bytes; SHA-256 1d21d8622ea5c566bd039bab4177bf4afef7ab86d59881ba335753dc0d9d22c0.  
+**Тесты:** 50 core + 9 UI + 3 CTest; SafeFileOps 10/10; 0 failed / 0 skipped.  
+**Performance:** startup median 129.05 ms / observed P95 235.81 ms; 100k catalogue insert 4.508 s, 100 pages query 81 ms.  
+**UI comparison:** 92.4922% exact pixels, MAE 5.98486, SSIM 0.962206; UI parity не завершена.  
+**Эталон:** Python/PySide6 0.4.5, branch professional-0.4.5-search-index.  
+**Статус:** UI_COMPARISON_ONLY; не production release.
+
+## Текущие blockers
+
+- Ручная Windows 10 acceptance не приложена.
+- Ручная Windows 11 acceptance не приложена.
+- UI parity не принята: остаются измеримые отличия панелей и отдельных областей.
+- Qt 6.12.1 license mode и соответствующие notices не подтверждены в runtime package.
+- Microsoft VC++ runtime и DXC runtime требуют точной provenance/redistribution evidence.
+- Tesseract traineddata Apache-2.0 notice добавлен; package должен подтвердить его наличие и SHA.
+- В репозитории не объявлена собственная project license.
+- Не все функции Python 0.4.5 перенесены в C++20.
+- WIC, RAW, HEIC/HEIF, AVIF, JPEG XL, PDF/PSD, fuzzing и decoder worker isolation остаются открытыми.
+- Startup P95 измерен на warm OS cache и CI runner; это не обещание времени запуска на пользовательском ПК.
+- Benchmark 100k не заменяет стресс-тестирование реальных каталогов, дисков и памяти.
+
+## Исторические сведения
+
+Все сведения ниже относятся к более ранним commit/run и не заменяют checkpoint #259.
 
 ## Что исторически проходило автоматические проверки
 
@@ -212,3 +231,12 @@ The next candidate expands tests to dynamically round-trip every installed Qt fo
 ## P0-04 read-only codec fixtures — next candidate
 
 CI #255 verified 17 read/write Qt codecs by round-trip and rejected malformed payloads for all 21 installed reader formats. Positive GIF and SVG fixtures also passed. The next candidate adds positive fixtures for the remaining read-only TGA and SVGZ codecs. Full P0-04 remains open for WIC, RAW, HEIC/HEIF, AVIF, JPEG XL, PDF/PSD, fuzzing, decoder worker-process isolation and memory/RSS stress.
+
+
+## Проверка CI #259
+
+На точном commit 2c684cb6d1669c71db7710b93c2166d5c3b01f0a подтверждены 50 native tests, 9 UI tests, SafeFileOps 10/10, CTest 3/3, EXE/OCR smoke, shutdown, close-during-indexing и 100k catalogue benchmark. UI comparison остаётся частичным: exact pixels 92.4922%, MAE 5.98486, SSIM 0.962206. Автоматический PASS не заменяет ручную Windows 10/11 acceptance и UI parity review.
+
+## Release blockers
+
+До production release обязательны: ручная Windows 10 и Windows 11 acceptance, UI parity sign-off, полный vcpkg/Qt/Microsoft/DXC license audit, project license decision и explicit release approval. Пока любое из этих условий не PASS, productionReleaseEligible=false.

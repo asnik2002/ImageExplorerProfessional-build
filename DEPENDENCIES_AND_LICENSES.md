@@ -30,7 +30,7 @@ The workflow collects the actual vcpkg share/<package>/copyright files into the 
 | Qt Core, Gui, Widgets, Concurrent, Test and deployed plugins | Qt 6.12.1 MSVC 2022 x64 | Qt open-source modules may be LGPL/GPL; commercial terms also exist | **BLOCKED** — license mode not recorded; Qt license/third-party notice bundle not verified in package |
 | Microsoft Visual C++ runtime | MSVC 2022; deployed by windeployqt --compiler-runtime | Microsoft Visual Studio redistributable terms | **BLOCKED** — exact redistributable provenance and applicable redistribution evidence must be recorded |
 | DXC runtime (dxcompiler.dll, dxil.dll) | Present in candidate package; exact source/version not recorded | Must be established from the actual binary source and its matching license/notices | **BLOCKED** |
-| Tesseract eng/rus traineddata | Pinned tessdata_fast commit recorded in build manifest | Apache-2.0 | License text/attribution must be present in final package |
+| Tesseract eng/rus traineddata | tessdata_fast commit 87416418657359cb625c412a48b6e1d6d41c29bd | Apache-2.0 | Apache license text bundled; package SHA recorded |
 | Project source | Repository owner | No project LICENSE file is declared | **REVIEW REQUIRED** — do not infer an open-source license |
 
 Qt licensing reference: https://doc.qt.io/qt-6/licensing.html  

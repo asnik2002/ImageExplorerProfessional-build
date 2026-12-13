@@ -65,6 +65,23 @@ class ReleaseGateTests(unittest.TestCase):
             self.assertFalse(report["productionReleaseEligible"])
             self.assertTrue(any("tesseract" in item for item in report["blockers"]))
 
+    def test_external_runtime_component_blocks_release(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source, ui, audit, inventory, evidence = self._fixtures(temp)
+            audit["externalRuntimeComponents"] = [{"name": "Qt", "status": "BLOCKED"}]
+            report = release_gate.evaluate_release_gate("PASS", source, ui, audit, inventory, evidence)
+            self.assertFalse(report["productionReleaseEligible"])
+            self.assertIn("Dependency license is not cleared: Qt (BLOCKED).", report["blockers"])
+
+    def test_required_license_notice_file_is_checked(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source, ui, audit, inventory, evidence = self._fixtures(temp)
+            audit["runtimeDependencies"][0]["noticeRequired"] = True
+            audit["runtimeDependencies"][0]["noticeFile"] = "licenses/test_LICENSE.txt"
+            report = release_gate.evaluate_release_gate("PASS", source, ui, audit, inventory, evidence, package_root=temp)
+            self.assertFalse(report["productionReleaseEligible"])
+            self.assertTrue(any("test_LICENSE.txt" in item for item in report["blockers"]))
+
     def test_missing_source_manifest_prevents_candidate(self):
         with tempfile.TemporaryDirectory() as temp:
             _, ui, audit, inventory, evidence = self._fixtures(temp)

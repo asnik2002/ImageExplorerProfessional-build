@@ -89,3 +89,20 @@
 ### Надёжность GIF-экспорта
 
 GIF кодируется в ограниченный буфер памяти (максимум 256 МиБ), после чего создаётся конечный файл через атомарную операцию SafeFileOps. Промежуточный временный файл не открывается повторно, поэтому устранён конфликт блокировки Windows. При ошибке декодирования следующей фотографии или отмене незавершённая анимация не появляется в каталоге. Существующий файл не перезаписывается.
+
+
+## 13.12.2026 — provenance и Release Gate
+
+В финальном candidate package добавляются:
+
+- source-provenance/SOURCE_MANIFEST.json — SHA-256 каждого Git-tracked source/config/test/reference file, Git blob SHA, размер и проверка внутренних manifests исторических ZIP.
+- source-provenance/SHA256SUMS.txt — SHA-256 source manifest и всех tracked files.
+- vcpkg-license-inventory.json и licenses/vcpkg/ — найденные copyright/license notices runtime dependencies.
+- licenses/tessdata_fast_LICENSE.txt — Apache-2.0 license для pinned tessdata_fast.
+- VENDOR_BINARY_INVENTORY.json — version metadata и SHA-256 всех EXE/DLL в candidate package.
+- DEPENDENCIES_AND_LICENSES.md и license-audit.json — полная карта зависимостей и незакрытые лицензионные вопросы.
+- RELEASE_GATE.json — единый статус automated evidence, Windows 10/11 manual acceptance, UI parity, license compliance и explicit approval.
+
+На CI #259 UI comparison показал 92.4922% exact pixels, MAE 5.98486 и SSIM 0.962206. Эти метрики записываются, но сами по себе не закрывают UI parity.
+
+До появления PASS для ручной Windows 10/11 acceptance, UI parity и всех лицензий статус остаётся UI_COMPARISON_ONLY, а productionReleaseEligible — false.
