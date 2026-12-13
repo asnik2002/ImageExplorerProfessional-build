@@ -62,17 +62,19 @@ int main(int argc, char* argv[]) {
     if (uiSnapshot) {
         const QStringList candidates{
             QStringLiteral("C:/Windows/Fonts/segoeui.ttf"),
+            QStringLiteral("C:/Windows/Fonts/seguisym.ttf"),
+            QStringLiteral("C:/Windows/Fonts/segmdl2.ttf"),
+            QStringLiteral("C:/Windows/Fonts/seguiemj.ttf"),
             QStringLiteral("C:/Windows/Fonts/arial.ttf")
         };
         QString registeredFamily;
         for (const QString& fontPath : candidates) {
             if (!QFile::exists(fontPath)) continue;
             const int fontId = QFontDatabase::addApplicationFont(fontPath);
-            const QStringList families = QFontDatabase::applicationFontFamilies(fontId);
-            if (fontId >= 0 && !families.isEmpty()) {
+            const QStringList families = fontId >= 0
+                ? QFontDatabase::applicationFontFamilies(fontId) : QStringList{};
+            if (registeredFamily.isEmpty() && !families.isEmpty())
                 registeredFamily = families.first();
-                break;
-            }
         }
         if (registeredFamily.isEmpty()) {
             const QString errorPath = qEnvironmentVariable("IEP_SMOKE_ERROR");
@@ -103,10 +105,13 @@ int main(int argc, char* argv[]) {
         std::filesystem::path(QDir(dataDir).filePath(QStringLiteral("iep.sqlite3")).toStdWString());
 
     if (uiSnapshot) {
+        // The comparison screenshot must be independent of stale per-user
+        // library roots, dock layouts, theme and other persisted preferences.
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dataDir);
+        QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, dataDir);
         QSettings snapshotSettings;
-        snapshotSettings.remove(QStringLiteral("window_state"));
-        snapshotSettings.remove(QStringLiteral("window_geometry"));
-        snapshotSettings.remove(QStringLiteral("thumbnail_dock_area"));
+        snapshotSettings.clear();
         snapshotSettings.sync();
     }
 
