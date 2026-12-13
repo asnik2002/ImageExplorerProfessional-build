@@ -19,9 +19,25 @@ on:
       - '.gitignore'
       - '.github/workflows/build-cpp20-windows.yml'
       - '.github/workflows/build-native-windows.yml'
+  pull_request:
+    branches:
+      - cpp20-migration-0.4.6-safeops
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'native/**'
+      - 'README.md'
+      - 'README-NATIVE-BUILD.md'
+      - 'ARCHITECTURE.md'
+      - 'BUILD.md'
+      - 'SECURITY.md'
+      - 'CHANGELOG.md'
+      - 'DEPENDENCIES_AND_LICENSES.md'
+      - '.gitignore'
+      - '.github/workflows/build-cpp20-windows.yml'
+      - '.github/workflows/build-native-windows.yml'
 
 concurrency:
-  group: iep-cpp20-${{ github.ref }}
+  group: iep-cpp20-${{ github.head_ref != '' && format('refs/heads/{0}', github.head_ref) || github.ref }}
   # Keep only the latest candidate verification run for this branch.
   cancel-in-progress: true
 
@@ -827,9 +843,10 @@ jobs:
           }
           $safeOpsGateReport | ConvertTo-Json -Depth 5 | Set-Content 'dist/native/SAFEFILEOPS_P0_03_GATE.json' -Encoding utf8
 
-          python native/tools/source_manifest.py --root . --output-dir 'dist/native/source-provenance' --source-commit $env:GITHUB_SHA --source-branch $env:GITHUB_REF_NAME
+          $sourceBranch = if ($env:GITHUB_HEAD_REF) { $env:GITHUB_HEAD_REF } else { $env:GITHUB_REF_NAME }
+          python native/tools/source_manifest.py --root . --output-dir 'dist/native/source-provenance' --source-commit $env:GITHUB_SHA --source-branch $sourceBranch
           if ($LASTEXITCODE -ne 0) { throw 'Source manifest generation or historical archive verification failed.' }
-          python native/tools/release_gate.py --automated-ci-status PASS --source-manifest 'dist/native/source-provenance/SOURCE_MANIFEST.json' --ui-metrics 'dist/native/UI_COMPARISON_METRICS.json' --license-audit 'native/license-audit.json' --license-inventory 'dist/native/vcpkg-license-inventory.json' --manual-evidence 'native/RELEASE_EVIDENCE_TEMPLATE.json' --package-root 'dist/native' --source-commit $env:GITHUB_SHA --source-branch $env:GITHUB_REF_NAME --output 'dist/native/RELEASE_GATE.json'
+          python native/tools/release_gate.py --automated-ci-status PASS --source-manifest 'dist/native/source-provenance/SOURCE_MANIFEST.json' --ui-metrics 'dist/native/UI_COMPARISON_METRICS.json' --license-audit 'native/license-audit.json' --license-inventory 'dist/native/vcpkg-license-inventory.json' --manual-evidence 'native/RELEASE_EVIDENCE_TEMPLATE.json' --package-root 'dist/native' --source-commit $env:GITHUB_SHA --source-branch $sourceBranch --output 'dist/native/RELEASE_GATE.json'
           if ($LASTEXITCODE -ne 0) { throw 'Candidate Release Gate could not validate automated evidence/source provenance.' }
           $releaseGate = Get-Content 'dist/native/RELEASE_GATE.json' -Raw | ConvertFrom-Json
 
@@ -860,7 +877,8 @@ jobs:
             compiler = $compilerVersion
             qt = '6.12.1'
             sourceCommit = $env:GITHUB_SHA
-            sourceBranch = $env:GITHUB_REF_NAME
+            sourceBranch = $sourceBranch
+            sourceHeadCommit = '${{ github.event.pull_request.head.sha || github.sha }}'
             status = $releaseGate.status
             releaseGateStatus = $releaseGate.releaseGateStatus
             productionReleaseEligible = [bool]$releaseGate.productionReleaseEligible
@@ -926,6 +944,8 @@ jobs:
             vcpkgBaseline = 'dc0f219e397cea305777b0f86782fbcdb7ac8850'
             triplet = 'x64-windows-static-md'
             sourceCommit = '${{ github.sha }}'
+            sourceBranch = '${{ github.head_ref || github.ref_name }}'
+            sourceHeadCommit = '${{ github.event.pull_request.head.sha || github.sha }}'
             nativeTests = 'PASS'
             nativeTestPassedCount = $qtPassed
             nativeTestSkippedCount = $qtSkipped
