@@ -22,8 +22,8 @@ on:
 
 concurrency:
   group: iep-cpp20-${{ github.ref }}
-  # Finish the active verification run; newer commits replace only the pending run.
-  cancel-in-progress: false
+  # Keep only the latest candidate verification run for this branch.
+  cancel-in-progress: true
 
 permissions:
   contents: read
