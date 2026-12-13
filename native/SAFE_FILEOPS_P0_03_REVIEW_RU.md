@@ -89,7 +89,9 @@ Run: https://github.com/asnik2002/ImageExplorerProfessional-build/actions/runs/4
 
 ## Integration into the active migration line
 
-The candidate branch has since diverged from the active `cpp20-migration-0.4.6` line (10 commits ahead and 19 behind). It is intentionally not merged wholesale: the verified SafeFileOps implementation, tests, MainWindow changes and P0-03 release gate are being ported onto the current migration line so that the newer UI, shutdown, OCR and catalogue work is preserved. The integrated branch must pass a fresh full Windows CI run before P0-03 is marked complete for the release candidate.
+The SafeFileOps implementation is now present in the active `cpp20-migration-0.4.6` branch. At base commit `c47a981da405846099dac3bf8bb039f586d1f9ca`, the contents of `native/src/core/SafeFileOps.cpp`, `native/include/iep/core/SafeFileOps.h`, and the album-move integration in `native/src/app/MainWindow.cpp` are byte-identical to the candidate version that passed CI #241. The active line also contains the P0-03 workflow gate and the ten required regression tests.
+
+The candidate branch was synchronized by a two-parent merge with the current main-line head, preserving the 21 intervening UI/GIF/documentation commits. Its graph is now 11 commits ahead and 0 behind the active migration branch. CI #241 proves the P0-03 implementation on its candidate SHA; CI #253 confirms all ten SafeFileOps test cases still report PASS on the newer main line, but the overall core suite has one unrelated GIF file-lock failure. The separate P0-03 gate was consequently skipped in #253. The current candidate fixes the GIF failure and must pass a new full Windows run before the combined candidate can be handed over.
 
 
 ## Follow-up regression found on the integrated main line — CI #253
