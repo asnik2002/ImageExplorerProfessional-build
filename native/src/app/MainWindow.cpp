@@ -19,7 +19,7 @@
 #include <QProgressDialog>
 #include <QScrollArea>
 #include <QScrollBar>
-#include <QSignalBlocker>
+#include <QScopedValueRollback>
 #include <QSlider>
 #include <QPainter>
 #include <QColor>
@@ -896,6 +896,46 @@ void MainWindow::rehashCatalogue() {
     }));
 }
 
+void MainWindow::showCachedVisualGroups() {
+    if (closing_ || scanWatcher_.isRunning() || similarityWatcher_.isRunning() || ocrWatcher_.isRunning()) return;
+    // Never silently report a truncated catalogue as a global grouping.
+    constexpr int maximum = 1000;
+    const auto assets = database_->listAssetsAfterIdForHashing(0, maximum + 1);
+    if (!database_->lastError().empty() || assets.size() > maximum) {
+        QMessageBox::information(this, tr("Группы похожих изображений"),
+            tr("Отчёт пока поддерживает каталоги до 1000 записей. Большой каталог не был обработан."));
+        return;
+    }
+    const int threshold = albumSimilaritySpin_ ? albumSimilaritySpin_->value() : 88;
+    const auto groups = iep::core::ImageSimilarity::cachedVisualGroups(assets, threshold);
+    QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("IEPCachedVisualGroupsDialog"));
+    dialog.setWindowTitle(tr("Визуальные группы — кэш каталога"));
+    dialog.resize(950, 650);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* hint = new QLabel(tr("Порог %1%. Связные группы: не каждая пара внутри группы обязана "
+        "достигать порога. Используются только сохранённые pHash/dHash; файлы не перепроверяются и не удаляются. "
+        "Записей без корректных визуальных хэшей: %2.").arg(threshold).arg(groups.skipped), &dialog);
+    hint->setWordWrap(true);
+    layout->addWidget(hint);
+    auto* tree = new QTreeWidget(&dialog);
+    tree->setHeaderLabels({tr("Группа / файл"), tr("Путь")});
+    int ordinal = 0;
+    for (const auto& group : groups.members) {
+        auto* parent = new QTreeWidgetItem(tree, {tr("Группа %1 (%2)").arg(++ordinal).arg(group.size()), QString()});
+        for (const auto index : group) {
+            const auto& asset = assets[index];
+            new QTreeWidgetItem(parent, {QString::fromUtf8(asset.nameUtf8.data(), static_cast<qsizetype>(asset.nameUtf8.size())),
+                QString::fromUtf8(asset.pathUtf8.data(), static_cast<qsizetype>(asset.pathUtf8.size()))});
+        }
+    }
+    layout->addWidget(tree, 1);
+    auto* close = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    connect(close, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(close);
+    dialog.exec();
+}
+
 void MainWindow::showCachedDuplicateGroups() {
     if (scanWatcher_.isRunning() || similarityWatcher_.isRunning()) return;
     const auto groups = database_->cachedDuplicateGroups(200);
@@ -1381,20 +1421,22 @@ void MainWindow::applySimilaritySearchResult(const SimilarityTaskResult& result)
 
 namespace {
 // Proportional scroll synchronization also works when panes differ in size.
-// Blocking peer signals avoids recursive rounding and feedback loops.
+// Guard the synchronization callback, not scrollbar signals: QScrollArea
+// must still receive valueChanged to move the actual viewport.
 void linkCompareScrollbars(const std::vector<QScrollArea*>& panes, QCheckBox* enabled, QObject* context) {
+    const auto updating = std::make_shared<bool>(false);
     for (auto* source : panes) {
         for (const bool horizontal : {true, false}) {
             auto* bar = horizontal ? source->horizontalScrollBar() : source->verticalScrollBar();
             QObject::connect(bar, &QScrollBar::valueChanged, context,
-                [panes, source, bar, horizontal, enabled](int value) {
-                    if (!enabled->isChecked() || bar->maximum() <= bar->minimum()) return;
+                [panes, source, bar, horizontal, enabled, updating](int value) {
+                    if (*updating || !enabled->isChecked() || bar->maximum() <= bar->minimum()) return;
+                    const QScopedValueRollback<bool> guard(*updating, true);
                     const double fraction = static_cast<double>(value - bar->minimum()) /
                         (bar->maximum() - bar->minimum());
                     for (auto* peer : panes) {
                         if (peer == source) continue;
                         auto* target = horizontal ? peer->horizontalScrollBar() : peer->verticalScrollBar();
-                        const QSignalBlocker blocker(target);
                         target->setValue(target->minimum() + static_cast<int>(std::lround(
                             fraction * (target->maximum() - target->minimum()))));
                     }

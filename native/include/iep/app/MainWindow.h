@@ -117,6 +117,7 @@ private:
     void recognizeSelected();
     void recognizeBatch();
     void showCachedDuplicateGroups();
+    void showCachedVisualGroups();
     void showIsolatedWicPreview(bool useQt = false);
     void rehashCatalogue();
     void recoverQuarantineReserve();

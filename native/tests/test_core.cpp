@@ -218,6 +218,7 @@ private slots:
     void databaseCreatesAndPersistsAssets();
     void imageMetadataReaderExtractsExifIptcXmp();
     void imageSimilarityHashesExactAndVisualCopies();
+    void cachedVisualGroupsAreTransitiveAndSkipInvalidHashes();
     void databaseHashCacheInvalidatesOnMtimeChange();
     void databaseAssetLocationUpdatePreservesMetadataAndSearchIndexes();
     void databaseOpenFailureClosesConnectionAndCanRetry();
@@ -1040,6 +1041,22 @@ void NativeCoreTests::imageMetadataReaderExtractsExifIptcXmp() {
 #else
     QSKIP("WIC metadata reader is available on Windows only.");
 #endif
+}
+
+void NativeCoreTests::cachedVisualGroupsAreTransitiveAndSkipInvalidHashes() {
+    std::vector<AssetRecord> assets(5);
+    assets[0].phash = assets[0].dhash = "0000000000000000";
+    assets[1].phash = assets[1].dhash = "00000000000000ff";
+    assets[2].phash = assets[2].dhash = "000000000000ffff";
+    assets[3].phash = assets[3].dhash = "ffffffffffffffff";
+    auto groups = ImageSimilarity::cachedVisualGroups(assets, 85);
+    QCOMPARE(groups.skipped, 1);
+    QCOMPARE(groups.members.size(), std::size_t(1));
+    QCOMPARE(groups.members.front().size(), std::size_t(3));
+    QCOMPARE(groups.members.front()[0], std::size_t(0));
+    QCOMPARE(groups.members.front()[2], std::size_t(2));
+    QVERIFY(ImageSimilarity::cachedVisualGroups(assets, 100).members.empty());
+    QVERIFY(ImageSimilarity::cachedVisualGroups(std::vector<AssetRecord>(1001), 85).members.empty());
 }
 
 void NativeCoreTests::imageSimilarityHashesExactAndVisualCopies() {

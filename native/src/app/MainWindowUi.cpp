@@ -1083,6 +1083,8 @@ void MainWindow::buildMenus() {
         [this]() { recognizeBatch(); })->setObjectName(QStringLiteral("IEPBatchOcrAction"));
     addMenuAction(toolsMenu_, tr("Группы точных дубликатов (кэш)…"), this,
         [this]() { showCachedDuplicateGroups(); })->setObjectName(QStringLiteral("IEPCachedDuplicateGroups"));
+    addMenuAction(toolsMenu_, tr("Группы похожих изображений (кэш)…"), this,
+        [this]() { showCachedVisualGroups(); })->setObjectName(QStringLiteral("IEPCachedVisualGroups"));
     addMenuAction(toolsMenu_, tr("Голосовое управление…"), this,
         [this]() { showPlaceholderDialog(tr("Голосовое управление"), tr("Настройка локального голосового управления.")); });
     addMenuAction(toolsMenu_, tr("Уменьшить размер файла…"), this,
