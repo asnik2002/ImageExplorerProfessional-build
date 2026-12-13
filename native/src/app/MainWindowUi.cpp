@@ -333,7 +333,7 @@ void MainWindow::buildUi() {
     mainSplitter_->addWidget(previewPanel_);
     // Preserve the library pane width while the preview absorbs window resizing.
     // The reference 0.4.5 screenshot is 12 px wider than the first native candidate.
-    mainSplitter_->setStretchFactor(0, 0);
+    mainSplitter_->setStretchFactor(0, 1);
     mainSplitter_->setStretchFactor(1, 1);
     mainSplitter_->setSizes({desiredLibraryWidth, std::max(1, width() - desiredLibraryWidth)});
     mainSplitter_->setHandleWidth(7);
