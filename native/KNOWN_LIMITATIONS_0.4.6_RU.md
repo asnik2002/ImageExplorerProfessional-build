@@ -182,3 +182,8 @@ The toolbar exposes separate exact-only (SHA-256) and visual-only (pHash/dHash) 
 ## Дополнительное исправление кандидата после CI #221
 
 Обнаруженная ошибка компиляции MSVC в тесте Q_OS_WIN устранена в следующем кандидатном коммите. Кроме того, рабочие буферы SafeFileOps уменьшены до 64 KiB для снижения риска переполнения стандартного стека потока Windows. Fault injection теперь выполняется только на Windows, где реализованы соответствующие тестовые точки. Это исправления в кандидатной ветке; до успешного полного CI они не считаются принятыми.
+
+
+## CI gate for SafeFileOps P0-03
+
+The latest candidate workflow includes a dedicated Windows acceptance step requiring all ten SafeFileOps file-operation tests to report PASS. It writes SAFEFILEOPS_P0_03_GATE.json and records the result in acceptance_latest.json and BUILD_MANIFEST.json. The gate is not considered passed until a complete CI run for the exact current commit uploads those reports and artifacts.

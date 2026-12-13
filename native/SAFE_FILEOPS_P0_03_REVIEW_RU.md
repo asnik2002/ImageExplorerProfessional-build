@@ -56,3 +56,8 @@ Status remains **IMPLEMENTED IN CANDIDATE / CI PENDING**. Run #221 only reached 
 ## Synchronization with the latest 0.4.6 feature base
 
 The candidate is now based on the current migration branch head 3995aa7ae96bf570b928d30a132c3f97de300515. The merge preserves the intervening project-editing, undo/redo, TIFF page navigation, multi-page OCR and sheet-indexing changes, including their CMake entries, fixtures, and core/UI tests. SafeOps-specific tests and the handle-based MainWindow move call were reapplied to the latest versions of test_core.cpp and MainWindow.cpp rather than replacing those files wholesale.
+
+
+## Explicit CI acceptance gate
+
+The Windows workflow now has a dedicated Release Gate — SafeFileOps P0-03 step. It requires PASS lines for all ten file-operation regression tests, including source locking, deterministic fault injection, destination tampering, source replacement, and successful verified move. The acceptance report and build manifest record safeFileOpsP003=PASS, the required test names, and a separate SAFEFILEOPS_P0_03_GATE.json. A missing test, skipped test, or failure blocks packaging and artifact upload. This gate is a technical candidate gate only; the package remains UI_COMPARISON_ONLY and is not a production release.
