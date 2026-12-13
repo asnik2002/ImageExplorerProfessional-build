@@ -31,6 +31,13 @@ bool hasPlausibleTgaHeader(const QString& fileName) {
     const QByteArray header = file.read(18);
     if (header.size() != 18) return false;
 
+    // Qt's bundled TGA handler accepts TrueVision TGA 2.0 files and requires
+    // the 26-byte footer signature. Do not force this plugin for a legacy or
+    // truncated file that only happens to have a TGA-like header.
+    const qint64 fileSize = file.size();
+    if (fileSize < 18 + 26 || !file.seek(fileSize - 18)) return false;
+    if (file.read(18) != QByteArray("TRUEVISION-XFILE.\\0", 18)) return false;
+
     const auto byte = [&header](qsizetype index) -> std::uint32_t {
         return static_cast<unsigned char>(header.at(index));
     };
@@ -76,7 +83,8 @@ bool hasPlausibleTgaHeader(const QString& fileName) {
     const qint64 minimumPixelData =
         imageType >= 9u ? 1 + pixelBytes :
         static_cast<qint64>(width) * static_cast<qint64>(height) * pixelBytes;
-    return file.size() >= dataOffset + minimumPixelData;
+    const qint64 footerStart = fileSize - 26;
+    return dataOffset + minimumPixelData <= footerStart;
 }
 
 void configureImageReader(QImageReader& reader, const QString& fileName) {

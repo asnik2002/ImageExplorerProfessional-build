@@ -606,7 +606,8 @@ void NativeCoreTests::decoderReadsReadOnlyTgaAndSvgzFixtures() {
     QTemporaryDir temporary;
     QVERIFY(temporary.isValid());
 
-    // Minimal uncompressed 2x2 true-colour TGA: 18-byte header + four BGR pixels.
+    // Minimal uncompressed 2x2 true-colour TrueVision TGA 2.0:
+    // 18-byte header + four BGR pixels + the mandatory 26-byte footer.
     QByteArray tgaHeader(18, char(0));
     tgaHeader[2] = char(2);      // Uncompressed true-colour image.
     tgaHeader[12] = char(2);     // Width = 2.
@@ -620,10 +621,14 @@ void NativeCoreTests::decoderReadsReadOnlyTgaAndSvgzFixtures() {
     };
     for (const unsigned char value : pixels)
         tgaPixels.append(static_cast<char>(value));
+    QByteArray tgaFooter(8, char(0)); // No extension area or developer directory.
+    tgaFooter.append(QByteArrayLiteral("TRUEVISION-XFILE."));
+    tgaFooter.append(char(0));
+    const QByteArray tgaBytes = tgaHeader + tgaPixels + tgaFooter;
     const QString tgaPath = temporary.filePath(QStringLiteral("read-only.tga"));
     QFile tgaFile(tgaPath);
     QVERIFY(tgaFile.open(QIODevice::WriteOnly));
-    QCOMPARE(tgaFile.write(tgaHeader + tgaPixels), qint64(tgaHeader.size() + tgaPixels.size()));
+    QCOMPARE(tgaFile.write(tgaBytes), qint64(tgaBytes.size()));
     tgaFile.close();
 
     const auto tgaInfo = ImageDecoder::probe(std::filesystem::path(tgaPath.toStdWString()));
