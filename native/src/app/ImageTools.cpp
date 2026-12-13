@@ -507,9 +507,10 @@ void MainWindow::createAnimatedGif() {
     });
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     if (!dialog.exec()) return;
-    QFileDialog picker(this, tr("Новый анимированный GIF"), QString(), tr("GIF (*.gif)"));
+    QFileDialog picker(this, tr("Новый анимированный GIF"), QFileInfo(photos->item(0)->data(Qt::UserRole).toString()).absolutePath(), tr("GIF (*.gif)"));
     picker.setAcceptMode(QFileDialog::AcceptSave);
     picker.setDefaultSuffix(QStringLiteral("gif"));
+    picker.selectFile(QStringLiteral("animation.gif"));
     picker.setOption(QFileDialog::DontConfirmOverwrite);
     if (!picker.exec() || picker.selectedFiles().isEmpty()) return;
     const QString output = picker.selectedFiles().first();

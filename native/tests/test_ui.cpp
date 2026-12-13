@@ -668,6 +668,15 @@ private slots:
         const QString animation = temporary.filePath(QStringLiteral("Сравнение.gif"));
         const bool savedDialogPolicy = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
         QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+        QTimer gifTimeout;
+        gifTimeout.setInterval(10000);
+        connect(&gifTimeout, &QTimer::timeout, &window, [&] {
+            if (auto* modal = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+                qWarning() << "GIF test modal timeout" << modal->windowTitle();
+                modal->reject();
+            }
+        });
+        gifTimeout.start();
         QTimer gifResponder;
         connect(&gifResponder, &QTimer::timeout, &window, [&] {
             auto* modal = qobject_cast<QDialog*>(QApplication::activeModalWidget());
@@ -675,6 +684,8 @@ private slots:
             if (auto* picker = qobject_cast<QFileDialog*>(modal)) {
                 gifResponder.stop();
                 picker->selectFile(animation);
+                if (auto* name = picker->findChild<QLineEdit*>(QStringLiteral("fileNameEdit")))
+                    name->setText(animation);
                 QMetaObject::invokeMethod(picker, "accept", Qt::QueuedConnection);
             } else if (auto* buttons = modal->findChild<QDialogButtonBox*>()) {
                 if (auto* save = buttons->button(QDialogButtonBox::Save)) save->click();
@@ -682,6 +693,7 @@ private slots:
         });
         gifResponder.start(30);
         gifAction->trigger();
+        gifTimeout.stop();
         gifResponder.stop();
         QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, savedDialogPolicy);
         QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(animation), 15000);
