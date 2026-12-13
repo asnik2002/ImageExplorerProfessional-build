@@ -290,3 +290,6 @@
 - Existing oversized PNG headers, allocation guard, truncated PNG and multi-page TIFF tests remain mandatory.
 - This is an incremental P0-04 test-hardening slice, not full closure: WIC adapters, dedicated positive fixtures for read-only codecs, RAW/HEIC/AVIF/JXL/PDF, fuzzing and decoder process isolation remain open.
 - Windows CI for the exact candidate SHA is required before marking this slice verified.
+
+
+- Следующий P0-04 candidate: добавлены положительные fixtures для двух read-only Qt codecs — минимальный uncompressed TGA и gzip-wrapped SVGZ. Это закрывает fixture coverage для текущих read-only GIF/SVG/SVGZ/TGA после проверки нового Windows CI.

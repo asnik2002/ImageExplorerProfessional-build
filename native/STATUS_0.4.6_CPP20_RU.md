@@ -376,3 +376,20 @@ CI #254 on candidate `36d487db32c10606fde654753fd256e9e86f9394` completed succes
 P0-03 is verified on this candidate and ready for manual acceptance. The package remains UI_COMPARISON_ONLY and is not a production release.
 
 Next candidate slice: P0-04 expands decoder regression coverage to every installed read/write codec, malformed payloads for every installed reader, content-vs-extension detection, SVG and GIF positive fixtures. WIC, RAW/HEIC/AVIF/JXL/PDF and process isolation remain separate open work.
+
+
+## CI #255 — P0-04 decoder matrix slice
+
+Windows CI #255 on `940f42d0359dd2477c676ee0d9b0fe830ddf08cf` completed successfully:
+- Core QtTest 49/49, UI QtTest 9/9, CTest 3/3; no failed or skipped tests.
+- 17 installed read/write Qt codecs round-tripped successfully.
+- All 21 installed reader formats rejected malformed payloads in both probe and preview paths.
+- PNG bytes with a .jpg extension were detected as PNG; SVG and GIF positive fixtures passed.
+- SafeFileOps P0-03 gate: 10/10 PASS.
+- EXE/OCR smoke, shutdown, close-during-indexing, startup and 100k catalogue checks: PASS.
+- UI parity: 92.4922% exact pixels, SSIM 0.962206.
+- EXE SHA-256: `ccc94e6116248cf9e7ccb95aa9e1c8b7143a83f076134ba9551c934ed184f778`.
+- Package ZIP SHA-256: `6eab4383a2819db4ee361b17fdaff997ca1eff535d6c6154cdf119ba13d94a28`.
+- Run: https://github.com/asnik2002/ImageExplorerProfessional-build/actions/runs/49083733911
+
+The next candidate adds positive TGA and SVGZ fixtures; WIC/RAW/HEIC/AVIF/JPEG XL/PDF and decoder isolation remain open.

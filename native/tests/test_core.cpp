@@ -76,6 +76,32 @@ std::uint32_t pngCrc32(const QByteArray& data) {
     return crc ^ 0xffffffffu;
 }
 
+QByteArray makeGzipStoredBlock(const QByteArray& payload) {
+    if (payload.isEmpty() || payload.size() > 65535) return {};
+    QByteArray gzip;
+    const unsigned char header[] = {0x1f, 0x8b, 0x08, 0x00, 0x00,
+                                    0x00, 0x00, 0x00, 0x00, 0xff};
+    for (const unsigned char value : header) gzip.append(static_cast<char>(value));
+
+    // One final DEFLATE stored block (BFINAL=1, BTYPE=00, byte aligned).
+    gzip.append(char(0x01));
+    const auto length = static_cast<std::uint16_t>(payload.size());
+    const auto inverseLength = static_cast<std::uint16_t>(~length);
+    gzip.append(static_cast<char>(length & 0xffu));
+    gzip.append(static_cast<char>((length >> 8u) & 0xffu));
+    gzip.append(static_cast<char>(inverseLength & 0xffu));
+    gzip.append(static_cast<char>((inverseLength >> 8u) & 0xffu));
+    gzip.append(payload);
+
+    const std::uint32_t crc = pngCrc32(payload);
+    for (int shift = 0; shift < 32; shift += 8)
+        gzip.append(static_cast<char>((crc >> shift) & 0xffu));
+    const auto size = static_cast<std::uint32_t>(payload.size());
+    for (int shift = 0; shift < 32; shift += 8)
+        gzip.append(static_cast<char>((size >> shift) & 0xffu));
+    return gzip;
+}
+
 bool writePngHeaderWithDimensions(const QString& path, std::uint32_t width,
                                   std::uint32_t height) {
     QImage seed(1, 1, QImage::Format_RGBA8888);
@@ -179,6 +205,7 @@ private slots:
     void decoderRoundTripsEveryInstalledReadWriteCodec();
     void decoderRejectsMalformedPayloadForEveryInstalledFormat();
     void decoderDetectsContentWithMismatchedExtensionAndSvg();
+    void decoderReadsReadOnlyTgaAndSvgzFixtures();
     void decoderRejectsOversizedImageHeaders();
     void decoderEnforcesQtAllocationLimit();
     void imageCacheKeyTracksFileChanges();
@@ -573,6 +600,66 @@ void NativeCoreTests::decoderDetectsContentWithMismatchedExtensionAndSvg() {
         std::filesystem::path(svgPath.toStdWString()), QSize(48, 48));
     QVERIFY2(svgPreview.ok(), qPrintable(svgPreview.error));
     QCOMPARE(svgPreview.image.size(), QSize(48, 32));
+}
+
+void NativeCoreTests::decoderReadsReadOnlyTgaAndSvgzFixtures() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    // Minimal uncompressed 2x2 true-colour TGA: 18-byte header + four BGR pixels.
+    QByteArray tgaHeader(18, char(0));
+    tgaHeader[2] = char(2);      // Uncompressed true-colour image.
+    tgaHeader[12] = char(2);     // Width = 2.
+    tgaHeader[14] = char(2);     // Height = 2.
+    tgaHeader[16] = char(24);    // 24-bit BGR.
+    tgaHeader[17] = char(0x20);  // Top-left origin.
+    QByteArray tgaPixels;
+    const unsigned char pixels[] = {
+        0, 0, 255,       0, 255, 0,
+        255, 0, 0,       255, 255, 255
+    };
+    for (const unsigned char value : pixels)
+        tgaPixels.append(static_cast<char>(value));
+    const QString tgaPath = temporary.filePath(QStringLiteral("read-only.tga"));
+    QFile tgaFile(tgaPath);
+    QVERIFY(tgaFile.open(QIODevice::WriteOnly));
+    QCOMPARE(tgaFile.write(tgaHeader + tgaPixels), qint64(tgaHeader.size() + tgaPixels.size()));
+    tgaFile.close();
+
+    const auto tgaInfo = ImageDecoder::probe(std::filesystem::path(tgaPath.toStdWString()));
+    QVERIFY2(tgaInfo.ok, qPrintable(tgaInfo.error));
+    QCOMPARE(tgaInfo.format, QStringLiteral("tga"));
+    QCOMPARE(tgaInfo.width, 2);
+    QCOMPARE(tgaInfo.height, 2);
+    const auto tgaPreview = ImageDecoder::decodePreview(
+        std::filesystem::path(tgaPath.toStdWString()), QSize(2, 2));
+    QVERIFY2(tgaPreview.ok(), qPrintable(tgaPreview.error));
+    QCOMPARE(tgaPreview.image.size(), QSize(2, 2));
+    QCOMPARE(tgaPreview.image.pixelColor(0, 0), QColor(Qt::red));
+
+    // SVGZ is a gzip-wrapped SVG. The helper emits a standards-compliant stored DEFLATE block.
+    const QByteArray svgBytes(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"96\" height=\"64\">"
+        "<rect width=\"96\" height=\"64\" fill=\"#2a5b89\"/></svg>");
+    const QByteArray svgzBytes = makeGzipStoredBlock(svgBytes);
+    QVERIFY(!svgzBytes.isEmpty());
+    const QString svgzPath = temporary.filePath(QStringLiteral("vector.svgz"));
+    QFile svgzFile(svgzPath);
+    QVERIFY(svgzFile.open(QIODevice::WriteOnly));
+    QCOMPARE(svgzFile.write(svgzBytes), qint64(svgzBytes.size()));
+    svgzFile.close();
+
+    const auto svgzInfo = ImageDecoder::probe(std::filesystem::path(svgzPath.toStdWString()));
+    QVERIFY2(svgzInfo.ok, qPrintable(svgzInfo.error));
+    QVERIFY2(svgzInfo.format == QStringLiteral("svg") ||
+             svgzInfo.format == QStringLiteral("svgz"),
+             qPrintable(QStringLiteral("Unexpected SVGZ format name: %1").arg(svgzInfo.format)));
+    QCOMPARE(svgzInfo.width, 96);
+    QCOMPARE(svgzInfo.height, 64);
+    const auto svgzPreview = ImageDecoder::decodePreview(
+        std::filesystem::path(svgzPath.toStdWString()), QSize(48, 48));
+    QVERIFY2(svgzPreview.ok(), qPrintable(svgzPreview.error));
+    QCOMPARE(svgzPreview.image.size(), QSize(48, 32));
 }
 
 void NativeCoreTests::decoderRejectsOversizedImageHeaders() {

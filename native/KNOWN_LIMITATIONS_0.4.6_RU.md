@@ -207,3 +207,8 @@ The GIF encoder now writes into a bounded QBuffer (maximum encoded payload 256 M
 ## P0-04 decoder test hardening — candidate
 
 The next candidate expands tests to dynamically round-trip every installed Qt format that supports both reading and writing, reject malformed payloads for every installed reader format, verify magic/content detection when the file extension is wrong, and decode SVG/GIF through the shared ImageDecoder path. This does not yet add WIC, RAW, HEIC/HEIF, AVIF, JPEG XL, PDF or PSD decoders. Dedicated positive fixtures for read-only formats, fuzzing, worker-process isolation and full-file integrity verification remain open.
+
+
+## P0-04 read-only codec fixtures — next candidate
+
+CI #255 verified 17 read/write Qt codecs by round-trip and rejected malformed payloads for all 21 installed reader formats. Positive GIF and SVG fixtures also passed. The next candidate adds positive fixtures for the remaining read-only TGA and SVGZ codecs. Full P0-04 remains open for WIC, RAW, HEIC/HEIF, AVIF, JPEG XL, PDF/PSD, fuzzing, decoder worker-process isolation and memory/RSS stress.

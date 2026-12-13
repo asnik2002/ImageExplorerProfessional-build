@@ -262,3 +262,8 @@ Replaced the compare placeholder with a working two-image comparison dialog. It 
 ## P0-04 review — dynamic codec matrix and malformed payloads
 
 The previous decoder matrix asserted only PNG/JPEG/TIFF/WebP positive fixtures, while the runtime registry could expose additional Qt codecs. The new candidate iterates the runtime read/write capability list and requires every bidirectional codec to round-trip a 16x16 sample. It also tests malformed payload rejection for every installed reader extension, content-based detection when a PNG is named .jpg, and positive SVG/GIF decoding through ImageDecoder. This is still not a complete decoder security boundary: Qt plugin enumeration is not equivalent to WIC coverage, read-only codecs need dedicated positive fixtures, and process isolation/fuzzing remain open.
+
+
+## P0-04 follow-up — positive fixtures for read-only codecs
+
+CI #255 showed 21 runtime formats: 17 read/write codecs passed round-trip, while GIF/SVG/SVGZ/TGA were read-only. All 21 rejected malformed payloads; GIF and SVG positive fixtures passed. The next candidate adds a minimal uncompressed TGA fixture and a standards-compliant gzip-wrapped SVGZ fixture so the currently installed read-only formats all have positive coverage. The gzip test helper emits one stored DEFLATE block and computes the trailer CRC32/ISIZE; it does not add a runtime dependency.
