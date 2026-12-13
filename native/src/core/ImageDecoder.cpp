@@ -36,7 +36,10 @@ bool hasPlausibleTgaHeader(const QString& fileName) {
     // truncated file that only happens to have a TGA-like header.
     const qint64 fileSize = file.size();
     if (fileSize < 18 + 26 || !file.seek(fileSize - 18)) return false;
-    if (file.read(18) != QByteArray("TRUEVISION-XFILE.\\0", 18)) return false;
+    const QByteArray footerSignature = file.read(18);
+    if (footerSignature.size() != 18 ||
+        footerSignature.left(17) != QByteArrayLiteral("TRUEVISION-XFILE.") ||
+        footerSignature.at(17) != char(0)) return false;
 
     const auto byte = [&header](qsizetype index) -> std::uint32_t {
         return static_cast<unsigned char>(header.at(index));
