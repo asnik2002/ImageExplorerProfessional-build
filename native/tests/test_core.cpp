@@ -11,6 +11,7 @@
 #include "iep/core/PreviewCache.h"
 #include "iep/core/OcrEngine.h"
 #include "iep/core/SafeFileOps.h"
+#include "iep/core/QuarantineReserve.h"
 #include "iep/core/SessionJournal.h"
 
 #include <QCoreApplication>
@@ -224,6 +225,7 @@ private slots:
     void recognitionResultsPersistAndSearch();
     void catalogSearchFiltersNameTagsAndOcr();
     void indexedExifAndCachedDuplicateGroups();
+    void quarantineReserveNeverOverwritesOrDeletesOriginal();
     void databaseV3MigrationBuildsCatalogSearchIndexes();
     void migrateRecognitionIndex_data();
     void migrateRecognitionIndex();
@@ -1442,6 +1444,29 @@ void NativeCoreTests::catalogSearchFiltersNameTagsAndOcr() {
     impossibleSizeQuery.hasMaxSize = true;
     QVERIFY(database.searchAssets(impossibleSizeQuery).empty());
     QVERIFY(!database.lastError().empty());
+}
+
+void NativeCoreTests::quarantineReserveNeverOverwritesOrDeletesOriginal() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const auto root = std::filesystem::path(temp.path().toStdWString());
+    const auto original = root / "original.bin";
+    const auto target = root / "restored.bin";
+    QVERIFY(SafeFileOps::writeNewAtomically(original,QByteArrayLiteral("fixture")).ok);
+    const auto staged = QuarantineReserve::stage(original,root);
+    QVERIFY2(staged.ok,staged.error.c_str());
+    QVERIFY(std::filesystem::exists(original));
+    QVERIFY(QuarantineReserve::restore(staged.entry,target).ok);
+    QVERIFY(!QuarantineReserve::restore(staged.entry,target).ok);
+    QVERIFY(std::filesystem::exists(original));
+    const auto tampered = staged.entry / "payload.bin";
+    QFile file(QString::fromStdWString(tampered.wstring()));
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QCOMPARE(file.write("tampered"),qint64(8));
+    file.close();
+    QVERIFY(!QuarantineReserve::restore(staged.entry,root / "invalid.bin").ok);
+    QVERIFY(!std::filesystem::exists(root / "invalid.bin"));
+    QVERIFY(std::filesystem::exists(original));
 }
 
 void NativeCoreTests::indexedExifAndCachedDuplicateGroups() {

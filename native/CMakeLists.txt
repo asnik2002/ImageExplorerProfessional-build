@@ -39,6 +39,7 @@ add_library(iep_core
     src/core/ImageSimilarity.cpp
     src/core/Database.cpp
     src/core/SafeFileOps.cpp
+    src/core/QuarantineReserve.cpp
     src/core/SessionJournal.cpp
     src/core/PreviewAdjustments.cpp
     src/core/PreviewCache.cpp

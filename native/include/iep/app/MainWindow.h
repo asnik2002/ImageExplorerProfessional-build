@@ -115,6 +115,8 @@ private:
     void recognizeBatch();
     void showCachedDuplicateGroups();
     void showIsolatedWicPreview();
+    void stageQuarantineReserve();
+    void restoreQuarantineReserve();
     void toggleSlideshow();
     void advanceSlideshow();
     void stopSlideshow();

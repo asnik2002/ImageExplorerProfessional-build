@@ -1,5 +1,6 @@
 #include "iep/app/MainWindow.h"
 #include "iep/core/SafeFileOps.h"
+#include "iep/core/QuarantineReserve.h"
 #include "iep/core/ImageMetadataReader.h"
 #include "iep/core/ImageSimilarity.h"
 
@@ -648,6 +649,30 @@ void MainWindow::recognizeBatch() {
         task.cancelled = cancel->load();
         return task;
     }));
+}
+
+void MainWindow::stageQuarantineReserve() {
+    if (currentAssetPath_.empty()) { statusBar()->showMessage(tr("Выберите изображение."),5000); return; }
+    const auto source = currentAssetPath_;
+    const auto root = QFileDialog::getExistingDirectory(this, tr("Папка резервных копий карантина"));
+    if (root.isEmpty()) return;
+    if (QMessageBox::question(this,tr("Резерв карантина"),
+        tr("Создать проверенную копию выбранного файла? Оригинал не удаляется и остаётся в каталоге."),
+        QMessageBox::Yes | QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
+    const auto result = iep::core::QuarantineReserve::stage(source,pathFromQString(root));
+    if (result.ok)
+        QMessageBox::information(this,tr("Резерв создан"),
+            tr("Оригинал сохранён. Папка резерва:\n%1").arg(iep::core::ImageDecoder::toQString(result.entry)));
+    else QMessageBox::warning(this,tr("Резерв не завершён"),QString::fromStdString(result.error));
+}
+void MainWindow::restoreQuarantineReserve() {
+    const auto entry = QFileDialog::getExistingDirectory(this,tr("Выберите папку записи резерва"));
+    if (entry.isEmpty()) return;
+    const auto destination = QFileDialog::getSaveFileName(this,tr("Восстановить в новый файл"));
+    if (destination.isEmpty()) return;
+    const auto result = iep::core::QuarantineReserve::restore(pathFromQString(entry),pathFromQString(destination));
+    if (result.ok) QMessageBox::information(this,tr("Восстановление"),tr("Проверенная копия восстановлена. Резерв сохранён."));
+    else QMessageBox::warning(this,tr("Восстановление не завершено"),QString::fromStdString(result.error));
 }
 
 void MainWindow::showIsolatedWicPreview() {
