@@ -35,7 +35,9 @@
 - Зависимости: P0-01, P0-02.
 - Реализация кандидата cpp20-migration-0.4.6-safeops: Windows handle-based open/read/write/delete/rename, File ID + SHA-256, запрет FILE_SHARE_WRITE/FILE_SHARE_DELETE для критических дескрипторов, reparse-point rejection, no-overwrite rename, проверка источника и назначения перед move-delete.
 - Добавлены тестовые fault points: после открытия источника, после создания temp, во время записи, перед commit, перед удалением и перед move-delete.
-- Статус: IMPLEMENTED IN CANDIDATE / CI PENDING. Пакет не закрыт до Windows CI, новых тестов и проверки, что временные файлы не становятся финальными.
+- Исправлена ошибка MSVC в тесте с Q_OS_WIN; fault-injection тест теперь явно ограничен Windows backend. Проверка очистки temp охватывает Windows-префиксы и portable-суффиксы.
+- Буферы потокового чтения и SHA-256 уменьшены с 1 MiB до 64 KiB, чтобы не расходовать весь стандартный стек потока Windows.
+- Статус: IMPLEMENTED IN CANDIDATE / CI PENDING. Пакет не закрыт до нового Windows CI, полного запуска тестов и проверки, что временные файлы не становятся финальными.
 - Приёмка: fault injection на отказ записи/rename/delete и конфликт назначения; исходный SHA-256 и File ID остаются ожидаемыми; частичный temp не становится финальным файлом; источник удаляется только при повторно подтверждённом SHA-256 назначения и исходного File ID.
 
 ### P0-04. Проверка всех декодеров и устойчивость к повреждённым файлам

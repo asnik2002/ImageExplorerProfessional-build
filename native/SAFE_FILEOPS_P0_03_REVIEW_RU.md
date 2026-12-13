@@ -40,3 +40,14 @@ Target: Windows x64 / MSVC 2022 / Qt 6.12.1 / C++20.
 ## Build-definition consistency
 
 IEP_ENABLE_TEST_HOOKS is propagated PUBLIC from iep_core only when IEP_BUILD_TESTS=ON. This keeps the conditional SafeFileOps test declarations identical in the application, core library and test translation units, avoiding an ODR mismatch. Production configurations with tests disabled do not define the macro.
+
+
+## Follow-up review after Windows CI #221
+
+- Fixed the MSVC C2059/C2143/C2660 compilation failure at test_core.cpp:1844. Q_OS_WIN is a presence-only Qt preprocessor macro and must not be used as a C++ boolean expression; the stable File ID assertion now uses #ifdef _WIN32.
+- Guarded deterministic fault-injection execution with both _WIN32 and IEP_ENABLE_TEST_HOOKS. The portable backend does not implement the Windows-only injected fault points and must skip this test rather than falsely fail on non-Windows.
+- Reduced both SafeFileOps streaming/hash stack buffers from 1 MiB to 64 KiB. This avoids consuming the default Windows thread-stack reserve while retaining block-based streaming.
+- Expanded temporary-file cleanup assertions to recognize both Windows prefix names and portable suffix names; added cleanup checks after failed copy/write attempts and confirmed the original destination bytes remain unchanged.
+- Added an explicit QFileInfo include rather than relying on transitive Qt includes.
+
+Status remains **IMPLEMENTED IN CANDIDATE / CI PENDING**. Run #221 only reached successful CMake configuration and failed while compiling test_core.cpp; it did not execute QtTest, CTest, package smoke tests, or acceptance generation. The corrections above are not considered verified until a fresh Windows run for the new HEAD completes every required step.

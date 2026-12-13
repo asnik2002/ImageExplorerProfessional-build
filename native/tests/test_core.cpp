@@ -14,6 +14,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QImage>
 #include <QImageReader>
 #include <QJsonDocument>
@@ -147,8 +148,9 @@ int countSafeFileOpsTemporaryFiles(const QString& directory) {
         QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot);
     return static_cast<int>(std::count_if(entries.begin(), entries.end(),
         [](const QString& name) {
-            return name.startsWith(QStringLiteral(".iep-tmp-")) ||
-                   name.startsWith(QStringLiteral(".iep-write-"));
+            // Windows names start with the marker; portable names append it to the destination.
+            return name.contains(QStringLiteral(".iep-tmp-")) ||
+                   name.contains(QStringLiteral(".iep-write-"));
         }));
 }
 
@@ -1456,6 +1458,7 @@ void NativeCoreTests::verifiedCopyPreservesOriginalAndRejectsOverwrite() {
     QFile destination(destinationPath);
     QVERIFY(destination.open(QIODevice::ReadOnly));
     QCOMPARE(destination.readAll(), original);
+    QCOMPARE(countSafeFileOpsTemporaryFiles(temporary.path()), 0);
 }
 
 void NativeCoreTests::verifiedRemoveDeletesOnlyMatchingSource() {
@@ -1631,6 +1634,10 @@ void NativeCoreTests::atomicWriteCreatesNewFile() {
     const auto overwrite = SafeFileOps::writeNewAtomically(
         std::filesystem::path(path.toStdWString()), QByteArray("changed"));
     QVERIFY(!overwrite.ok);
+    QFile afterAttempt(path);
+    QVERIFY(afterAttempt.open(QIODevice::ReadOnly));
+    QCOMPARE(afterAttempt.readAll(), content);
+    QCOMPARE(countSafeFileOpsTemporaryFiles(temporary.path()), 0);
 }
 
 void NativeCoreTests::atomicWriteConcurrentWritersNeverOverwrite() {
@@ -1695,7 +1702,7 @@ void NativeCoreTests::verifiedCopyLocksSourceAgainstReplacement() {
 }
 
 void NativeCoreTests::safeFileOpsInjectedFailuresDiscardTemporaryFiles() {
-#ifdef IEP_ENABLE_TEST_HOOKS
+#if defined(_WIN32) && defined(IEP_ENABLE_TEST_HOOKS)
     QTemporaryDir temporary;
     QVERIFY(temporary.isValid());
     const QByteArray payload(2 * 1024 * 1024, 'F');
@@ -1778,7 +1785,7 @@ void NativeCoreTests::safeFileOpsInjectedFailuresDiscardTemporaryFiles() {
     QVERIFY(QFileInfo::exists(sourcePath));
     QVERIFY(QFileInfo::exists(copyPath));
 #else
-    QSKIP("Fault injection hooks are enabled for the Windows native test target.");
+    QSKIP("Deterministic SafeFileOps fault injection is exercised by the Windows native test target.");
 #endif
 }
 
@@ -1841,7 +1848,9 @@ void NativeCoreTests::verifiedMoveDeletesOnlyWhenBothHandlesMatch() {
     const auto destination = std::filesystem::path(destinationPath.toStdWString());
     const auto copied = SafeFileOps::copyVerified(source, destination);
     QVERIFY2(copied.ok, copied.message.c_str());
-    QVERIFY(copied.hasStableFileIdentity || !Q_OS_WIN);
+#ifdef _WIN32
+    QVERIFY(copied.hasStableFileIdentity);
+#endif
 
     const auto destinationTime = std::filesystem::last_write_time(destination);
     const auto removed = SafeFileOps::removeSourceAfterVerifiedCopy(

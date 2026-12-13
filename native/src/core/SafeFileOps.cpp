@@ -294,7 +294,8 @@ bool hashHandle(HANDLE handle, QByteArray& digest, std::uintmax_t* bytesRead,
     if (!seekToStart(handle, errorMessage)) return false;
 
     QCryptographicHash hash(QCryptographicHash::Sha256);
-    std::array<char, 1024u * 1024u> buffer{};
+    // Keep the I/O buffer well below the default Windows thread-stack reserve.
+    std::array<char, 64u * 1024u> buffer{};
     std::uintmax_t total = 0;
 
     for (;;) {
@@ -319,7 +320,8 @@ bool copyStreamAndHash(HANDLE source, HANDLE destination, QByteArray& digest,
     if (!seekToStart(source, errorMessage)) return false;
 
     QCryptographicHash hash(QCryptographicHash::Sha256);
-    std::array<char, 1024u * 1024u> buffer{};
+    // Keep the I/O buffer well below the default Windows thread-stack reserve.
+    std::array<char, 64u * 1024u> buffer{};
     bytesCopied = 0;
 
     for (;;) {
