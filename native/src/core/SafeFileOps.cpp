@@ -1,4 +1,7 @@
+#include "iep/core/SafeFileOps.h"
 
+#include <QCryptographicHash>
+#include <QUuid>
 
 #include <algorithm>
 #include <array>
@@ -7,12 +10,19 @@
 #include <cstring>
 #include <cwctype>
 #include <limits>
+#include <system_error>
 #include <utility>
 #include <vector>
 
+#ifdef _WIN32
+#include <windows.h>
 #else
 #include <QFile>
 #include <QSaveFile>
+#endif
+
+namespace iep::core {
+namespace {
 
 #ifdef IEP_ENABLE_TEST_HOOKS
 thread_local SafeFileOpsFaultInjector g_faultInjector = nullptr;
@@ -29,6 +39,7 @@ std::string utf8(const QString& value) {
 }
 #endif
 
+#ifdef _WIN32
 
 std::string windowsError(const char* operation, DWORD code = GetLastError()) {
     return std::string(operation) + " (Windows error " + std::to_string(code) + "): " +
@@ -340,6 +351,7 @@ bool copyStreamAndHash(HANDLE source, HANDLE destination, QByteArray& digest,
             errorMessage = "Injected write failure; temporary copy will be discarded.";
             return false;
         }
+#endif
     }
 
     digest = hash.result();
@@ -463,6 +475,7 @@ bool renameHandleNoReplace(HANDLE fileHandle,
         return false;
     }
     return true;
+}
 
 bool getPathWriteTime(const std::filesystem::path& path,
                       std::filesystem::file_time_type& value,
@@ -850,6 +863,24 @@ QString toQString(const std::filesystem::path& path) {
                              static_cast<qsizetype>(utf8Path.size()));
 }
 
+QByteArray fileHash(const QString& path, bool* ok) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        *ok = false;
+        return {};
+    }
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    while (!file.atEnd()) {
+        const QByteArray chunk = file.read(1024 * 1024);
+        if (chunk.isEmpty() && file.error() != QFileDevice::NoError) {
+            *ok = false;
+            return {};
+        }
+        hash.addData(chunk);
+    }
+    *ok = true;
+    return hash.result();
+}
 
 std::filesystem::path temporaryPath(const std::filesystem::path& destination,
                                     const wchar_t* suffix) {
@@ -857,33 +888,211 @@ std::filesystem::path temporaryPath(const std::filesystem::path& destination,
         QString::fromWCharArray(suffix).toStdString() +
         QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
     return destination.parent_path() / std::filesystem::path(name);
+}
 
+bool isReparsePoint(const std::filesystem::path& path) {
+    std::error_code error;
+    return std::filesystem::is_symlink(std::filesystem::symlink_status(path, error)) || error;
+}
 
+bool containsReparsePoint(const std::filesystem::path& path) {
+    std::filesystem::path current = path.root_path();
+    for (const auto& component : path.relative_path()) {
+        current /= component;
+        if (isReparsePoint(current)) return true;
+    }
+    return false;
+}
 
+bool validParent(const std::filesystem::path& destination) {
+    std::error_code error;
+    const auto parent = destination.parent_path();
+    return !parent.empty() && std::filesystem::exists(parent, error) && !error &&
+           std::filesystem::is_directory(parent, error) && !error &&
+           !containsReparsePoint(parent);
+}
 
+bool validDestinationLeaf(const std::filesystem::path& destination) {
+    const auto leaf = destination.filename();
+    return !leaf.empty() && leaf != std::filesystem::path(".") &&
+           leaf != std::filesystem::path("..");
+}
 
+bool destinationOccupied(const std::filesystem::path& destination, std::error_code& error) {
+    const auto status = std::filesystem::symlink_status(destination, error);
+    if (error == std::errc::no_such_file_or_directory) {
+        error.clear();
+        return false;
+    }
+    if (error) return true;
+    return status.type() != std::filesystem::file_type::not_found;
+}
+
+bool renameNoReplace(const std::filesystem::path& source,
+                     const std::filesystem::path& destination,
+                     std::error_code& error) {
+    std::filesystem::create_hard_link(source, destination, error);
+    if (error) return false;
+    std::error_code removeError;
+    std::filesystem::remove(source, removeError);
+    if (removeError) {
+        std::error_code rollbackError;
+        std::filesystem::remove(destination, rollbackError);
+        error = removeError;
+        return false;
+    }
+    error.clear();
+    return true;
+}
 
 FileOperationResult copyVerifiedPortable(const std::filesystem::path& source,
                                          const std::filesystem::path& destination) {
+    std::error_code error;
+    const auto sourceStatus = std::filesystem::symlink_status(source, error);
+    if (error || std::filesystem::is_symlink(sourceStatus) ||
         containsReparsePoint(source.parent_path()) ||
+        !std::filesystem::is_regular_file(sourceStatus)) {
+        return {false, "Source must be a regular, non-symbolic-link file."};
+    }
+    if (!validDestinationLeaf(destination)) {
+        return {false, "Destination must include a valid file name."};
+    }
+    if (destinationOccupied(destination, error) || error) {
+        return {false, "Destination already exists or cannot be checked; no overwrite was performed."};
+    }
+    if (!validParent(destination)) {
         return {false, "Destination parent directory does not exist or contains a symbolic link."};
+    }
+
+    const auto sourceCanonical = std::filesystem::weakly_canonical(source, error);
+    if (error) return {false, "Cannot canonicalize source path."};
+    const auto destinationParentCanonical = std::filesystem::weakly_canonical(destination.parent_path(), error);
+    if (error) return {false, "Cannot canonicalize destination parent directory."};
+    const auto destinationCanonical = destinationParentCanonical / destination.filename();
+    if (sourceCanonical == destinationCanonical) {
+        return {false, "Source and destination must be different files."};
+    }
+
+    const auto sourceSizeBefore = std::filesystem::file_size(source, error);
+    if (error) return {false, "Cannot read source file size before copying."};
+    const auto sourceMtimeBefore = std::filesystem::last_write_time(source, error);
+    if (error) return {false, "Cannot read source modification time before copying."};
+
+    const auto temporary = temporaryPath(destination, L".iep-tmp-");
+    std::filesystem::copy_file(source, temporary, std::filesystem::copy_options::none, error);
+    if (error) return {false, "Copy to temporary file failed: " + error.message()};
+
+    const auto cleanupTemporary = [&temporary]() {
+        std::error_code cleanupError;
+        std::filesystem::remove(temporary, cleanupError);
+    };
+
+    const auto sourceSizeAfterCopy = std::filesystem::file_size(source, error);
+    if (error || sourceSizeAfterCopy != sourceSizeBefore ||
         std::filesystem::last_write_time(source, error) != sourceMtimeBefore || error) {
+        cleanupTemporary();
+        return {false, "Source changed during copy; destination was not committed."};
+    }
+
+    bool sourceHashOk = false;
+    bool temporaryHashOk = false;
+    const QByteArray sourceHash = fileHash(toQString(source), &sourceHashOk);
+    const QByteArray temporaryHash = fileHash(toQString(temporary), &temporaryHashOk);
+    if (!sourceHashOk || !temporaryHashOk || sourceHash != temporaryHash) {
+        cleanupTemporary();
+        return {false, "SHA-256 verification failed; original file was not modified."};
+    }
+
     (void)std::filesystem::weakly_canonical(destination.parent_path(), error);
+    if (error) {
+        cleanupTemporary();
         return {false, "Cannot verify destination parent directory: " + error.message()};
+    }
+    if (!renameNoReplace(temporary, destination, error)) {
+        const auto commitError = error;
+        std::error_code cleanupError;
+        std::filesystem::remove(temporary, cleanupError);
+        return {false, "Atomic no-overwrite final commit failed: " + commitError.message()};
+    }
+    return {true, "File copied and verified. The source file was left unchanged.",
+            sourceHash, sourceSizeBefore, sourceMtimeBefore};
+}
+
 FileOperationResult removeVerifiedPortable(const std::filesystem::path& source,
                                             const QByteArray& expectedSha256,
                                             std::uintmax_t expectedSize,
                                             std::filesystem::file_time_type expectedLastWriteTime) {
+    if (expectedSha256.size() != 32) return {false, "A valid SHA-256 fingerprint is required before removing a source file."};
     if (!validParent(source)) return {false, "Source parent directory is unavailable or contains a symbolic link."};
+
+    std::error_code error;
+    const auto sourceStatus = std::filesystem::symlink_status(source, error);
+    if (error || std::filesystem::is_symlink(sourceStatus) ||
         !std::filesystem::is_regular_file(sourceStatus))
+        return {false, "Source must still be a regular, non-symbolic-link file."};
+
+    const auto sizeBefore = std::filesystem::file_size(source, error);
+    if (error || sizeBefore != expectedSize)
+        return {false, "Source size changed after the verified copy; original was not removed."};
+    const auto timeBefore = std::filesystem::last_write_time(source, error);
+    if (error || timeBefore != expectedLastWriteTime)
+        return {false, "Source modification time changed after the verified copy; original was not removed."};
+
+    bool hashOk = false;
+    const QByteArray actualHash = fileHash(toQString(source), &hashOk);
+    if (!hashOk || actualHash != expectedSha256)
+        return {false, "Source SHA-256 changed after the verified copy; original was not removed."};
+
+    const auto sizeAfter = std::filesystem::file_size(source, error);
+    const auto timeAfter = std::filesystem::last_write_time(source, error);
     if (error || sizeAfter != expectedSize || timeAfter != expectedLastWriteTime)
         return {false, "Source metadata changed immediately before removal; original was not removed."};
 
+    const bool removed = std::filesystem::remove(source, error);
+    if (error) return {false, "Verified source removal failed: " + error.message()};
+    if (!removed) return {false, "Source file was already absent; verified destination remains intact."};
+    return {true, "Verified source file removed.", expectedSha256, expectedSize, expectedLastWriteTime};
+}
+
 FileOperationResult writeNewAtomicallyPortable(const std::filesystem::path& destination,
                                                const QByteArray& contents) {
+    std::error_code error;
+    if (!validDestinationLeaf(destination)) {
+        return {false, "Destination must include a valid file name."};
+    }
+    if (destinationOccupied(destination, error) || error) {
+        return {false, "Destination already exists or cannot be checked; no overwrite was performed."};
+    }
+    if (!validParent(destination)) {
         return {false, "Destination parent directory does not exist or contains a symbolic link."};
+    }
+
+    const auto temporary = temporaryPath(destination, L".iep-write-");
+    QSaveFile file(toQString(temporary));
+    file.setDirectWriteFallback(false);
+    if (!file.open(QIODevice::WriteOnly)) return {false, utf8(file.errorString())};
+    if (file.write(contents) != contents.size()) {
+        const std::string message = utf8(file.errorString());
+        file.cancelWriting();
+        return {false, message};
+    }
+    if (!file.commit()) return {false, utf8(file.errorString())};
+
+    const QByteArray expectedHash = QCryptographicHash::hash(contents, QCryptographicHash::Sha256);
+    bool temporaryHashOk = false;
+    const QByteArray actualHash = fileHash(toQString(temporary), &temporaryHashOk);
+    if (!temporaryHashOk || actualHash != expectedHash) {
         std::filesystem::remove(temporary, error);
+        return {false, "Temporary file SHA-256 verification failed; destination was not committed."};
+    }
+
+    if (!renameNoReplace(temporary, destination, error)) {
+        const auto commitError = error;
         std::filesystem::remove(temporary, error);
+        return {false, "Atomic no-overwrite final commit failed: " + commitError.message()};
+    }
+    return {true, "New file written atomically."};
+}
 
 #endif
 
@@ -960,3 +1169,4 @@ FileOperationResult SafeFileOps::writeNewAtomically(
 #endif
 }
 
+} // namespace iep::core
