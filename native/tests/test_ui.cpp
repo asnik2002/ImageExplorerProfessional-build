@@ -34,6 +34,7 @@
 #include <QSplitter>
 #include <QImageReader>
 #include <QWindow>
+#include <QMouseEvent>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QToolBar>
@@ -749,42 +750,52 @@ private slots:
         auto* info = window.findChild<QDockWidget*>(QStringLiteral("IEPInfoDock"));
         QVERIFY(main && album && thumbs && info);
         const auto drag = [&](QPoint at, QPoint delta) {
-            auto* w = window.windowHandle();
-            QTest::mouseMove(w, at);
-            QTest::mousePress(w, Qt::LeftButton, Qt::NoModifier, at);
-            for (int i = 1; i <= 6; ++i) QTest::mouseMove(w, at + delta * i / 6, 12);
-            QTest::mouseRelease(w, Qt::LeftButton, Qt::NoModifier, at + delta);
+            QWidget* target = window.childAt(at);
+            if (!target) target = &window;
+            const auto send = [&](QEvent::Type type, QPoint point, Qt::MouseButton button, Qt::MouseButtons held) {
+                const QPoint global = window.mapToGlobal(point);
+                QMouseEvent event(type, QPointF(target->mapFromGlobal(global)), QPointF(point),
+                                  QPointF(global), button, held, Qt::NoModifier);
+                QApplication::sendEvent(target, &event);
+                QCoreApplication::processEvents();
+            };
+            qInfo() << "Mouse drag" << target->metaObject()->className() << at << delta;
+            send(QEvent::MouseButtonPress, at, Qt::LeftButton, Qt::LeftButton);
+            for (int i = 1; i <= 6; ++i) send(QEvent::MouseMove, at + delta * i / 6, Qt::NoButton, Qt::LeftButton);
+            send(QEvent::MouseButtonRelease, at + delta, Qt::LeftButton, Qt::NoButton);
             QTest::qWait(40);
         };
         window.addDockWidget(Qt::BottomDockWidgetArea, thumbs);
         QTest::qWait(80);
+        QStringList failed;
         int before = main->sizes().front();
         drag(main->handle(1)->mapTo(&window, main->handle(1)->rect().center()), QPoint(70,0));
-        QVERIFY2(main->sizes().front() > before + 10, "library vs preview");
+        if (main->sizes().front() <= before + 10) failed << QStringLiteral("library vs preview");
         before = album->sizes().front();
         drag(album->handle(1)->mapTo(&window, album->handle(1)->rect().center()), QPoint(0,-55));
-        QVERIFY2(album->sizes().front() < before - 10, "library vs albums");
+        if (album->sizes().front() >= before - 10) failed << QStringLiteral("library vs albums");
         before = thumbs->height();
         drag(QPoint(thumbs->geometry().center().x(), thumbs->geometry().top()-3), QPoint(0,-55));
-        QVERIFY2(thumbs->height() > before + 10, "bottom thumbnails vs preview");
+        if (thumbs->height() <= before + 10) failed << QStringLiteral("bottom thumbnails");
         const auto dockGrows = [&](QDockWidget* dock) {
             QTest::qWait(60);
             const int initial = dock->width();
             drag(QPoint(dock->geometry().left()-3, dock->geometry().center().y()), QPoint(-70,0));
             return dock->width() > initial + 10;
         };
-        QVERIFY2(dockGrows(info), "properties vs preview");
+        if (!dockGrows(info)) failed << QStringLiteral("properties");
         info->hide();
         window.addDockWidget(Qt::RightDockWidgetArea, thumbs);
-        QVERIFY2(dockGrows(thumbs), "right thumbnails vs preview");
+        if (!dockGrows(thumbs)) failed << QStringLiteral("right thumbnails");
         thumbs->hide();
         for (const auto& name : {QStringLiteral("IEPGroupsDock"), QStringLiteral("IEPRecognitionDock")}) {
             auto* dock = window.findChild<QDockWidget*>(name);
             QVERIFY(dock);
             dock->show();
-            QVERIFY2(dockGrows(dock), qPrintable(name));
+            if (!dockGrows(dock)) failed << name;
             dock->hide();
         }
+        QVERIFY2(failed.isEmpty(), qPrintable(failed.join(QStringLiteral(", "))));
     }
 
     void multipageTiffSelectionAndExport() {

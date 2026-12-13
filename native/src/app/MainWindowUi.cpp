@@ -885,6 +885,7 @@ void MainWindow::buildDockPanels() {
     infoDock_->setMinimumWidth(120);
 
     infoTabs_ = new QTabWidget(infoDock_);
+    infoTabs_->setMinimumWidth(1); // Dock controls the minimum; tab labels may elide.
     infoTabs_->setObjectName(QStringLiteral("IEPInfoTabs"));
     propertiesTree_ = new QTreeWidget(infoTabs_);
     propertiesTree_->setObjectName(QStringLiteral("IEPPropertiesTree"));
