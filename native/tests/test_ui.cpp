@@ -764,27 +764,28 @@ private slots:
         const auto drag = [&](QPoint at, QPoint delta) {
             QWidget* target = window.childAt(at);
             if (!target) target = &window;
-            const auto send = [&](QEvent::Type type, QPoint point, Qt::MouseButton button, Qt::MouseButtons held) {
-                const QPoint global = window.mapToGlobal(point);
-                QMouseEvent event(type, QPointF(target->mapFromGlobal(global)), QPointF(point),
-                                  QPointF(global), button, held, Qt::NoModifier);
-                QApplication::sendEvent(target, &event);
-                QCoreApplication::processEvents();
-            };
-            qInfo() << "Mouse drag" << target->metaObject()->className() << at << delta;
-            send(QEvent::MouseButtonPress, at, Qt::LeftButton, Qt::LeftButton);
-            for (int i = 1; i <= 6; ++i) send(QEvent::MouseMove, at + delta * i / 6, Qt::NoButton, Qt::LeftButton);
-            send(QEvent::MouseButtonRelease, at + delta, Qt::LeftButton, Qt::NoButton);
-            QTest::qWait(40);
+            const auto local = [&](QPoint point) { return target->mapFrom(&window, point); };
+            qInfo() << "Mouse drag via QtTest" << target->metaObject()->className()
+                    << target->objectName() << "from" << at << "to" << (at + delta);
+            QTest::mousePress(target, Qt::LeftButton, Qt::NoModifier, local(at));
+            for (int i = 1; i <= 6; ++i) {
+                const QPoint point = at + delta * i / 6;
+                QTest::mouseMove(target, local(point), 10);
+            }
+            QTest::mouseRelease(target, Qt::LeftButton, Qt::NoModifier, local(at + delta));
+            QCoreApplication::processEvents();
+            QTest::qWait(80);
         };
         window.addDockWidget(Qt::BottomDockWidgetArea, thumbs);
         QTest::qWait(80);
         QStringList failed;
         int before = main->sizes().front();
         drag(main->handle(1)->mapTo(&window, main->handle(1)->rect().center()), QPoint(70,0));
+        qInfo() << "Main splitter sizes before/after" << before << main->sizes();
         if (main->sizes().front() <= before + 10) failed << QStringLiteral("library vs preview");
         before = album->sizes().front();
         drag(album->handle(1)->mapTo(&window, album->handle(1)->rect().center()), QPoint(0,-55));
+        qInfo() << "Album splitter sizes before/after" << before << album->sizes();
         if (album->sizes().front() >= before - 10) failed << QStringLiteral("library vs albums");
         before = thumbs->height();
         drag(QPoint(thumbs->geometry().center().x(), thumbs->geometry().top()-3), QPoint(0,-55));
@@ -792,8 +793,14 @@ private slots:
         const auto dockGrows = [&](QDockWidget* dock) {
             QTest::qWait(60);
             const int initial = dock->width();
-            drag(QPoint(dock->geometry().left()-3, dock->geometry().center().y()), QPoint(-70,0));
-            return dock->width() > initial + 10;
+            const QPoint boundary(dock->geometry().left()-3, dock->geometry().center().y());
+            qInfo() << "Dock resize probe" << dock->objectName() << "area" << window.dockWidgetArea(dock)
+                    << "geometry" << dock->geometry() << "initial width" << initial
+                    << "hit target" << (window.childAt(boundary) ? window.childAt(boundary)->metaObject()->className() : "none");
+            drag(boundary, QPoint(-70,0));
+            const int finalWidth = dock->width();
+            qInfo() << "Dock resize result" << dock->objectName() << initial << finalWidth;
+            return finalWidth > initial + 10;
         };
         if (!dockGrows(info)) failed << QStringLiteral("properties");
         info->hide();
