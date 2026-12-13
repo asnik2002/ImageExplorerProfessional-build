@@ -787,15 +787,23 @@ private slots:
         qInfo() << "Album splitter sizes before/after" << before << album->sizes();
         if (album->sizes().front() >= before - 10) failed << QStringLiteral("library vs albums");
         before = thumbs->height();
-        drag(QPoint(thumbs->geometry().center().x(), thumbs->geometry().top()-5), QPoint(0,-55));
+        const QPoint thumbsTop = window.mapFromGlobal(
+            thumbs->mapToGlobal(QPoint(thumbs->width() / 2, 0)));
+        qInfo() << "Thumbnail dock mapped top" << thumbsTop << "parent"
+                << (thumbs->parentWidget() ? thumbs->parentWidget()->metaObject()->className() : "none");
+        drag(QPoint(thumbsTop.x(), thumbsTop.y()-5), QPoint(0,-55));
+        qInfo() << "Thumbnail dock height before/after" << before << thumbs->height();
         if (thumbs->height() <= before + 10) failed << QStringLiteral("bottom thumbnails");
         const auto dockGrows = [&](QDockWidget* dock) {
             QTest::qWait(60);
             const int initial = dock->width();
-            const QPoint boundary(dock->geometry().left()-5, dock->geometry().center().y());
+            const QPoint dockTopLeft = window.mapFromGlobal(dock->mapToGlobal(QPoint(0, 0)));
+            const QPoint boundary(dockTopLeft.x()-5, dockTopLeft.y()+dock->height()/2);
             qInfo() << "Dock resize probe" << dock->objectName() << "area" << window.dockWidgetArea(dock)
-                    << "geometry" << dock->geometry() << "initial width" << initial
-                    << "hit target" << (window.childAt(boundary) ? window.childAt(boundary)->metaObject()->className() : "none");
+                    << "geometry" << dock->geometry() << "mapped top-left" << dockTopLeft
+                    << "parent" << (dock->parentWidget() ? dock->parentWidget()->metaObject()->className() : "none")
+                    << "initial width" << initial
+                    << "hit target" << (window.childAt(boundary) ? window.childAt(boundary)->metaObject()->className() : "QMainWindow separator");
             drag(boundary, QPoint(-70,0));
             const int finalWidth = dock->width();
             qInfo() << "Dock resize result" << dock->objectName() << initial << finalWidth;
