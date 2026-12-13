@@ -349,14 +349,21 @@ void MainWindow::buildUi() {
     previewLayout->addWidget(detailLabel_);
 
     mainSplitter_->addWidget(previewPanel_);
-    // Preserve the library pane width while the preview absorbs window resizing.
-    // The reference 0.4.5 screenshot is 12 px wider than the first native candidate.
-    mainSplitter_->setStretchFactor(0, 1);
-    mainSplitter_->setStretchFactor(1, 1);
-    mainSplitter_->setSizes({desiredLibraryWidth, std::max(1, width() - desiredLibraryWidth)});
+    // Restore the saved pane sizes first, then explicitly keep both panes
+    // stretchable. A legacy splitter state can contain a zero stretch factor
+    // and otherwise make the library/preview boundary appear fixed.
     mainSplitter_->setHandleWidth(7);
     albumSplitter_->setHandleWidth(7);
-    mainSplitter_->restoreState(settings_.value(QStringLiteral("main_splitter")).toByteArray());
+    const QByteArray savedMainSplitterState = settings_.value(QStringLiteral("main_splitter")).toByteArray();
+    if (savedMainSplitterState.isEmpty()
+        || !mainSplitter_->restoreState(savedMainSplitterState)) {
+        mainSplitter_->setSizes({desiredLibraryWidth, std::max(1, width() - desiredLibraryWidth)});
+    }
+    mainSplitter_->setStretchFactor(0, 1);
+    mainSplitter_->setStretchFactor(1, 1);
+    mainSplitter_->setCollapsible(0, false);
+    mainSplitter_->setCollapsible(1, false);
+    mainSplitter_->setOpaqueResize(true);
     connect(mainSplitter_, &QSplitter::splitterMoved, this, [this] {
         settings_.setValue(QStringLiteral("main_splitter"), mainSplitter_->saveState());
     });
