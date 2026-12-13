@@ -43,7 +43,10 @@ def sha256_bytes(data: bytes) -> str:
 
 
 def forbidden_reasons(relative_path: str) -> list[str]:
-    normalized = relative_path.replace("\\", "/").lstrip("./")
+    normalized = relative_path.replace("\\", "/")
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    normalized = normalized.lstrip("/")
     parts = [part.lower() for part in PurePosixPath(normalized).parts]
     suffix = PurePosixPath(normalized).suffix.lower()
     reasons: list[str] = []

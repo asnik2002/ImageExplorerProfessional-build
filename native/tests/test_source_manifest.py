@@ -12,6 +12,8 @@ import source_manifest
 class SourceManifestTests(unittest.TestCase):
     def test_forbidden_secret_and_build_paths(self):
         self.assertTrue(source_manifest.forbidden_reasons(".env"))
+        self.assertTrue(source_manifest.forbidden_reasons(".env.production"))
+        self.assertTrue(source_manifest.forbidden_reasons("native/config/.env.local"))
         self.assertTrue(source_manifest.forbidden_reasons("certs/signing.pfx"))
         self.assertTrue(source_manifest.forbidden_reasons("native/build/app.exe"))
         self.assertTrue(source_manifest.forbidden_reasons("native/tests/__pycache__/test.pyc"))
