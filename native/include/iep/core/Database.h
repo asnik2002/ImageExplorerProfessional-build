@@ -58,10 +58,15 @@ struct CachedDuplicateGroup {
     std::int64_t size{0};
     std::int64_t count{0};
 };
+struct ExifFieldFilter {
+    std::string key;
+    std::string value;
+};
 struct AssetSearchQuery {
     std::string text;          // Searches filename, path, tags and (optionally) current OCR text.
     std::string exifKey;       // Optional literal substring of EXIF query path.
     std::string exifText;      // Literal substring of indexed EXIF values; ASCII case-insensitive.
+    std::vector<ExifFieldFilter> exifFields; // AND across separate EXIF fields, at most 8.
     std::string ocrText;       // Explicit OCR-only filter, ANDed with other filters.
     std::string extension;     // Optional extension, with or without a leading dot.
     std::string rootUtf8;      // Optional exact library root.

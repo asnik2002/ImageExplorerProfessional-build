@@ -570,6 +570,65 @@ private slots:
         QCOMPARE(visualOnly.visual, 1);
     }
 
+    void compareThreeAndFourImagesShowsEverySelectedPane() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const auto databasePath = std::filesystem::path(temporary.filePath("multi.sqlite3").toStdWString());
+        iep::core::Database seed(databasePath);
+        QVERIFY(seed.open());
+        for (int i=0; i<4; ++i) {
+            const QString file = temporary.filePath(QStringLiteral("image-%1.png").arg(i));
+            QImage image(64, 48, QImage::Format_RGB32);
+            image.fill(QColor(20+i*40, 70, 110));
+            QVERIFY(image.save(file));
+            iep::core::AssetRecord asset;
+            asset.pathUtf8 = file.toUtf8().toStdString();
+            asset.nameUtf8 = QFileInfo(file).fileName().toUtf8().toStdString();
+            asset.rootUtf8 = temporary.path().toUtf8().toStdString();
+            asset.extension = ".png";
+            asset.size = QFileInfo(file).size();
+            asset.width = 64; asset.height = 48;
+            QVERIFY(seed.upsertAsset(asset));
+        }
+        seed.close();
+        iep::app::MainWindow window(databasePath);
+        window.show();
+        auto* list = window.findChild<QListView*>(QStringLiteral("IEPThumbnailList"));
+        auto* compare = window.findChild<QAction*>(QStringLiteral("IEPCompareImagesAction"));
+        QVERIFY(list && compare);
+        QTRY_COMPARE_WITH_TIMEOUT(list->model()->rowCount(), 4, 5000);
+        for (int count : {3,4}) {
+            list->selectionModel()->clearSelection();
+            for (int i=0; i<count; ++i)
+                list->selectionModel()->select(list->model()->index(i,0),
+                    QItemSelectionModel::Select | QItemSelectionModel::Rows);
+            bool seen = false, all = false;
+            QTimer poll;
+            poll.setInterval(25);
+            connect(&poll,&QTimer::timeout,&window,[&] {
+                auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if (!dialog || dialog->objectName()!=QStringLiteral("IEPMultiCompareDialog")) return;
+                auto* zoom = dialog->findChild<QSlider*>(QStringLiteral("IEPMultiCompareZoom"));
+                seen = true; all = zoom != nullptr;
+                if (zoom) zoom->setValue(100);
+                for (int i=0; i<count; ++i) {
+                    auto* label = dialog->findChild<QLabel*>(QStringLiteral("IEPMultiCompareImage%1").arg(i));
+                    all = all && label && !label->pixmap().isNull();
+                }
+                dialog->accept();
+            });
+            QTimer watchdog;
+            watchdog.setSingleShot(true);
+            connect(&watchdog,&QTimer::timeout,&window,[] {
+                if (auto* modal = QApplication::activeModalWidget()) modal->close();
+            });
+            poll.start(); watchdog.start(10000);
+            compare->trigger();
+            poll.stop(); watchdog.stop();
+            QVERIFY(seen && all);
+        }
+    }
+
     void compareSelectedImagesProvidesSideBySideOverlayAndDifference() {
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());

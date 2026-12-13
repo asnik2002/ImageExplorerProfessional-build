@@ -446,9 +446,10 @@ bool MainWindow::showSlideshowAsset(std::int64_t id) {
     if (low < model->rowCount()) {
         const auto index = model->index(low, 0);
         if (index.data(Qt::UserRole + 1).toLongLong() == id) {
-            if (assetList_->currentIndex() != index)
-                assetList_->selectionModel()->setCurrentIndex(index, QItemSelectionModel::NoUpdate);
-            else showSelectedPreview();
+            const bool same = assetList_->currentIndex() == index;
+            assetList_->selectionModel()->setCurrentIndex(index,
+                QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+            if (same) showSelectedPreview();
             return true;
         }
     }
@@ -1732,6 +1733,23 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
             }
             continue;
         }
+        const auto colon = token.indexOf(QLatin1Char(':'));
+        const QString fieldName = colon > 0 ? token.left(colon).toLower() : QString();
+        static const QStringList exifFields{QStringLiteral("make"), QStringLiteral("model"),
+            QStringLiteral("iso"), QStringLiteral("lens"), QStringLiteral("focal"),
+            QStringLiteral("exposure"), QStringLiteral("aperture"), QStringLiteral("taken"),
+            QStringLiteral("orientation"), QStringLiteral("software")};
+        if (exifFields.contains(fieldName)) {
+            QString value = token.mid(colon + 1).trimmed();
+            if (value.startsWith(QLatin1Char('"')) && value.endsWith(QLatin1Char('"')))
+                value = value.mid(1, value.size() - 2).trimmed();
+            if (value.isEmpty() || query.exifFields.size() >= 8) {
+                statusBar()->showMessage(tr("EXIF: до восьми непустых фильтров."), 8000);
+                return;
+            }
+            query.exifFields.push_back({fieldName.toUtf8().toStdString(), value.toUtf8().toStdString()});
+            continue;
+        }
         if (token.startsWith(QStringLiteral("exifkey:"), Qt::CaseInsensitive)) {
             QString value=token.mid(8).trimmed();
             if (value.startsWith(QLatin1Char('"')) && value.endsWith(QLatin1Char('"')))
@@ -1804,7 +1822,7 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
         }
     }
 
-    if (query.text.empty() && query.ocrText.empty() && query.exifText.empty() && query.exifKey.empty() && query.extension.empty() && query.rootUtf8.empty() &&
+    if (query.text.empty() && query.ocrText.empty() && query.exifText.empty() && query.exifKey.empty() && query.exifFields.empty() && query.extension.empty() && query.rootUtf8.empty() &&
         query.minRating == 0 && !query.favoritesOnly && !query.excludeFavorites &&
         query.categoryTag.empty() && query.minSizeBytes == 0 &&
         !query.hasMaxSize && query.maxSizeBytes == 0) {

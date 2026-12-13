@@ -855,6 +855,15 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
         return assets;
     }
 
+    if (query.exifFields.size() > 8 ||
+        std::any_of(query.exifFields.begin(), query.exifFields.end(), [](const auto& field) {
+            return field.key.empty() || field.key.size() > 256 || field.value.empty() ||
+                field.value.size() > 512 || field.key.find('\0') != std::string::npos ||
+                field.value.find('\0') != std::string::npos;
+        })) {
+        setError("Invalid EXIF field filters.");
+        return assets;
+    }
     std::string extension = query.extension;
     if (!extension.empty() && extension.front() == '.') extension.erase(extension.begin());
     if (extension.size() > 32 ||
@@ -935,7 +944,7 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
             )
         )SQL";
     }
-    if (!query.exifText.empty() || !query.exifKey.empty()) {
+    const auto appendExifFilter = [&sql]() {
         sql += R"SQL(
             AND EXISTS (
                 SELECT 1 FROM json_each(CASE WHEN json_valid(a.metadata_json)
@@ -949,11 +958,16 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
                        WHEN 'focal' THEN lower(exif.key) LIKE '%/{ushort=37386}'
                        WHEN 'exposure' THEN lower(exif.key) LIKE '%/{ushort=33434}'
                        WHEN 'aperture' THEN lower(exif.key) LIKE '%/{ushort=33437}'
+                       WHEN 'taken' THEN lower(exif.key) LIKE '%/{ushort=36867}'
+                       WHEN 'orientation' THEN lower(exif.key) LIKE '%/{ushort=274}'
+                       WHEN 'software' THEN lower(exif.key) LIKE '%/{ushort=305}'
                        ELSE 0 END)
                     AND (?='' OR instr(lower(exif.value),lower(?))>0)
             )
         )SQL";
-    }
+    };
+    if (!query.exifText.empty() || !query.exifKey.empty()) appendExifFilter();
+    for (std::size_t i = 0; i < query.exifFields.size(); ++i) appendExifFilter();
     sql += " ORDER BY a.name COLLATE NOCASE,a.path,a.id LIMIT ? OFFSET ?;";
 
     sqlite3_stmt* statement = nullptr;
@@ -989,8 +1003,13 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
         if (bound && query.includeOcr) bound = bindText(textExpression);
     }
     if (bound && !ocrExpression.empty()) bound = bindText(ocrExpression);
+    const auto bindExif = [&](const std::string& key, const std::string& value) {
+        return bindText(key) && bindText(key) && bindText(key) && bindText(value) && bindText(value);
+    };
     if (bound && (!query.exifText.empty() || !query.exifKey.empty()))
-        bound = bindText(query.exifKey) && bindText(query.exifKey) && bindText(query.exifKey) && bindText(query.exifText) && bindText(query.exifText);
+        bound = bindExif(query.exifKey, query.exifText);
+    for (const auto& field : query.exifFields)
+        if (bound) bound = bindExif(field.key, field.value);
     if (bound) bound = bindInt(std::clamp(query.limit, 1, 500));
     if (bound) bound = bindInt(std::clamp(query.offset, 0, 100000000));
     if (!bound) {
