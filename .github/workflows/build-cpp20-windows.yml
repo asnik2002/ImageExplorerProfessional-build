@@ -558,7 +558,7 @@ jobs:
             'X-GitHub-Api-Version' = '2022-11-28'
           }
           $runsUri = "https://api.github.com/repos/${{ github.repository }}/actions/workflows/build-native-windows.yml/runs?branch=professional-0.4.5-search-index&per_page=30"
-          $artifactName = 'ImageExplorerProfessional-0.4.5-Python-UI-REFERENCE-Windows-x64'
+          $artifactName = 'ImageExplorerProfessional-0.4.5-Python-UI-REFERENCE-FONTFIX-Windows-x64'
           $legacyRun = $null
           $legacyArtifact = $null
           for ($attempt = 1; $attempt -le 60; $attempt++) {
@@ -594,7 +594,7 @@ jobs:
       - name: Download Python 0.4.5 UI reference screenshot
         uses: actions/download-artifact@v4
         with:
-          name: ImageExplorerProfessional-0.4.5-Python-UI-REFERENCE-Windows-x64
+          name: ImageExplorerProfessional-0.4.5-Python-UI-REFERENCE-FONTFIX-Windows-x64
           run-id: ${{ steps.legacy-ui.outputs.run_id }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/iep-045-ui-reference
@@ -603,12 +603,23 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $reference = Get-ChildItem -Path "${{ runner.temp }}/iep-045-ui-reference" -Filter 'UI_REFERENCE_0.4.5.png' -Recurse | Select-Object -First 1
-          if (!$reference) { throw 'The original 0.4.5 UI screenshot is missing from the legacy artifact.' }
+          $referenceRoot = Join-Path $env:RUNNER_TEMP 'iep-045-ui-reference'
+          $reference = Get-ChildItem -Path $referenceRoot -Filter 'UI_REFERENCE_0.4.5.png' -Recurse | Select-Object -First 1
+          $metaFile = Get-ChildItem -Path $referenceRoot -Filter 'UI_REFERENCE_0.4.5_META.json' -Recurse | Select-Object -First 1
+          $shaFile = Get-ChildItem -Path $referenceRoot -Filter 'UI_REFERENCE_0.4.5_SHA256.txt' -Recurse | Select-Object -First 1
+          if (!$reference -or !$metaFile -or !$shaFile) { throw 'The font-verified Python 0.4.5 reference package is incomplete.' }
+          $meta = Get-Content -LiteralPath $metaFile.FullName -Raw | ConvertFrom-Json
+          if ($meta.source -ne 'Python 0.4.5' -or $meta.fontFamily -ne 'Segoe UI' -or $meta.width -ne 1280 -or $meta.height -ne 800) {
+            throw "Unexpected Python 0.4.5 UI reference metadata: $($meta | ConvertTo-Json -Compress)"
+          }
+          $expectedHash = ((Get-Content -LiteralPath $shaFile.FullName -Raw).Trim() -split '\s+')[0].ToLower()
+          $actualHash = (Get-FileHash -LiteralPath $reference.FullName -Algorithm SHA256).Hash.ToLower()
+          if ($expectedHash -ne $actualHash) { throw 'Python 0.4.5 UI reference SHA-256 does not match its manifest.' }
           Copy-Item -LiteralPath $reference.FullName -Destination 'dist/native/UI_REFERENCE_0.4.5.png' -Force
-          $hash = (Get-FileHash 'dist/native/UI_REFERENCE_0.4.5.png' -Algorithm SHA256).Hash.ToLower()
-          "$hash  UI_REFERENCE_0.4.5.png" | Set-Content 'dist/native/UI_REFERENCE_0.4.5_SHA256.txt'
-          Write-Host "Included reference screenshot: $($reference.FullName)"
+          Copy-Item -LiteralPath $metaFile.FullName -Destination 'dist/native/UI_REFERENCE_0.4.5_META.json' -Force
+          "$actualHash  UI_REFERENCE_0.4.5.png" | Set-Content 'dist/native/UI_REFERENCE_0.4.5_SHA256.txt'
+          "UI_REFERENCE_FONT=$($meta.fontFamily)" | Add-Content $env:GITHUB_ENV
+          Write-Host "Included font-verified reference screenshot: $($reference.FullName); font=$($meta.fontFamily); SHA-256=$actualHash"
 
       - name: Compare native UI screenshot with original 0.4.5
         shell: pwsh
