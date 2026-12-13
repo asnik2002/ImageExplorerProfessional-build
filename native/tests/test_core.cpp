@@ -6,6 +6,7 @@
 #include "iep/core/ImageSimilarity.h"
 #include "iep/core/PreviewAdjustments.h"
 #include "iep/core/ImageSheet.h"
+#include "iep/core/AnimatedGif.h"
 #include "iep/core/EditProject.h"
 #include "iep/core/PreviewCache.h"
 #include "iep/core/OcrEngine.h"
@@ -108,6 +109,7 @@ private slots:
     void imageProbeAndPreview();
     void previewEditsPreserveSourceAndAlpha();
     void imageSheetsRespectOrderAndFailures();
+    void animatedGifEncodesTransitions();
     void tiffPagesKeepOwnPixelsAndDimensions();
     void fullResolutionAndProjectRoundTrip();
     void decoderRegistryListsInstalledFormats();
@@ -214,6 +216,42 @@ void NativeCoreTests::tiffPagesKeepOwnPixelsAndDimensions() {
     QFile original(file), fixture(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("tests/fixtures/two-pages.tif")));
     QVERIFY(original.open(QIODevice::ReadOnly) && fixture.open(QIODevice::ReadOnly));
     QCOMPARE(original.readAll(), fixture.readAll());
+}
+
+void NativeCoreTests::animatedGifEncodesTransitions() {
+    QTemporaryDir tmp;
+    const QStringList paths{tmp.filePath(QStringLiteral("красный.png")), tmp.filePath(QStringLiteral("синий.png"))};
+    QImage tile(40,30,QImage::Format_RGB32);
+    tile.fill(Qt::red);
+    QVERIFY(tile.save(paths[0]));
+    tile.fill(Qt::blue);
+    QVERIFY(tile.save(paths[1]));
+    std::atomic_bool cancel{false};
+    for (const auto mode : {GifEffect::Cut, GifEffect::Dissolve, GifEffect::Wipe, GifEffect::Slide}) {
+        GifOptions options{tile.size(), 500, mode, mode == GifEffect::Slide};
+        const QString path = tmp.filePath(QStringLiteral("результат%1.gif").arg(int(mode)));
+        const QString error = writeAnimatedGif(paths, path, options, cancel);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QImageReader reader(path);
+        const int count = mode == GifEffect::Cut ? 2 : options.loop ? 12 : 7;
+        QCOMPARE(reader.imageCount(), count);
+        if (options.loop) QCOMPARE(reader.loopCount(), -1);
+        for (int i = 0; i < count; ++i) {
+            const QImage frame = reader.read();
+            QCOMPARE(frame.size(), tile.size());
+            if (i == 0) {
+                QCOMPARE(frame.pixelColor(20,15), QColor(Qt::red));
+                QCOMPARE(reader.nextImageDelay(), 500);
+            } else if (i == (mode == GifEffect::Cut ? 1 : 6))
+                QCOMPARE(frame.pixelColor(20,15), QColor(Qt::blue));
+            else QCOMPARE(reader.nextImageDelay(), 80);
+        }
+        QVERIFY(!writeAnimatedGif(paths, path, options, cancel).isEmpty());
+    }
+    cancel.store(true);
+    const QString absent = tmp.filePath(QStringLiteral("cancel.gif"));
+    QVERIFY(!writeAnimatedGif(paths, absent, {}, cancel).isEmpty());
+    QVERIFY(!QFile::exists(absent));
 }
 
 void NativeCoreTests::imageSheetsRespectOrderAndFailures() {

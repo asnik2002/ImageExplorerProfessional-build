@@ -140,6 +140,7 @@ private:
     void stepEditHistory(bool redo);
     void showHistogram();
     void createImageSheet(bool captions);
+    void createAnimatedGif();
     void exportPreviewCopy();
     void showCodecRegistry(bool runSamples);
     void showSettingsDialog();

@@ -26,10 +26,12 @@ option(IEP_BUILD_TESTS "Build the native regression tests" ON)
 find_package(Qt6 6.12.1 REQUIRED COMPONENTS Core Gui Widgets Concurrent)
 find_package(unofficial-sqlite3 CONFIG REQUIRED)
 find_package(Tesseract REQUIRED)
+find_package(GIF REQUIRED)
 find_package(Leptonica REQUIRED)
 
 add_library(iep_core
     src/core/FileScanner.cpp
+    src/core/AnimatedGif.cpp
     src/core/ImageSheet.cpp
     src/core/EditProject.cpp
     src/core/ImageDecoder.cpp
@@ -43,7 +45,7 @@ add_library(iep_core
     src/core/OcrEngine.cpp
 )
 target_include_directories(iep_core PUBLIC include ${Tesseract_INCLUDE_DIRS} ${Leptonica_INCLUDE_DIRS})
-target_link_libraries(iep_core PUBLIC Qt6::Core Qt6::Gui unofficial::sqlite3::sqlite3 Tesseract::libtesseract ${Leptonica_LIBRARIES})
+target_link_libraries(iep_core PUBLIC GIF::GIF Qt6::Core Qt6::Gui unofficial::sqlite3::sqlite3 Tesseract::libtesseract ${Leptonica_LIBRARIES})
 if(WIN32)
     # Native EXIF/IPTC/XMP access through the Windows Imaging Component.
     target_link_libraries(iep_core PUBLIC windowscodecs ole32 propsys)

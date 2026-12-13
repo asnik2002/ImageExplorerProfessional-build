@@ -2,6 +2,8 @@
 #include "iep/core/SafeFileOps.h"
 
 #include "iep/core/ImageSheet.h"
+#include "iep/core/AnimatedGif.h"
+#include <QListWidget>
 #include "iep/core/EditProject.h"
 #include <QProgressDialog>
 #include <QPromise>
@@ -453,6 +455,90 @@ void MainWindow::exportOriginals(bool batch, bool allPages) {
             .arg(saved).arg(failed).arg(total - processed);
         details.prepend(summary);
         promise.addResult(details.join(u'\n'));
+    }));
+}
+
+void MainWindow::createAnimatedGif() {
+    if (exportCancel_) { statusBar()->showMessage(tr("Экспорт уже выполняется."), 5000); return; }
+    stopSlideshow();
+    auto selected = assetList_->selectionModel()->selectedRows();
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Создать анимированный GIF"));
+    auto* form = new QFormLayout(&dialog);
+    auto* photos = new QListWidget(&dialog);
+    photos->setDragDropMode(QAbstractItemView::InternalMove);
+    form->addRow(tr("Порядок кадров\n(перетащите мышью)"), photos);
+    auto* add = new QPushButton(tr("Добавить фотографии…"), &dialog);
+    form->addRow(add);
+    auto append = [photos](const QString& path) {
+        auto* item = new QListWidgetItem(QFileInfo(path).fileName(), photos);
+        item->setData(Qt::UserRole, path);
+        item->setToolTip(path);
+    };
+    std::sort(selected.begin(), selected.end(), [](const QModelIndex& a, const QModelIndex& b) { return a.row() < b.row(); });
+    for (const auto& index : selected) append(index.data(Qt::UserRole).toString());
+    connect(add, &QPushButton::clicked, &dialog, [&] {
+        for (const auto& path : QFileDialog::getOpenFileNames(&dialog, tr("Выберите фотографии"))) append(path);
+    });
+    auto* remove = new QPushButton(tr("Убрать выбранный кадр"), &dialog);
+    form->addRow(remove);
+    connect(remove, &QPushButton::clicked, &dialog, [photos] { delete photos->takeItem(photos->currentRow()); });
+    auto* effect = new QComboBox(&dialog);
+    effect->addItems({tr("Без перехода"), tr("Растворение"), tr("Шторка"), tr("Сдвиг")});
+    effect->setCurrentIndex(1);
+    form->addRow(tr("Переход"), effect);
+    auto* size = new QComboBox(&dialog);
+    size->addItems({QStringLiteral("320 × 240"),QStringLiteral("640 × 480"),QStringLiteral("960 × 540"),QStringLiteral("1280 × 720")});
+    size->setCurrentIndex(1);
+    form->addRow(tr("Размер GIF"), size);
+    auto* hold = new QSpinBox(&dialog);
+    hold->setRange(100,10000);
+    hold->setValue(1000);
+    form->addRow(tr("Показ фото, мс"), hold);
+    auto* loop = new QCheckBox(tr("Повторять по кругу"), &dialog);
+    loop->setChecked(true);
+    form->addRow(loop);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        if (photos->count() < 2 || photos->count() > 100)
+            QMessageBox::information(&dialog, tr("Кадры"), tr("Выберите от 2 до 100 фотографий."));
+        else dialog.accept();
+    });
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (!dialog.exec()) return;
+    QFileDialog picker(this, tr("Новый анимированный GIF"), QString(), tr("GIF (*.gif)"));
+    picker.setAcceptMode(QFileDialog::AcceptSave);
+    picker.setDefaultSuffix(QStringLiteral("gif"));
+    picker.setOption(QFileDialog::DontConfirmOverwrite);
+    if (!picker.exec() || picker.selectedFiles().isEmpty()) return;
+    const QString output = picker.selectedFiles().first();
+    if (!output.endsWith(QStringLiteral(".gif"), Qt::CaseInsensitive)) {
+        QMessageBox::warning(this, tr("Экспорт GIF"), tr("Укажите расширение .gif.")); return;
+    }
+    QStringList paths;
+    for (int i = 0; i < photos->count(); ++i) paths.append(photos->item(i)->data(Qt::UserRole).toString());
+    const QSize sizes[]{QSize(320,240),QSize(640,480),QSize(960,540),QSize(1280,720)};
+    iep::core::GifOptions options{sizes[size->currentIndex()], hold->value(),
+        static_cast<iep::core::GifEffect>(effect->currentIndex()), loop->isChecked()};
+    auto cancel = exportCancel_ = std::make_shared<std::atomic_bool>(false);
+    auto* progress = new QProgressDialog(tr("Создание анимации…"), tr("Отменить"), 0, 0, this);
+    progress->show();
+    connect(progress, &QProgressDialog::canceled, this, [cancel] { cancel->store(true); });
+    auto* watcher = new QFutureWatcher<QString>(this);
+    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, progress, output] {
+        const QString error = watcher->result();
+        exportCancel_.reset();
+        progress->hide();
+        progress->deleteLater();
+        watcher->deleteLater();
+        if (closing_) return;
+        const QString message = error.isEmpty() ? tr("GIF сохранён: %1").arg(output) : error;
+        statusBar()->showMessage(message, 15000);
+        journal_->log(QStringLiteral("gif.export"), message);
+    });
+    watcher->setFuture(QtConcurrent::run([paths, output, options, cancel] {
+        return iep::core::writeAnimatedGif(paths, output, options, *cancel);
     }));
 }
 

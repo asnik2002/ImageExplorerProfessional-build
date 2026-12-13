@@ -32,6 +32,7 @@
 #include <QSlider>
 #include <QScrollArea>
 #include <QSplitter>
+#include <QWindow>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QToolBar>
@@ -707,6 +708,56 @@ private slots:
             responder.start(20);
             action->trigger();
             QVERIFY(ready);
+        }
+    }
+
+    void mouseResizesWorkspaceBoundaries() {
+        QTemporaryDir tmp;
+        iep::app::MainWindow window(std::filesystem::path(tmp.filePath(QStringLiteral("drag.db")).toStdWString()));
+        window.resize(1850, 1250);
+        window.show();
+        window.setAnimated(false);
+        auto* main = window.findChild<QSplitter*>(QStringLiteral("IEPMainSplitter"));
+        auto* album = window.findChild<QSplitter*>(QStringLiteral("IEPLeftLibraryAlbumSplitter"));
+        auto* thumbs = window.findChild<QDockWidget*>(QStringLiteral("IEPThumbDock"));
+        auto* info = window.findChild<QDockWidget*>(QStringLiteral("IEPInfoDock"));
+        QVERIFY(main && album && thumbs && info);
+        const auto drag = [&](QPoint at, QPoint delta) {
+            auto* w = window.windowHandle();
+            QTest::mouseMove(w, at);
+            QTest::mousePress(w, Qt::LeftButton, Qt::NoModifier, at);
+            for (int i = 1; i <= 6; ++i) QTest::mouseMove(w, at + delta * i / 6, 12);
+            QTest::mouseRelease(w, Qt::LeftButton, Qt::NoModifier, at + delta);
+            QTest::qWait(40);
+        };
+        window.addDockWidget(Qt::BottomDockWidgetArea, thumbs);
+        QTest::qWait(80);
+        int before = main->sizes().front();
+        drag(main->handle(1)->mapTo(&window, main->handle(1)->rect().center()), QPoint(70,0));
+        QVERIFY2(main->sizes().front() > before + 10, "library vs preview");
+        before = album->sizes().front();
+        drag(album->handle(1)->mapTo(&window, album->handle(1)->rect().center()), QPoint(0,-55));
+        QVERIFY2(album->sizes().front() < before - 10, "library vs albums");
+        before = thumbs->height();
+        drag(QPoint(thumbs->geometry().center().x(), thumbs->geometry().top()-3), QPoint(0,-55));
+        QVERIFY2(thumbs->height() > before + 10, "bottom thumbnails vs preview");
+        const auto dockGrows = [&](QDockWidget* dock) {
+            QTest::qWait(60);
+            const int initial = dock->width();
+            drag(QPoint(dock->geometry().left()-3, dock->geometry().center().y()), QPoint(-70,0));
+            return dock->width() > initial + 10;
+        };
+        QVERIFY2(dockGrows(info), "properties vs preview");
+        info->hide();
+        window.addDockWidget(Qt::RightDockWidgetArea, thumbs);
+        QVERIFY2(dockGrows(thumbs), "right thumbnails vs preview");
+        thumbs->hide();
+        for (const auto& name : {QStringLiteral("IEPGroupsDock"), QStringLiteral("IEPRecognitionDock")}) {
+            auto* dock = window.findChild<QDockWidget*>(name);
+            QVERIFY(dock);
+            dock->show();
+            QVERIFY2(dockGrows(dock), qPrintable(name));
+            dock->hide();
         }
     }
 

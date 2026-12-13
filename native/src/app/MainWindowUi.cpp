@@ -117,7 +117,7 @@ void MainWindow::buildUi() {
     const int screenWidth = QGuiApplication::primaryScreen()
         ? QGuiApplication::primaryScreen()->geometry().width() : 1280;
     const int desiredLibraryWidth = screenWidth >= 1500 ? 232 : 220;
-    const int desiredPropertiesWidth = screenWidth >= 1500 ? 127 : 120;
+    const int desiredPropertiesWidth = 120;
     setWindowTitle(tr("Image Explorer Professional — 0.4.6 C++20"));
     setMinimumSize(1280, 800);
     resize(1700, 1050);
@@ -336,6 +336,12 @@ void MainWindow::buildUi() {
     mainSplitter_->setStretchFactor(0, 0);
     mainSplitter_->setStretchFactor(1, 1);
     mainSplitter_->setSizes({desiredLibraryWidth, std::max(1, width() - desiredLibraryWidth)});
+    mainSplitter_->setHandleWidth(7);
+    albumSplitter_->setHandleWidth(7);
+    mainSplitter_->restoreState(settings_.value(QStringLiteral("main_splitter")).toByteArray());
+    connect(mainSplitter_, &QSplitter::splitterMoved, this, [this] {
+        settings_.setValue(QStringLiteral("main_splitter"), mainSplitter_->saveState());
+    });
     outer->addWidget(mainSplitter_, 1);
     setCentralWidget(central);
 
@@ -465,7 +471,9 @@ void MainWindow::buildUi() {
         // The Python 0.4.5 reference uses a 220px bottom thumbnail dock at 1280x800.
         resizeDocks({thumbnailsDock_}, {220}, Qt::Vertical);
     }
-    if (infoDock_) resizeDocks({infoDock_}, {desiredPropertiesWidth}, Qt::Horizontal);
+    if (savedState.isEmpty()) QTimer::singleShot(0, this, [this, desiredPropertiesWidth] {
+        resizeDocks({infoDock_}, {desiredPropertiesWidth}, Qt::Horizontal);
+    });
     applyThumbnailSettings();
     applyTheme(savedTheme);
 
@@ -875,7 +883,7 @@ void MainWindow::buildDockPanels() {
     infoDock_->setObjectName(QStringLiteral("IEPInfoDock"));
     // Match the 0.4.5 reference properties dock at the 1280x800 viewport.
     infoDock_->setMinimumWidth(120);
-    infoDock_->setMaximumWidth(124);
+
     infoTabs_ = new QTabWidget(infoDock_);
     infoTabs_->setObjectName(QStringLiteral("IEPInfoTabs"));
     propertiesTree_ = new QTreeWidget(infoTabs_);
@@ -1072,6 +1080,8 @@ void MainWindow::buildMenus() {
         [this]() { exportOriginals(true); })->setObjectName(QStringLiteral("IEPBatchExport"));
     addMenuAction(toolsMenu_, tr("Создать контактный лист…"), this,
         [this]() { createImageSheet(true); })->setObjectName(QStringLiteral("IEPContactSheetAction"));
+    addMenuAction(toolsMenu_, tr("Создать анимированный GIF…"), this,
+        [this] { createAnimatedGif(); })->setObjectName(QStringLiteral("IEPAnimatedGifAction"));
     addMenuAction(toolsMenu_, tr("Склеить изображения…"), this,
         [this]() { createImageSheet(false); })->setObjectName(QStringLiteral("IEPCollageAction"));
     addMenuAction(toolsMenu_, tr("Гистограмма…"), this,
