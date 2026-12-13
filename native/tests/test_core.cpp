@@ -1499,9 +1499,26 @@ void NativeCoreTests::indexedExifAndCachedDuplicateGroups() {
     auto groups = db.cachedDuplicateGroups();
     QCOMPARE(groups.size(), std::size_t(1));
     QCOMPARE(groups.front().count, std::int64_t(2));
+    const auto records = db.listAssetsAfterId(0,10);
+    QCOMPARE(records.size(), std::size_t(3));
+    const auto id=records.front().id;
+    QVERIFY(db.saveRecognition(id,a.mtimeNs,"Tesseract","eng","{}","uniqueocr","{}",{}));
+    QVERIFY(db.updateAssetHashes({{id,a.mtimeNs,a.sha256,std::string(16,'a'),std::string(16,'b'),a.size,a.pathUtf8}}));
+    QVERIFY(!db.updateAssetHashes({{id,a.mtimeNs,std::string(64,'c'),{},{},a.size+1,a.pathUtf8}}));
+    QVERIFY(!db.updateAssetHashes({{id,a.mtimeNs,std::string(64,'c'),{},{},a.size,"wrong-path"}}));
+    QVERIFY(db.updateAssetHashes({{id,a.mtimeNs,std::string(64,'c'),{},{},a.size,a.pathUtf8}}));
+    const auto fresh=db.assetById(id);
+    QVERIFY(fresh.has_value() && fresh->phash.empty() && fresh->dhash.empty());
+    QVERIFY(db.searchRecognition("uniqueocr").empty());
+    QVERIFY(db.cachedDuplicateGroups().empty());
+    b.sha256=std::string(64,'c');
+    QVERIFY(db.upsertAsset(b));
+    QCOMPARE(db.cachedDuplicateGroups().size(),std::size_t(1));
+    QVERIFY(db.saveRecognition(records[1].id,b.mtimeNs,"Tesseract","eng","{}","sizechangedocr","{}",{}));
     b.size += 1; b.sha256.clear();
     QVERIFY(db.upsertAsset(b));
     QVERIFY(db.cachedDuplicateGroups().empty());
+    QVERIFY(db.searchRecognition("sizechangedocr").empty());
 }
 
 void NativeCoreTests::databaseV3MigrationBuildsCatalogSearchIndexes() {

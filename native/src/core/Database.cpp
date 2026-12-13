@@ -352,6 +352,12 @@ bool Database::initializeSchema() {
                  "WHEN old.size<>new.size BEGIN DELETE FROM recognition_results WHERE asset_id=new.id; END;")) {
         (void)execute("ROLLBACK;"); return false;
     }
+    if (!execute("CREATE TRIGGER IF NOT EXISTS assets_ocr_hash_changed AFTER UPDATE OF sha256 ON assets "
+                 "WHEN old.sha256 IS NOT NULL AND length(old.sha256)=64 AND new.sha256 IS NOT NULL "
+                 "AND lower(old.sha256)<>lower(new.sha256) "
+                 "BEGIN DELETE FROM recognition_results WHERE asset_id=new.id; END;")) {
+        (void)execute("ROLLBACK;"); return false;
+    }
     const char* catalogFtsSchema = R"SQL(
         CREATE VIRTUAL TABLE IF NOT EXISTS asset_catalog_fts USING fts5(
             name, path, content='assets', content_rowid='id', tokenize='unicode61'
@@ -1147,7 +1153,10 @@ bool Database::updateAssetHashes(const std::vector<AssetHashUpdate>& updates) {
 
     sqlite3_stmt* statement = nullptr;
     const char* sql =
-        "UPDATE assets SET sha256=?,phash=COALESCE(?,phash),dhash=COALESCE(?,dhash) WHERE id=? AND mtime_ns=? AND status='ok' AND (?<0 OR size=?) AND (?='' OR path=?);";
+        "UPDATE assets SET sha256=?1,"
+        "phash=CASE WHEN sha256 IS NOT ?1 THEN ?2 ELSE COALESCE(?2,phash) END,"
+        "dhash=CASE WHEN sha256 IS NOT ?1 THEN ?3 ELSE COALESCE(?3,dhash) END "
+        "WHERE id=?4 AND mtime_ns=?5 AND status='ok' AND (?6<0 OR size=?7) AND (?8='' OR path=?9);";
     if (sqlite3_prepare_v2(db_, sql, -1, &statement, nullptr) != SQLITE_OK) {
         setError(sqlite3_errmsg(db_));
         (void)execute("ROLLBACK;");
@@ -1189,7 +1198,13 @@ bool Database::updateAssetHashes(const std::vector<AssetHashUpdate>& updates) {
             setError(sqlite3_errmsg(db_));
             break;
         }
-        // Zero changed rows means the file was re-indexed while hashing; discard this stale result.
+        // Strict callers need positive evidence that the guarded row still exists.
+        if ((!update.expectedPath.empty() || update.expectedSize >= 0) && sqlite3_changes(db_) != 1) {
+            setError("The asset changed before its verified hash could be committed.");
+            ok = false;
+            break;
+        }
+        // Legacy callers without a size/path guard retain the previous stale-row behavior.
     }
 
     sqlite3_finalize(statement);

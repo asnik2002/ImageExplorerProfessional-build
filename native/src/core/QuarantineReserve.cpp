@@ -8,6 +8,7 @@
 #include <QUuid>
 #include <QCryptographicHash>
 #include <system_error>
+#include <utility>
 
 namespace iep::core {
 namespace {

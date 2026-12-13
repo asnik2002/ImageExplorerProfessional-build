@@ -621,8 +621,10 @@ void MainWindow::recognizeBatch() {
             if (!ec && source.size >= 0 && size == static_cast<std::uintmax_t>(source.size) &&
                 !key.empty() && readModifiedNs(path, mtime) && mtime == source.mtimeNs) {
                 const int tiffPages = iep::core::ImageDecoder::tiffPageCount(path);
-                const int pages = tiffPages > 0 ? tiffPages : 1;
-                if (pages <= 200) {
+                const bool indexedTiff = source.format == "tiff" || source.extension == ".tif" ||
+                    source.extension == ".tiff";
+                const int pages = tiffPages > 0 ? tiffPages : (indexedTiff ? 0 : 1);
+                if (pages > 0 && pages <= 200) {
                     complete = true;
                     for (int page = 0; page < pages; ++page) {
                         if (cancel->load() || key != iep::core::ImageDecoder::cacheKey(path)) {
