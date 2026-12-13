@@ -779,8 +779,19 @@ private slots:
         QTest::qWait(80);
         QStringList failed;
         int before = main->sizes().front();
+        const QList<int> mainSizesBefore = main->sizes();
+        qInfo() << "Main splitter diagnostics" << "enabled" << main->isEnabled()
+                << "handle enabled" << main->handle(1)->isEnabled()
+                << "first min/max" << main->widget(0)->minimumWidth() << main->widget(0)->maximumWidth()
+                << "second min/max" << main->widget(1)->minimumWidth() << main->widget(1)->maximumWidth()
+                << "first policy" << main->widget(0)->sizePolicy().horizontalPolicy();
+        main->setSizes({before + 70, std::max(1, mainSizesBefore.at(1) - 70)});
+        QTest::qWait(40);
+        qInfo() << "Main splitter programmatic resize" << mainSizesBefore << main->sizes();
+        main->setSizes(mainSizesBefore);
+        QTest::qWait(30);
         drag(main->handle(1)->mapTo(&window, main->handle(1)->rect().center()), QPoint(70,0));
-        qInfo() << "Main splitter sizes before/after" << before << main->sizes();
+        qInfo() << "Main splitter sizes before/after mouse" << before << main->sizes();
         if (main->sizes().front() <= before + 10) failed << QStringLiteral("library vs preview");
         before = album->sizes().front();
         drag(album->handle(1)->mapTo(&window, album->handle(1)->rect().center()), QPoint(0,-55));
@@ -798,6 +809,13 @@ private slots:
             QTest::qWait(60);
             const int initial = dock->width();
             const QPoint dockTopLeft = window.mapFromGlobal(dock->mapToGlobal(QPoint(0, 0)));
+            const QSize centralBefore = window.centralWidget()->size();
+            window.resizeDocks({dock}, {initial + 70}, Qt::Horizontal);
+            QTest::qWait(40);
+            qInfo() << "Dock programmatic resize" << dock->objectName() << initial << dock->width()
+                    << "central before/after" << centralBefore << window.centralWidget()->size();
+            window.resizeDocks({dock}, {initial}, Qt::Horizontal);
+            QTest::qWait(30);
             const QPoint boundary(dockTopLeft.x()-5, dockTopLeft.y()+dock->height()/2);
             qInfo() << "Dock resize probe" << dock->objectName() << "area" << window.dockWidgetArea(dock)
                     << "geometry" << dock->geometry() << "mapped top-left" << dockTopLeft
