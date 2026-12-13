@@ -14,6 +14,7 @@
 - Startup: 20 processes / median 129.05 ms / observed P95 235.81 ms.
 - UI comparison с 0.4.5: 92.4922% exact RGB pixels / MAE 5.98486 / SSIM 0.962206. Полная parity не подтверждена.
 - Final artifact: 107007505 bytes; SHA-256 632755e462dbce3411a8ca5926dcda1dd0eabd9a6b52bed9f9a116aefa8b26d2; BUILD_MANIFEST 49/49, SHA256SUMS 51/51.
+- Архив main 0.1.2: внешний SHA/sidecar подтверждены, внутренний manifest INCOMPLETE — в ZIP отсутствует .gitignore, указанный в двух внутренних списках; архив остаётся только историческим reference.
 - Статус: UI_COMPARISON_ONLY; Windows 10/11 manual acceptance, UI parity и полный license clearance остаются открытыми.
 - PR #6 остаётся Draft; эта governance ветка создана отдельно от exact candidate HEAD.
 

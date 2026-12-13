@@ -24,7 +24,12 @@
           "SHA256SUMS.txt",
           "QA_REPORT_RU.md",
           "LICENSES_AND_NOTICES.md"
-        ]
+        ],
+        "status": "INCOMPLETE",
+        "knownOmissions": [
+          "ImageExplorerProfessional/.gitignore"
+        ],
+        "note": "Both SHA256SUMS.txt and BUILD_MANIFEST.json refer to .gitignore, which is absent from the ZIP. Archive SHA-256/sidecar are valid; this archive remains a historical reference and is not used as the 0.4.6 source base."
       },
       "decision": "Keep main unchanged; use only as historical reference."
     },

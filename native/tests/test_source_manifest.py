@@ -24,6 +24,20 @@ class SourceManifestTests(unittest.TestCase):
         self.assertEqual(source_manifest.classify_file("native/tests/fixtures/ocr_en.png"), "test-fixture")
         self.assertEqual(source_manifest.classify_file("IEP_0.1.2_WINDOWS_EXE_BUILDKIT.zip"), "historical-reference-archive")
 
+    def test_known_legacy_manifest_omission_is_explicitly_classified(self):
+        self.assertTrue(source_manifest.is_known_reference_manifest_omission(
+            "IEP_0.1.2_WINDOWS_EXE_BUILDKIT.zip",
+            "SHA256SUMS.txt:1: missing entry .gitignore",
+        ))
+        self.assertFalse(source_manifest.is_known_reference_manifest_omission(
+            "IEP_0.4.5_NATIVE_SOURCE.zip",
+            "SHA256SUMS.txt:1: missing entry .gitignore",
+        ))
+        self.assertFalse(source_manifest.is_known_reference_manifest_omission(
+            "IEP_0.1.2_WINDOWS_EXE_BUILDKIT.zip",
+            "SHA256SUMS.txt:1: SHA-256 mismatch for source.cpp",
+        ))
+
     def test_historical_source_zip_without_binaries_is_allowed(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "reference.zip"

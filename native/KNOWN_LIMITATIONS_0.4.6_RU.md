@@ -18,6 +18,7 @@
 - Microsoft VC++ runtime и DXC runtime требуют точной provenance/redistribution evidence.
 - Tesseract traineddata Apache-2.0 notice добавлен; package должен подтвердить его наличие и SHA.
 - В репозитории не объявлена собственная project license.
+- Исторический ZIP 0.1.2 имеет неполный внутренний manifest: .gitignore указан в SHA256SUMS/BUILD_MANIFEST, но отсутствует в архиве. Он не используется как активная база.
 - Не все функции Python 0.4.5 перенесены в C++20.
 - WIC, RAW, HEIC/HEIF, AVIF, JPEG XL, PDF/PSD, fuzzing и decoder worker isolation остаются открытыми.
 - Startup P95 измерен на warm OS cache и CI runner; это не обещание времени запуска на пользовательском ПК.

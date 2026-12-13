@@ -36,6 +36,9 @@ SOURCE_EXTENSIONS = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", "
 CONFIG_EXTENSIONS = {".json", ".yml", ".yaml", ".toml", ".ini", ".cmake", ".bat", ".ps1"}
 CACHE_ENTRY = re.compile(r"(^|/)(__pycache__|\.pytest_cache|\.mypy_cache|node_modules)(/|$)|\.py[co]$", re.I)
 LOG_ENTRY = re.compile(r"\.(log|out|err)$", re.I)
+KNOWN_REFERENCE_ARCHIVE_OMISSIONS = {
+    "IEP_0.1.2_WINDOWS_EXE_BUILDKIT.zip": (".gitignore",),
+}
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -146,6 +149,11 @@ def _verify_build_manifest(zf: zipfile.ZipFile, names: set[str], manifest_name: 
         if expected_size is not None and len(data) != int(expected_size):
             errors.append(f"{manifest_name}: size mismatch for {relative}")
     return errors
+
+
+def is_known_reference_manifest_omission(archive_name: str, error: str) -> bool:
+    allowed = KNOWN_REFERENCE_ARCHIVE_OMISSIONS.get(archive_name, ())
+    return any(f"missing entry {name}" in error for name in allowed)
 
 
 def inspect_zip_archive(path: Path) -> dict[str, Any]:
@@ -271,8 +279,20 @@ def build_manifest(root: Path, source_commit: str | None = None, source_branch: 
                 record["archiveAudit"] = archive_audit
                 if archive_audit["binaryEntries"]:
                     errors.append(f"{relative}: contains vendor/build binary entries: {archive_audit['binaryEntries'][:8]}")
-                if archive_audit["internalManifestErrors"]:
-                    errors.extend(f"{relative}: {item}" for item in archive_audit["internalManifestErrors"])
+                known_omissions = [
+                    item for item in archive_audit["internalManifestErrors"]
+                    if is_known_reference_manifest_omission(path.name, item)
+                ]
+                unresolved_manifest_errors = [
+                    item for item in archive_audit["internalManifestErrors"]
+                    if item not in known_omissions
+                ]
+                if known_omissions:
+                    archive_audit["knownManifestOmissions"] = known_omissions
+                    if not unresolved_manifest_errors:
+                        archive_audit["internalManifestStatus"] = "INCOMPLETE"
+                if unresolved_manifest_errors:
+                    errors.extend(f"{relative}: {item}" for item in unresolved_manifest_errors)
                 sidecar = _sidecar_status(root, path, digest)
                 if sidecar["status"] in {"FAIL", "INVALID"}:
                     errors.append(f"{relative}: external SHA-256 sidecar verification failed: {sidecar}")
