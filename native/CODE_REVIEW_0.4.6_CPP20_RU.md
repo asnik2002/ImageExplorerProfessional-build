@@ -257,3 +257,13 @@ Toolbar actions now invoke separate modes: exact-only uses SHA-256 and skips per
 ## P1 — image comparison workspace
 
 Replaced the compare placeholder with a working two-image comparison dialog. It requires two selected thumbnails (Ctrl/Shift) and offers side-by-side, opacity-controlled overlay, and amplified RGB difference modes. One zoom slider controls both images. Inputs are decoded through the bounded preview decoder at up to 1600×1600; the comparison is visual inspection, not a full-resolution forensic pixel-diff. A UI integration test checks all three modes, opacity control, and synchronized zoom range. CI #206 pending.
+
+
+## P0-04 review — dynamic codec matrix and malformed payloads
+
+The previous decoder matrix asserted only PNG/JPEG/TIFF/WebP positive fixtures, while the runtime registry could expose additional Qt codecs. The new candidate iterates the runtime read/write capability list and requires every bidirectional codec to round-trip a 16x16 sample. It also tests malformed payload rejection for every installed reader extension, content-based detection when a PNG is named .jpg, and positive SVG/GIF decoding through ImageDecoder. This is still not a complete decoder security boundary: Qt plugin enumeration is not equivalent to WIC coverage, read-only codecs need dedicated positive fixtures, and process isolation/fuzzing remain open.
+
+
+## P0-04 follow-up — positive fixtures for read-only codecs
+
+CI #255 showed 21 runtime formats: 17 read/write codecs passed round-trip, while GIF/SVG/SVGZ/TGA were read-only. All 21 rejected malformed payloads; GIF and SVG positive fixtures passed. The next candidate adds a minimal uncompressed TGA fixture and a standards-compliant gzip-wrapped SVGZ fixture so the currently installed read-only formats all have positive coverage. The gzip test helper emits one stored DEFLATE block and computes the trailer CRC32/ISIZE; it does not add a runtime dependency.

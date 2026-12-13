@@ -277,3 +277,19 @@
 
 
 - Исправлена ошибка Windows API 87 при финальном rename: для same-directory операции используется RootDirectory=NULL и полный абсолютный путь; родительские дескрипторы остаются заблокированными от удаления/переименования. Исправление ожидает повторного Windows CI.
+
+
+- Исправлен регрессионный дефект Animated GIF из CI #253: исключено повторное открытие собственного QTemporaryFile через эксклюзивный Windows SafeFileOps handle. Кодирование выполняется в QBuffer с лимитом 256 МиБ, готовый файл создаётся атомарно. Добавлены проверки сохранения существующего GIF и отсутствия частичного файла при ошибке декодирования. Ожидается полный Windows CI.
+
+
+## P0-04 decoder hardening — next candidate slice
+
+- Added dynamic round-trip assertions for every installed Qt codec that advertises both read and write support; CI logs each runtime codec capability.
+- Added malformed-payload rejection for every installed Qt reader format, testing both probe and preview paths.
+- Added a positive content-sniffing test for PNG bytes with a misleading JPEG extension, plus an SVG vector fixture and GIF through the shared ImageDecoder path.
+- Existing oversized PNG headers, allocation guard, truncated PNG and multi-page TIFF tests remain mandatory.
+- This is an incremental P0-04 test-hardening slice, not full closure: WIC adapters, dedicated positive fixtures for read-only codecs, RAW/HEIC/AVIF/JXL/PDF, fuzzing and decoder process isolation remain open.
+- Windows CI for the exact candidate SHA is required before marking this slice verified.
+
+
+- Следующий P0-04 candidate: добавлены положительные fixtures для двух read-only Qt codecs — минимальный uncompressed TGA и gzip-wrapped SVGZ. Это закрывает fixture coverage для текущих read-only GIF/SVG/SVGZ/TGA после проверки нового Windows CI.

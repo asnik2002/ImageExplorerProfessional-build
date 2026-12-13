@@ -352,3 +352,44 @@ CI #205: SUCCESS, 37/37 core и 6/6 UI. Кандидат №205 собран и 
 - Запуск: медиана 128.56 мс; наблюдаемый P95 652.43 мс (есть два выброса из 20 запусков). Каталог 100 000 записей: вставка 6 734 мс, keyset-запрос 83 мс.
 
 P0-03 SafeFileOps прошёл отдельную полную Windows-проверку в CI #241 на кандидатной ветке: 45 core, 8 UI, 3/3 CTest и 10 обязательных проверок файловых операций. Реализация, тесты и Release Gate переносятся на активную линию `cpp20-migration-0.4.6`; интегрированный статус будет подтверждён только новым полным CI после переноса. Текущая сборка остаётся `UI_COMPARISON_ONLY`, не production-релиз.
+
+
+## 13.12.2026 — устранение GIF file-lock regression
+
+CI #253: CMake и MSVC Release build прошли, но QtTest завершился с 45 PASS / 1 FAIL / 0 SKIP. Ошибка: `animatedGifEncodesTransitions`, Windows error 32 при попытке открыть временный GIF через эксклюзивный SafeFileOps handle. SafeFileOps P0-03 не был повторно принят в этом запуске, поскольку общий тестовый шаг остановился раньше отдельного Release Gate.
+
+Исправление кандидата: AnimatedGif пишет GIF в QBuffer с ограничением 256 МиБ и атомарно создаёт итоговый файл через SafeFileOps::writeNewAtomically. Тест дополнен проверкой неизменности существующего файла и отсутствия частичного результата при ошибке декодирования. Статус: IMPLEMENTED IN CANDIDATE / WINDOWS CI PENDING.
+
+
+## 13.12.2026 — current candidate verification and next P0-04 slice
+
+CI #254 on candidate `36d487db32c10606fde654753fd256e9e86f9394` completed successfully:
+- MSVC x64 Release: PASS; core 46/46, UI 9/9, CTest 3/3.
+- SafeFileOps P0-03 Release Gate: 10/10 PASS; no failed or skipped tests.
+- GIF core transitions, no-overwrite and no-partial-output checks: PASS; UI animated GIF export: PASS.
+- EXE/OCR smoke, normal/emergency shutdown and close-during-indexing: PASS.
+- UI parity: 92.4922% exact RGB pixels, SSIM 0.962206.
+- Startup: median 157.80 ms, observed p95 313.45 ms. Catalogue 100k: insert 6,101 ms, keyset query 101 ms.
+- EXE SHA-256: `ce1eb704e4cf46ce7a99d9c619e445dcf073edca17edc8da87e59ca98ead229c`.
+- Run: https://github.com/asnik2002/ImageExplorerProfessional-build/actions/runs/49082924069
+
+P0-03 is verified on this candidate and ready for manual acceptance. The package remains UI_COMPARISON_ONLY and is not a production release.
+
+Next candidate slice: P0-04 expands decoder regression coverage to every installed read/write codec, malformed payloads for every installed reader, content-vs-extension detection, SVG and GIF positive fixtures. WIC, RAW/HEIC/AVIF/JXL/PDF and process isolation remain separate open work.
+
+
+## CI #255 — P0-04 decoder matrix slice
+
+Windows CI #255 on `940f42d0359dd2477c676ee0d9b0fe830ddf08cf` completed successfully:
+- Core QtTest 49/49, UI QtTest 9/9, CTest 3/3; no failed or skipped tests.
+- 17 installed read/write Qt codecs round-tripped successfully.
+- All 21 installed reader formats rejected malformed payloads in both probe and preview paths.
+- PNG bytes with a .jpg extension were detected as PNG; SVG and GIF positive fixtures passed.
+- SafeFileOps P0-03 gate: 10/10 PASS.
+- EXE/OCR smoke, shutdown, close-during-indexing, startup and 100k catalogue checks: PASS.
+- UI parity: 92.4922% exact pixels, SSIM 0.962206.
+- EXE SHA-256: `ccc94e6116248cf9e7ccb95aa9e1c8b7143a83f076134ba9551c934ed184f778`.
+- Package ZIP SHA-256: `6eab4383a2819db4ee361b17fdaff997ca1eff535d6c6154cdf119ba13d94a28`.
+- Run: https://github.com/asnik2002/ImageExplorerProfessional-build/actions/runs/49083733911
+
+The next candidate adds positive TGA and SVGZ fixtures; WIC/RAW/HEIC/AVIF/JPEG XL/PDF and decoder isolation remain open.

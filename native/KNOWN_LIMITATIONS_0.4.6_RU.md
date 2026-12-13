@@ -197,3 +197,18 @@ If the library catalog already contains a SHA-256 for an image, the move workflo
 ## Win32 rename correction pending verification
 
 The first runtime test run exposed Windows error 87 from the handle-based same-directory rename. The candidate now uses RootDirectory=NULL with a fully qualified target path, while holding the validated parent-directory handles to prevent directory substitution. The rename remains no-overwrite. This correction is pending a new Windows CI run.
+
+
+## Animated GIF — bounded atomic output
+
+The GIF encoder now writes into a bounded QBuffer (maximum encoded payload 256 MiB) and commits the completed byte array through SafeFileOps::writeNewAtomically. It no longer reopens its own QTemporaryFile through an exclusive Windows source handle. A failed decode, cancellation, or encoding error leaves no partial output; existing destinations are never overwritten. The memory cap is intentional and must be reflected in the UI help.
+
+
+## P0-04 decoder test hardening — candidate
+
+The next candidate expands tests to dynamically round-trip every installed Qt format that supports both reading and writing, reject malformed payloads for every installed reader format, verify magic/content detection when the file extension is wrong, and decode SVG/GIF through the shared ImageDecoder path. This does not yet add WIC, RAW, HEIC/HEIF, AVIF, JPEG XL, PDF or PSD decoders. Dedicated positive fixtures for read-only formats, fuzzing, worker-process isolation and full-file integrity verification remain open.
+
+
+## P0-04 read-only codec fixtures — next candidate
+
+CI #255 verified 17 read/write Qt codecs by round-trip and rejected malformed payloads for all 21 installed reader formats. Positive GIF and SVG fixtures also passed. The next candidate adds positive fixtures for the remaining read-only TGA and SVGZ codecs. Full P0-04 remains open for WIC, RAW, HEIC/HEIF, AVIF, JPEG XL, PDF/PSD, fuzzing, decoder worker-process isolation and memory/RSS stress.
