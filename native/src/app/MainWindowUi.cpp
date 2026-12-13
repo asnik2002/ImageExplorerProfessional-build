@@ -345,6 +345,7 @@ void MainWindow::buildUi() {
     detailLabel_->setObjectName(QStringLiteral("IEPPreviewInfo"));
     detailLabel_->setWordWrap(true);
     detailLabel_->setMaximumHeight(48);
+    detailLabel_->setMinimumHeight(20);
     previewLayout->addWidget(detailLabel_);
 
     mainSplitter_->addWidget(previewPanel_);
@@ -525,6 +526,7 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
     rootsTree_->setObjectName(QStringLiteral("IEPRootsTree"));
     rootsTree_->setHeaderHidden(true);
     rootsTree_->setMinimumWidth(180);
+    rootsTree_->setMinimumHeight(74);
     rootsTree_->setContextMenuPolicy(Qt::CustomContextMenu);
     rootsTree_->setSelectionMode(QAbstractItemView::SingleSelection);
     auto* allImages = new QTreeWidgetItem(QStringList{tr("Все изображения")});
