@@ -2,6 +2,10 @@
 #include "iep/core/OcrEngine.h"
 #include "iep/core/ImageMetadataReader.h"
 #include <QDataStream>
+#include "iep/core/ImageDecoder.h"
+#ifdef _WIN32
+#include <windows.h>
+#endif
 #include <QApplication>
 #include <QDir>
 #include <QFile>
@@ -21,6 +25,29 @@
 #include <stdexcept>
 
 namespace {
+bool constrainPreviewWorker() {
+#ifdef _WIN32
+    // Keep the handle alive for the lifetime of this short-lived worker.
+    // Do not close a kill-on-close job while its own process is still running.
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    if (!job) return false;
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE |
+        JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_PROCESS_MEMORY |
+        JOB_OBJECT_LIMIT_JOB_MEMORY;
+    limits.BasicLimitInformation.ActiveProcessLimit = 1;
+    limits.ProcessMemoryLimit = 512ull * 1024 * 1024;
+    limits.JobMemoryLimit = 512ull * 1024 * 1024;
+    if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)) ||
+        !AssignProcessToJobObject(job, GetCurrentProcess())) {
+        CloseHandle(job);
+        return false;
+    }
+    return true;
+#else
+    return false;
+#endif
+}
 QString dataDirectory() {
     const QString overridePath = qEnvironmentVariable("IEP_DATA_DIR");
     if (!overridePath.isEmpty()) return overridePath;
@@ -56,11 +83,18 @@ int main(int argc, char* argv[]) {
     QCoreApplication::setApplicationVersion(QStringLiteral("0.4.6"));
     // Worker exits before opening the catalogue or persistent settings.
     const auto workerArgs = application.arguments();
-    if (workerArgs.contains(QStringLiteral("--wic-preview-worker"))) {
-        if (workerArgs.size() != 4 || workerArgs.at(1) != QStringLiteral("--wic-preview-worker")) return 20;
-        const auto image = iep::core::ImageMetadataReader::decodeWicPreview(
-            std::filesystem::path(workerArgs.at(2).toStdWString()));
-        if (image.isNull()) return 21;
+    if (workerArgs.contains(QStringLiteral("--wic-preview-worker")) ||
+        workerArgs.contains(QStringLiteral("--qt-preview-worker"))) {
+        if (workerArgs.size() != 4 ||
+            (workerArgs.at(1) != QStringLiteral("--wic-preview-worker") &&
+             workerArgs.at(1) != QStringLiteral("--qt-preview-worker"))) return 20;
+        if (!constrainPreviewWorker()) return 24;
+        const auto path = std::filesystem::path(workerArgs.at(2).toStdWString());
+        QImage image = workerArgs.at(1) == QStringLiteral("--wic-preview-worker")
+            ? iep::core::ImageMetadataReader::decodeWicPreview(path)
+            : iep::core::ImageDecoder::decodePreview(path, QSize(2048,2048)).image;
+        image = image.convertToFormat(QImage::Format_RGBA8888);
+        if (image.isNull() || image.width()>2048 || image.height()>2048) return 21;
         QFile output(workerArgs.at(3));
         if (!output.open(QIODevice::WriteOnly | QIODevice::NewOnly)) return 22;
         QDataStream stream(&output);

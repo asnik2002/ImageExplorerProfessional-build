@@ -1459,6 +1459,11 @@ void NativeCoreTests::quarantineReserveNeverOverwritesOrDeletesOriginal() {
     QVERIFY(QuarantineReserve::restore(staged.entry,target).ok);
     QVERIFY(!QuarantineReserve::restore(staged.entry,target).ok);
     QVERIFY(std::filesystem::exists(original));
+    QVERIFY(std::filesystem::exists(staged.entry/"intent.json"));
+    // Simulate interruption after payload copy, before commit.
+    QVERIFY(std::filesystem::remove(staged.entry/"manifest.json"));
+    QVERIFY(QuarantineReserve::recover(staged.entry,original).ok);
+    QVERIFY(!QuarantineReserve::recover(staged.entry,original).ok);
     const auto tampered = staged.entry / "payload.bin";
     QFile file(QString::fromStdWString(tampered.wstring()));
     QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
@@ -1489,6 +1494,8 @@ void NativeCoreTests::indexedExifAndCachedDuplicateGroups() {
     QCOMPARE(db.searchAssets(query).size(), std::size_t(1));
     query.exifText = "Nikon"; QVERIFY(db.searchAssets(query).empty());
     query.exifText = "EOS 5D"; QCOMPARE(db.searchAssets(query).size(), std::size_t(1));
+    query.exifKey = "make"; QVERIFY(db.searchAssets(query).empty());
+    query.exifKey = "model"; QCOMPARE(db.searchAssets(query).size(), std::size_t(1));
     auto groups = db.cachedDuplicateGroups();
     QCOMPARE(groups.size(), std::size_t(1));
     QCOMPARE(groups.front().count, std::int64_t(2));

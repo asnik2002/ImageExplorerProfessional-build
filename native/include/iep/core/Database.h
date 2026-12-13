@@ -49,6 +49,8 @@ struct AssetHashUpdate {
     std::string sha256;
     std::string phash;
     std::string dhash;
+    std::int64_t expectedSize{-1};
+    std::string expectedPath;
 };
 
 struct CachedDuplicateGroup {
@@ -58,6 +60,7 @@ struct CachedDuplicateGroup {
 };
 struct AssetSearchQuery {
     std::string text;          // Searches filename, path, tags and (optionally) current OCR text.
+    std::string exifKey;       // Optional literal substring of EXIF query path.
     std::string exifText;      // Literal substring of indexed EXIF values; ASCII case-insensitive.
     std::string ocrText;       // Explicit OCR-only filter, ANDed with other filters.
     std::string extension;     // Optional extension, with or without a leading dot.

@@ -78,6 +78,7 @@ private:
         int batchTotal{0};
         int batchSaved{0};
         int batchFailed{0};
+        int batchPagesSaved{0};
         bool persisted{false};
         bool cancelled{false};
     };
@@ -96,6 +97,8 @@ private:
         int errors{0};
         int exactCount{0};
         int similarCount{0};
+        bool globalRehash{false};
+        std::vector<iep::core::CachedDuplicateGroup> freshGroups;
         bool cancelled{false};
         std::string error;
     };
@@ -114,7 +117,9 @@ private:
     void recognizeSelected();
     void recognizeBatch();
     void showCachedDuplicateGroups();
-    void showIsolatedWicPreview();
+    void showIsolatedWicPreview(bool useQt = false);
+    void rehashCatalogue();
+    void recoverQuarantineReserve();
     void stageQuarantineReserve();
     void restoreQuarantineReserve();
     void toggleSlideshow();

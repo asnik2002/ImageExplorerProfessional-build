@@ -22,6 +22,9 @@ QuarantineReserveResult QuarantineReserve::stage(const std::filesystem::path& so
     const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
     const auto entry = root / ("iep-reserve-" + id);
     if (!std::filesystem::create_directory(entry,ec) || ec) return failure({}, "Cannot create unique reserve entry.");
+    const auto intent = SafeFileOps::writeNewAtomically(entry/"intent.json",
+        QByteArrayLiteral(R"({"schemaVersion":1,"state":"PREPARED_BACKUP_ONLY"})"));
+    if (!intent.ok) return failure(entry,"Could not persist reserve intent: "+intent.message);
     const auto copy = SafeFileOps::copyVerified(source,entry/"payload.bin");
     if (!copy.ok) return failure(entry,"Reserve copy failed: "+copy.message);
     QJsonObject manifest;
@@ -32,6 +35,33 @@ QuarantineReserveResult QuarantineReserve::stage(const std::filesystem::path& so
     const auto saved = SafeFileOps::writeNewAtomically(entry/"manifest.json",
         QJsonDocument(manifest).toJson(QJsonDocument::Compact));
     if (!saved.ok) return failure(entry,"Manifest failed; original and reserve payload retained: "+saved.message);
+    return {true,entry,{}};
+}
+QuarantineReserveResult QuarantineReserve::recover(const std::filesystem::path& entry,
+                                                  const std::filesystem::path& original) {
+    std::error_code ec;
+    if (std::filesystem::exists(entry/"manifest.json",ec) || ec)
+        return failure(entry,"Entry already committed or cannot be inspected.");
+    QFile intent(ImageDecoder::toQString(entry/"intent.json"));
+    if (!intent.open(QIODevice::ReadOnly) || intent.size()>8192 ||
+        QJsonDocument::fromJson(intent.read(8193)).object().value(QStringLiteral("state")).toString()
+            != QStringLiteral("PREPARED_BACKUP_ONLY")) return failure(entry,"No valid prepared intent.");
+    // Verify both files by SafeFileOps copies into a private, unique comparison directory.
+    // Never remove or overwrite the original or incomplete payload.
+    const auto comparison=entry/("verify-"+QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString());
+    if (!std::filesystem::create_directory(comparison,ec) || ec) return failure(entry,"Cannot create verification directory.");
+    const auto a=SafeFileOps::copyVerified(original,comparison/"original.bin");
+    const auto b=SafeFileOps::copyVerified(entry/"payload.bin",comparison/"payload.bin");
+    if (!a.ok || !b.ok || a.sha256!=b.sha256 || a.sizeBytes!=b.sizeBytes)
+        return failure(entry,"Original and reserve do not match; verification copies retained.");
+    QJsonObject obj;
+    obj.insert(QStringLiteral("schemaVersion"),1);
+    obj.insert(QStringLiteral("state"),QStringLiteral("BACKUP_ONLY"));
+    obj.insert(QStringLiteral("sha256"),QString::fromLatin1(b.sha256.toHex()));
+    obj.insert(QStringLiteral("sizeBytes"),QString::number(static_cast<qulonglong>(b.sizeBytes)));
+    const auto commit=SafeFileOps::writeNewAtomically(entry/"manifest.json",QJsonDocument(obj).toJson(QJsonDocument::Compact));
+    if (!commit.ok) return failure(entry,"Could not commit recovered manifest: "+commit.message);
+    // Leave verification copies for manual review; no deletion in recovery.
     return {true,entry,{}};
 }
 QuarantineReserveResult QuarantineReserve::restore(const std::filesystem::path& entry,

@@ -13,6 +13,8 @@ public:
     [[nodiscard]] static QuarantineReserveResult stage(const std::filesystem::path& source,
                                                       const std::filesystem::path& root);
     // Restores to a user-chosen new path; never overwrites or consumes the backup.
+    [[nodiscard]] static QuarantineReserveResult recover(const std::filesystem::path& entry,
+                                                        const std::filesystem::path& original);
     [[nodiscard]] static QuarantineReserveResult restore(const std::filesystem::path& entry,
                                                         const std::filesystem::path& destination);
 };
