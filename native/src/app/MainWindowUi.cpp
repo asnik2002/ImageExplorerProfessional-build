@@ -313,7 +313,24 @@ void MainWindow::buildUi() {
     previewHeader->addWidget(zoomSlider_);
     zoomLabel_ = new QLabel(QStringLiteral("100%"), previewPanel_);
     previewHeader->addWidget(zoomLabel_);
-    previewLayout->addLayout(previewHeader);
+    // Keep the preview toolbar usable without forcing the entire central workspace
+    // to remain as wide as the sum of every button. At narrower window sizes the
+    // toolbar scrolls horizontally, leaving the main splitter and dock separators
+    // free to resize.
+    previewHeader->adjustSize();
+    auto* previewHeaderScroll = new QScrollArea(previewPanel_);
+    previewHeaderScroll->setObjectName(QStringLiteral("IEPPreviewHeaderScroll"));
+    previewHeaderScroll->setFrameShape(QFrame::NoFrame);
+    previewHeaderScroll->setWidgetResizable(false);
+    previewHeaderScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    previewHeaderScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    previewHeaderScroll->setMinimumSize(0, 0);
+    previewHeaderScroll->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    previewHeader->setMinimumWidth(0);
+    previewHeaderScroll->setWidget(previewHeader);
+    previewLayout->addWidget(previewHeaderScroll);
+    previewLayout->setSizeConstraint(QLayout::SetNoConstraint);
+    previewPanel_->setMinimumWidth(260);
 
     previewCanvas_ = new PreviewCanvas(previewPanel_);
     previewCanvas_->setMessage(tr("Выберите изображение"));
