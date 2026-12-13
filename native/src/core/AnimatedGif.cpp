@@ -2,7 +2,9 @@
 #include "iep/core/ImageDecoder.h"
 #include "iep/core/SafeFileOps.h"
 #include <gif_lib.h>
-#include <QTemporaryFile>
+#include <QBuffer>
+#include <QByteArray>
+#include <QIODevice>
 #include <QFileInfo>
 #include <QPainter>
 #include <array>
@@ -11,9 +13,13 @@
 namespace iep::core {
 namespace {
 int writeBytes(GifFileType* gif, const GifByteType* bytes, int n) {
-    auto* tmp = static_cast<QTemporaryFile*>(gif->UserData);
-    if (tmp->pos() + n > 256ll * 1024 * 1024) return 0;
-    return int(tmp->write(reinterpret_cast<const char*>(bytes), n));
+    auto* output = static_cast<QIODevice*>(gif->UserData);
+    constexpr qint64 maximumEncodedBytes = 256ll * 1024 * 1024;
+    if (output == nullptr || n <= 0) return 0;
+    const qint64 position = output->pos();
+    if (position < 0 || qint64(n) > maximumEncodedBytes - position) return 0;
+    const qint64 written = output->write(reinterpret_cast<const char*>(bytes), qint64(n));
+    return written == n ? n : 0;
 }
 
 QString loadPhoto(const QString& path, QSize size, QImage& canvas) {
@@ -55,11 +61,20 @@ QString writeAnimatedGif(const QStringList& sources, const QString& output,
         options.size.width() > 1280 || options.size.height() > 1280 ||
         options.holdMs < 100 || options.holdMs > 10000) return QStringLiteral("Недопустимые параметры GIF.");
     if (QFileInfo::exists(output)) return QStringLiteral("Выберите новое имя: файл уже существует.");
-    QTemporaryFile tmp;
-    if (!tmp.open()) return tmp.errorString();
+    // Encode into a bounded memory buffer. Reopening a QTemporaryFile through
+    // the exclusive Windows SafeFileOps source handle can conflict with the
+    // temporary file's own handle lifetime; QBuffer avoids that second handle.
+    // The completed bytes are committed once through SafeFileOps' atomic writer.
+    QByteArray encoded;
+    QBuffer outputBuffer(&encoded);
+    if (!outputBuffer.open(QIODevice::WriteOnly))
+        return QStringLiteral("Не удалось открыть буфер GIF.");
     int code = 0;
-    auto* gif = EGifOpen(&tmp, writeBytes, &code);
-    if (!gif) return QStringLiteral("Ошибка инициализации GIF.");
+    auto* gif = EGifOpen(&outputBuffer, writeBytes, &code);
+    if (!gif) {
+        outputBuffer.close();
+        return QStringLiteral("Ошибка инициализации GIF.");
+    }
     EGifSetGifVersion(gif, true);
     bool ok = EGifPutScreenDesc(gif, options.size.width(), options.size.height(), 8, 0, nullptr) != GIF_ERROR;
     if (ok && options.loop) {
@@ -93,12 +108,13 @@ QString writeAnimatedGif(const QStringList& sources, const QString& output,
         current = next;
     }
     if (EGifCloseFile(gif, &code) == GIF_ERROR) ok = false;
+    outputBuffer.close();
     if (cancel.load()) return QStringLiteral("Отменено.");
     if (!error.isEmpty()) return error;
-    if (!ok || !tmp.flush()) return QStringLiteral("Ошибка записи GIF. Проверьте место на диске и лимит 256 МиБ.");
-    tmp.close();
-    const auto saved = SafeFileOps::copyVerified(std::filesystem::path(tmp.fileName().toStdWString()),
-                                                std::filesystem::path(output.toStdWString()));
+    if (!ok || encoded.isEmpty())
+        return QStringLiteral("Ошибка записи GIF. Проверьте место на диске и лимит 256 МиБ.");
+    const auto saved = SafeFileOps::writeNewAtomically(
+        std::filesystem::path(output.toStdWString()), encoded);
     return saved.ok ? QString() : QString::fromStdString(saved.message);
 }
 }

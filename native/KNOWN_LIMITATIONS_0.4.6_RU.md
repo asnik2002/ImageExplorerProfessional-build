@@ -197,3 +197,8 @@ If the library catalog already contains a SHA-256 for an image, the move workflo
 ## Win32 rename correction pending verification
 
 The first runtime test run exposed Windows error 87 from the handle-based same-directory rename. The candidate now uses RootDirectory=NULL with a fully qualified target path, while holding the validated parent-directory handles to prevent directory substitution. The rename remains no-overwrite. This correction is pending a new Windows CI run.
+
+
+## Animated GIF — bounded atomic output
+
+The GIF encoder now writes into a bounded QBuffer (maximum encoded payload 256 MiB) and commits the completed byte array through SafeFileOps::writeNewAtomically. It no longer reopens its own QTemporaryFile through an exclusive Windows source handle. A failed decode, cancellation, or encoding error leaves no partial output; existing destinations are never overwritten. The memory cap is intentional and must be reflected in the UI help.

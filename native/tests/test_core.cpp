@@ -312,8 +312,21 @@ void NativeCoreTests::animatedGifEncodesTransitions() {
                 QCOMPARE(frame.pixelColor(20,15), QColor(Qt::blue));
             else QCOMPARE(reader.nextImageDelay(), 80);
         }
+        QFile original(path);
+        QVERIFY(original.open(QIODevice::ReadOnly));
+        const QByteArray originalBytes = original.readAll();
+        original.close();
         QVERIFY(!writeAnimatedGif(paths, path, options, cancel).isEmpty());
+        QFile afterDuplicate(path);
+        QVERIFY(afterDuplicate.open(QIODevice::ReadOnly));
+        QCOMPARE(afterDuplicate.readAll(), originalBytes);
     }
+    const QString incomplete = tmp.filePath(QStringLiteral("incomplete.gif"));
+    const QStringList missingSecond{paths[0], tmp.filePath(QStringLiteral("missing.png"))};
+    GifOptions validOptions{tile.size(), 500, GifEffect::Dissolve, true};
+    QVERIFY(!writeAnimatedGif(missingSecond, incomplete, validOptions, cancel).isEmpty());
+    QVERIFY(!QFile::exists(incomplete));
+
     cancel.store(true);
     const QString absent = tmp.filePath(QStringLiteral("cancel.gif"));
     QVERIFY(!writeAnimatedGif(paths, absent, {}, cancel).isEmpty());

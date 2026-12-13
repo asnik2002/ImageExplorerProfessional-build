@@ -90,3 +90,10 @@ Run: https://github.com/asnik2002/ImageExplorerProfessional-build/actions/runs/4
 ## Integration into the active migration line
 
 The candidate branch has since diverged from the active `cpp20-migration-0.4.6` line (10 commits ahead and 19 behind). It is intentionally not merged wholesale: the verified SafeFileOps implementation, tests, MainWindow changes and P0-03 release gate are being ported onto the current migration line so that the newer UI, shutdown, OCR and catalogue work is preserved. The integrated branch must pass a fresh full Windows CI run before P0-03 is marked complete for the release candidate.
+
+
+## Follow-up regression found on the integrated main line — CI #253
+
+After SafeFileOps was integrated into the current migration branch, CI #253 exposed a separate animated-GIF regression: the encoder wrote to a QTemporaryFile, closed it, then immediately reopened that same path using SafeFileOps' exclusive Windows source handle. The Windows runner returned sharing violation 32. This is not a SafeFileOps test failure; it is a caller-side temporary-file lifetime/locking conflict.
+
+The GIF encoder now writes to a bounded QBuffer (256 MiB maximum) and commits the completed payload with SafeFileOps::writeNewAtomically. Regression coverage verifies all four transitions, no-overwrite preservation of existing GIFs, and no partial output when a later source image cannot be decoded. The full Windows CI must rerun on the new merged candidate before acceptance.
