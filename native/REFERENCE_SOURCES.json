@@ -1,0 +1,171 @@
+{
+  "schemaVersion": 1,
+  "repository": "asnik2002/ImageExplorerProfessional-build",
+  "policy": "Immutable reference sources; candidate work starts from the exact 0.4.6 safeops HEAD and proceeds only on cpp20-migration-0.4.6-safeops-governance.",
+  "selectedSources": [
+    {
+      "id": "main-0.1.2",
+      "role": "preserved legacy MASTER/reference",
+      "branch": "main",
+      "commit": "8ab45f08d8ea85e48a2bcd3e5eebd23051b8561b",
+      "commitDateUtc": "2026-12-10T03:23:46Z",
+      "treeSha": "1fe7635bd52eae93600bc938d1d8a024a0db8197",
+      "archivePath": "ChatGPT Library:/IEP_0.1.2_WINDOWS_EXE_BUILDKIT.zip",
+      "archiveCreatedAtUtc": "2026-12-10T02:58:40Z",
+      "archiveSizeBytes": 64291,
+      "archiveSha256": "40e55a8de015e8c930c17b0c82d63d5eecc1f40588f98be80b44a8625880fe6c",
+      "sidecarVerified": true,
+      "internalManifest": {
+        "files": 30,
+        "totalBytes": 150826,
+        "sourceTreeSha256": "d7eadad43484cce28862e94f7ff4e74dcbd1dfa9b63b16d194b7987de15677b4",
+        "filesPresent": [
+          "BUILD_MANIFEST.json",
+          "SHA256SUMS.txt",
+          "QA_REPORT_RU.md",
+          "LICENSES_AND_NOTICES.md"
+        ]
+      },
+      "decision": "Keep main unchanged; use only as historical reference."
+    },
+    {
+      "id": "reference-0.4.5",
+      "role": "functional and visual reference",
+      "branch": "professional-0.4.5-search-index",
+      "commit": "ad479b05b87c9c12e8e8101f2072b7212906279f",
+      "commitDateUtc": "2026-12-13T06:10:03Z",
+      "treeSha": "0e3e51b37d02137c1b8a9f2024dc7e0382502af7",
+      "archivePath": "ChatGPT Library:/IEP_0.4.5_NATIVE_SOURCE.zip",
+      "archiveCreatedAtUtc": "2026-12-11T16:29:50.256950Z",
+      "archiveSizeBytes": 231635,
+      "archiveSha256": "4aa963f93f414a5561c00cae7ab8c488cf55523e984cd5ec82b1e065b761271b",
+      "sidecarVerified": true,
+      "archiveEntries": 56,
+      "internalManifest": "No internal SHA256SUMS/BUILD_MANIFEST found; contains PROJECT_STATE, QA_REPORT, benchmark reports and dependency/license documentation.",
+      "archiveWarnings": [
+        "Contains qa-tests.log; do not unpack this historical archive into active Git source."
+      ],
+      "decision": "The Git reference branch commit is authoritative for 0.4.5 UI comparison; the Library ZIP is a dated supporting snapshot."
+    },
+    {
+      "id": "candidate-0.4.6",
+      "role": "immutable C++20 candidate baseline",
+      "branch": "cpp20-migration-0.4.6-safeops",
+      "commit": "2c684cb6d1669c71db7710b93c2166d5c3b01f0a",
+      "commitDateUtc": "2026-12-13T08:21:15Z",
+      "treeSha": "393a3955d94ff55c6ad69c5f2fed578b46167b8b",
+      "treeEntries": 134,
+      "trackedBlobCount": 116,
+      "trackedBytes": 1748855,
+      "sourceArchive": "No separate full source ZIP; source of truth is the Git commit/tree.",
+      "candidatePackage": {
+        "path": "ChatGPT Library:/ImageExplorerProfessional_0.4.6_CXX20_CANDIDATE.zip",
+        "createdAtUtc": "2026-12-13T08:31:39Z",
+        "sizeBytes": 53311556,
+        "sha256": "e89116b46fbfc69dcc0f9e8c21c88bae043104a88badfcdecb42e04faa6b00c9",
+        "internalManifest": "NATIVE_BUILD_MANIFEST.json; 35/35 payload file hashes verified."
+      },
+      "decision": "Exact starting point for the new governance candidate; do not modify this branch."
+    },
+    {
+      "id": "candidate-0.4.6-ui-comparison-run259",
+      "role": "latest complete Windows candidate package and evidence",
+      "workflowRunId": 49086596591,
+      "workflowRunUrl": "https://github.com/asnik2002/ImageExplorerProfessional-build/actions/runs/49086596591",
+      "artifactId": 16665185739,
+      "artifactName": "ImageExplorerProfessional-0.4.6-UI-COMPARISON-Windows-x64",
+      "sourceCommit": "2c684cb6d1669c71db7710b93c2166d5c3b01f0a",
+      "sizeBytes": 107007505,
+      "sha256": "632755e462dbce3411a8ca5926dcda1dd0eabd9a6b52bed9f9a116aefa8b26d2",
+      "sha256MatchesGitHubArtifactDigest": true,
+      "buildManifest": "dist/native/BUILD_MANIFEST.json; 49 payload files verified.",
+      "checksumList": "dist/native/SHA256SUMS.txt; 51 entries verified.",
+      "status": "UI_COMPARISON_ONLY",
+      "productionReleaseEligible": false
+    }
+  ],
+  "historicalArchives": [
+    {
+      "version": "0.2.0",
+      "path": "GitHub tree: IEP_0.2.0_NATIVE_SOURCE.zip",
+      "sizeBytes": 35948,
+      "gitBlobSha1": "f0b042d91a82a54c9415d98cce2b1f06bcae1159",
+      "duplicatePath": "IEP_0.2.0_NATIVE_SOURCE (1).zip",
+      "duplicateGitBlobSha1": "f0b042d91a82a54c9415d98cce2b1f06bcae1159",
+      "sidecarPath": "IEP_0.2.0_NATIVE_SOURCE_SHA256.txt",
+      "sha256": null,
+      "sha256Source": "Generated and verified by CI SOURCE_MANIFEST.json from tracked archive bytes.",
+      "internalManifest": "To be recorded by source_manifest.py; do not infer from ZIP filename."
+    },
+    {
+      "version": "0.3.0",
+      "path": "ChatGPT Library:/IEP_0.3.0_NATIVE_SOURCE.zip",
+      "createdAtUtc": "2026-12-10T20:28:56.139742Z",
+      "sizeBytes": 93777,
+      "sha256": "e3bbc4c9980b4f36742ac56749bc0651a7f830d22262f864ba059c12e994b2ce",
+      "sidecarVerified": true,
+      "archiveEntries": 30,
+      "internalManifest": "No internal manifest found.",
+      "warnings": [
+        "Contains __pycache__/*.pyc entries; archive remains external and is not imported into active Git source."
+      ]
+    },
+    {
+      "version": "0.4.0",
+      "path": "ChatGPT Library: archive not found",
+      "sidecars": [
+        {
+          "path": "IEP_0.4.0_SOURCE_SHA256.txt",
+          "claimsSha256": "48867925216b30e2545b90408798d719998f75fcde9dc0f4e537d4f4d3ca964f",
+          "claimedArchive": "IEP_0.4.0_NATIVE_SOURCE.zip"
+        },
+        {
+          "path": "IEP_0.4.0_PHASE1_SOURCE.zip(1).sha256",
+          "claimsSha256": "1e3c46929365dfca87c56bd2a1a4122e85c827c03f6c20125cb607faf3308265",
+          "claimedArchive": "IEP_0.4.0_PHASE1_SOURCE.zip"
+        }
+      ],
+      "status": "MISSING_ARCHIVE_AMBIGUOUS"
+    },
+    {
+      "version": "0.4.4",
+      "path": "ChatGPT Library:/IEP_0.4.4_NATIVE_SOURCE.zip",
+      "createdAtUtc": "2026-12-11T15:56:45.552226Z",
+      "sizeBytes": 221473,
+      "sha256": "f26f83fa275c896b0102b354850bde2cc0b26760fb5aaa9c692530f2ce662b2a",
+      "internalManifest": "No internal SHA256SUMS/BUILD_MANIFEST found.",
+      "warnings": [
+        "Contains qa-tests.log; kept outside Git."
+      ]
+    },
+    {
+      "version": "0.4.5-runtime",
+      "path": "ChatGPT Library:/ImageExplorerProfessional-0.4.5-Ultimate-Windows-x64.zip",
+      "createdAtUtc": "2026-12-11T16:30:15Z",
+      "sizeBytes": 181175765,
+      "sha256": "5464cccaa9ccf8635baa29e32103203a0233a331862bfe548abf0ba142cc0c49",
+      "kind": "compiled runtime distribution, not source",
+      "gitPolicy": "Do not add to Git."
+    },
+    {
+      "version": "extended-benchmark-results",
+      "path": "ChatGPT Library:/IEP_Extended_Benchmark_Results.zip",
+      "createdAtUtc": "2026-12-11T16:53:57Z",
+      "sizeBytes": 1028726,
+      "sha256": "c4a2f440c3a8fdb3b1e16e619e276b64cb6c1193387b77a6775b544eb27b62bc",
+      "archiveEntries": 20,
+      "kind": "benchmark evidence, not source",
+      "warnings": [
+        "Contains eight benchmark EXE binaries; do not add to Git."
+      ]
+    }
+  ],
+  "preservation": {
+    "mainModified": false,
+    "reference045Modified": false,
+    "safeopsCandidateModified": false,
+    "tagsCreated": false,
+    "releasesCreated": false,
+    "productionPublished": false
+  }
+}

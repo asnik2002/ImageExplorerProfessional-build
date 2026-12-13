@@ -1,0 +1,140 @@
+{
+  "schemaVersion": 1,
+  "auditScope": "C++20 candidate 0.4.6 Windows x64 runtime package",
+  "vcpkgBaseline": "dc0f219e397cea305777b0f86782fbcdb7ac8850",
+  "triplet": "x64-windows-static-md",
+  "runtimeDependencies": [
+    {
+      "name": "SQLite",
+      "version": "3.55.0",
+      "license": "blessing / public domain",
+      "status": "PASS",
+      "noticeRequired": true,
+      "noticePackage": "sqlite3"
+    },
+    {
+      "name": "Tesseract",
+      "version": "5.5.5",
+      "license": "Apache-2.0",
+      "status": "PASS",
+      "noticeRequired": true,
+      "noticePackage": "tesseract"
+    },
+    {
+      "name": "Leptonica",
+      "version": "1.87.0#1",
+      "license": "BSD-style two-condition license",
+      "status": "PASS",
+      "noticeRequired": true,
+      "noticePackage": "leptonica",
+      "spdxDeclaredByVcpkg": false
+    },
+    {
+      "name": "GIFLIB",
+      "version": "6.1.3",
+      "license": "MIT",
+      "status": "PASS",
+      "noticeRequired": true,
+      "noticePackage": "giflib"
+    },
+    {
+      "name": "libjpeg-turbo",
+      "version": "3.2.1#1",
+      "license": "BSD-3-Clause AND IJG",
+      "status": "PASS",
+      "noticeRequired": true,
+      "noticePackage": "libjpeg-turbo"
+    },
+    {
+      "name": "libpng",
+      "version": "1.6.59#1",
+      "license": "libpng-2.0",
+      "status": "PASS",
+      "noticeRequired": true,
+      "noticePackage": "libpng"
+    },
+    {
+      "name": "TIFF",
+      "version": "4.7.2",
+      "license": "libtiff",
+      "status": "PASS",
+      "noticeRequired": true,
+      "noticePackage": "tiff"
+    },
+    {
+      "name": "zlib",
+      "version": "1.4",
+      "license": "Zlib",
+      "status": "PASS",
+      "noticeRequired": true,
+      "noticePackage": "zlib"
+    },
+    {
+      "name": "OpenJPEG",
+      "version": "2.5.4",
+      "license": "BSD-2-Clause",
+      "status": "PASS",
+      "noticeRequired": true,
+      "noticePackage": "openjpeg"
+    },
+    {
+      "name": "libwebp",
+      "version": "1.6.0#3",
+      "license": "BSD-3-Clause",
+      "status": "PASS",
+      "noticeRequired": true,
+      "noticePackage": "libwebp"
+    },
+    {
+      "name": "tessdata_fast",
+      "version": "87416418657359cb625c412a48b6e1d6d41c29bd",
+      "license": "Apache-2.0",
+      "status": "PENDING_NOTICE",
+      "noticeRequired": true,
+      "noticePackage": "tessdata_fast"
+    }
+  ],
+  "externalRuntimeComponents": [
+    {
+      "name": "Qt 6.12.1",
+      "components": [
+        "Core",
+        "Gui",
+        "Widgets",
+        "Concurrent",
+        "Test",
+        "imageformats/platforms plugins"
+      ],
+      "licenseOptions": [
+        "LGPL",
+        "GPL",
+        "Commercial"
+      ],
+      "licenseMode": "NOT_RECORDED",
+      "status": "BLOCKED",
+      "reason": "The package does not yet prove the selected Qt license mode and matching Qt/third-party notice bundle."
+    },
+    {
+      "name": "Microsoft Visual C++ runtime",
+      "version": "MSVC 2022 runtime",
+      "license": "Microsoft Visual Studio redistribution terms",
+      "status": "BLOCKED",
+      "reason": "windeployqt --compiler-runtime deploys the runtime; exact redistributable source/version and applicable redistribution evidence must be recorded."
+    },
+    {
+      "name": "DXC runtime",
+      "components": [
+        "dxcompiler.dll",
+        "dxil.dll"
+      ],
+      "version": "NOT_RECORDED",
+      "license": "NOT_VERIFIED",
+      "status": "BLOCKED",
+      "reason": "The final package contains these binaries but the current build provenance does not identify their exact source/version/license."
+    }
+  ],
+  "projectLicense": {
+    "status": "UNDECLARED",
+    "reason": "No project LICENSE file or owner-approved project license is declared. Do not infer permission to redistribute or reuse project source."
+  }
+}
