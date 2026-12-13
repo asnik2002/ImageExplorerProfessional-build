@@ -170,6 +170,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $env:QT_QPA_PLATFORM = 'offscreen'
           $env:QT_SCALE_FACTOR = '1'
+          $env:QT_QPA_FONTDIR = Join-Path $env:WINDIR 'Fonts'
           $env:IEP_DATA_DIR = Join-Path $env:RUNNER_TEMP 'iep-045-ui-reference-data'
           $env:IEP_UI_REFERENCE_PATH = Join-Path $env:RUNNER_TEMP 'UI_REFERENCE_0.4.5.png'
           New-Item -ItemType Directory -Force $env:IEP_DATA_DIR | Out-Null
@@ -179,6 +180,7 @@ jobs:
           import traceback
           from pathlib import Path
           from PySide6.QtCore import QTimer
+          from PySide6.QtGui import QFont, QFontDatabase
           from PySide6.QtWidgets import QApplication
           from iep.native_ui_v04 import MainWindow
           from iep.pro_media import register_formats
@@ -188,6 +190,19 @@ jobs:
               app = QApplication(["ImageExplorerProfessional-0.4.5-UI-REFERENCE"])
               app.setApplicationName("Image Explorer Professional")
               app.setOrganizationName("IEP")
+              font_family = ""
+              for font_path in (r"C:\\Windows\\Fonts\\segoeui.ttf", r"C:\\Windows\\Fonts\\arial.ttf"):
+                  if not Path(font_path).exists():
+                      continue
+                  font_id = QFontDatabase.addApplicationFont(font_path)
+                  families = QFontDatabase.applicationFontFamilies(font_id) if font_id >= 0 else []
+                  if families:
+                      font_family = families[0]
+                      break
+              if not font_family:
+                  raise RuntimeError("Cannot load Segoe UI or Arial from the Windows Fonts directory.")
+              app.setFont(QFont(font_family, 9))
+              print(f"Using Windows UI font for 0.4.5 reference: {font_family}")
               window = MainWindow()
               window.resize(1280, 800)
               window.show()
