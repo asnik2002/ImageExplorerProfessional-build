@@ -761,18 +761,17 @@ private slots:
         auto* thumbs = window.findChild<QDockWidget*>(QStringLiteral("IEPThumbDock"));
         auto* info = window.findChild<QDockWidget*>(QStringLiteral("IEPInfoDock"));
         QVERIFY(main && album && thumbs && info);
+        QWindow* nativeWindow = window.windowHandle();
+        QVERIFY(nativeWindow != nullptr);
         const auto drag = [&](QPoint at, QPoint delta) {
-            QWidget* target = window.childAt(at);
-            if (!target) target = &window;
-            const auto local = [&](QPoint point) { return target->mapFrom(&window, point); };
-            qInfo() << "Mouse drag via QtTest" << target->metaObject()->className()
-                    << target->objectName() << "from" << at << "to" << (at + delta);
-            QTest::mousePress(target, Qt::LeftButton, Qt::NoModifier, local(at));
+            qInfo() << "Mouse drag through top-level QWindow" << "from" << at << "to" << (at + delta)
+                    << "under cursor" << (window.childAt(at) ? window.childAt(at)->metaObject()->className() : "QMainWindow separator");
+            QTest::mousePress(nativeWindow, Qt::LeftButton, Qt::NoModifier, at);
             for (int i = 1; i <= 6; ++i) {
                 const QPoint point = at + delta * i / 6;
-                QTest::mouseMove(target, local(point), 10);
+                QTest::mouseMove(nativeWindow, point, 10);
             }
-            QTest::mouseRelease(target, Qt::LeftButton, Qt::NoModifier, local(at + delta));
+            QTest::mouseRelease(nativeWindow, Qt::LeftButton, Qt::NoModifier, at + delta);
             QCoreApplication::processEvents();
             QTest::qWait(80);
         };
@@ -788,12 +787,12 @@ private slots:
         qInfo() << "Album splitter sizes before/after" << before << album->sizes();
         if (album->sizes().front() >= before - 10) failed << QStringLiteral("library vs albums");
         before = thumbs->height();
-        drag(QPoint(thumbs->geometry().center().x(), thumbs->geometry().top()-3), QPoint(0,-55));
+        drag(QPoint(thumbs->geometry().center().x(), thumbs->geometry().top()-5), QPoint(0,-55));
         if (thumbs->height() <= before + 10) failed << QStringLiteral("bottom thumbnails");
         const auto dockGrows = [&](QDockWidget* dock) {
             QTest::qWait(60);
             const int initial = dock->width();
-            const QPoint boundary(dock->geometry().left()-3, dock->geometry().center().y());
+            const QPoint boundary(dock->geometry().left()-5, dock->geometry().center().y());
             qInfo() << "Dock resize probe" << dock->objectName() << "area" << window.dockWidgetArea(dock)
                     << "geometry" << dock->geometry() << "initial width" << initial
                     << "hit target" << (window.childAt(boundary) ? window.childAt(boundary)->metaObject()->className() : "none");
