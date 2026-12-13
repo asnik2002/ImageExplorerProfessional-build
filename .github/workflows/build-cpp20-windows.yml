@@ -557,7 +557,7 @@ jobs:
             Accept = 'application/vnd.github+json'
             'X-GitHub-Api-Version' = '2022-11-28'
           }
-          $runsUri = "https://api.github.com/repos/${{ github.repository }}/actions/workflows/build-native-windows.yml/runs?branch=${{ github.ref_name }}&per_page=30"
+          $runsUri = "https://api.github.com/repos/${{ github.repository }}/actions/workflows/build-native-windows.yml/runs?branch=professional-0.4.5-search-index&per_page=30"
           $artifactName = 'ImageExplorerProfessional-0.4.5-Python-UI-REFERENCE-Windows-x64'
           $legacyRun = $null
           $legacyArtifact = $null
@@ -583,7 +583,7 @@ jobs:
             Start-Sleep -Seconds 10
           }
           if (!$legacyRun -or !$legacyArtifact) {
-            throw "No unexpired successful 0.4.5 reference artifact '$artifactName' was found on this branch."
+            throw "No unexpired successful 0.4.5 reference artifact '$artifactName' was found on professional-0.4.5-search-index."
           }
           "run_id=$($legacyRun.id)" | Add-Content $env:GITHUB_OUTPUT
           "head_sha=$($legacyRun.head_sha)" | Add-Content $env:GITHUB_OUTPUT
