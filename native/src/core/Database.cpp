@@ -940,7 +940,16 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
             AND EXISTS (
                 SELECT 1 FROM json_each(CASE WHEN json_valid(a.metadata_json)
                     THEN a.metadata_json ELSE '{}' END, '$.groups.EXIF') AS exif
-                WHERE exif.type='text' AND (?='' OR instr(lower(exif.key),lower(?))>0)
+                WHERE exif.type='text' AND (?='' OR instr(lower(exif.key),lower(?))>0
+                    OR CASE lower(?) 
+                       WHEN 'make' THEN lower(exif.key) LIKE '%/{ushort=271}'
+                       WHEN 'model' THEN lower(exif.key) LIKE '%/{ushort=272}'
+                       WHEN 'iso' THEN lower(exif.key) LIKE '%/{ushort=34855}'
+                       WHEN 'lens' THEN lower(exif.key) LIKE '%/{ushort=42036}'
+                       WHEN 'focal' THEN lower(exif.key) LIKE '%/{ushort=37386}'
+                       WHEN 'exposure' THEN lower(exif.key) LIKE '%/{ushort=33434}'
+                       WHEN 'aperture' THEN lower(exif.key) LIKE '%/{ushort=33437}'
+                       ELSE 0 END)
                     AND (?='' OR instr(lower(exif.value),lower(?))>0)
             )
         )SQL";
@@ -981,7 +990,7 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
     }
     if (bound && !ocrExpression.empty()) bound = bindText(ocrExpression);
     if (bound && (!query.exifText.empty() || !query.exifKey.empty()))
-        bound = bindText(query.exifKey) && bindText(query.exifKey) && bindText(query.exifText) && bindText(query.exifText);
+        bound = bindText(query.exifKey) && bindText(query.exifKey) && bindText(query.exifKey) && bindText(query.exifText) && bindText(query.exifText);
     if (bound) bound = bindInt(std::clamp(query.limit, 1, 500));
     if (bound) bound = bindInt(std::clamp(query.offset, 0, 100000000));
     if (!bound) {

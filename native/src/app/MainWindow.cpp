@@ -800,6 +800,8 @@ void MainWindow::rehashCatalogue() {
             auto page=db.listAssetsAfterIdForHashing(cursor,256);
             if (!db.lastError().empty()) {task.error=db.lastError(); break;}
             if (page.empty()) break;
+            std::vector<iep::core::AssetHashUpdate> batch;
+            batch.reserve(page.size());
             for (const auto& item:page) {
                 if (cancel->load()) break;
                 if (task.processed>=task.total) {task.error="Catalogue changed during hashing."; break;}
@@ -817,10 +819,18 @@ void MainWindow::rehashCatalogue() {
                 const auto current=db.assetById(item.id);
                 if (!current || current->pathUtf8!=item.pathUtf8 || current->size!=item.size ||
                     current->mtimeNs!=item.mtimeNs) {++task.errors;continue;}
-                if (!db.updateAssetHashes({{item.id,item.mtimeNs,hash.sha256,{},{},item.size,item.pathUtf8}})) {
-                    ++task.errors;continue;
+                batch.push_back({item.id,item.mtimeNs,hash.sha256,{},{},item.size,item.pathUtf8});
+            }
+            if (!batch.empty()) {
+                // Atomic batch; if a guarded row changed, retry entries individually.
+                if (db.updateAssetHashes(batch)) {
+                    for (const auto& update:batch) ++counts[{update.sha256,update.expectedSize}];
+                } else {
+                    for (const auto& update:batch) {
+                        if (db.updateAssetHashes({update})) ++counts[{update.sha256,update.expectedSize}];
+                        else ++task.errors;
+                    }
                 }
-                ++counts[{hash.sha256,item.size}];
             }
             if (!task.error.empty()) break;
         }
@@ -2416,7 +2426,7 @@ void MainWindow::showImage(const std::filesystem::path& path, iep::core::Preview
             task.preview.error = QStringLiteral("Preview request superseded.");
             return task;
         }
-        task.preview = iep::core::ImageDecoder::decodePreview(path, QSize(2400, 1600), page);
+        task.preview = iep::core::ImageDecoder::decodeIsolatedPreview(path, QSize(2400, 1600), page, cancel.get());
         if (cancel->load(std::memory_order_relaxed)) {
             task.preview.image = QImage();
             task.preview.error = QStringLiteral("Preview request superseded.");

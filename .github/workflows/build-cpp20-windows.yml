@@ -7,7 +7,7 @@ on:
       - cpp20-migration-0.4.6
       - cpp20-migration-0.4.6-safeops
       - cpp20-migration-0.4.6-safeops-governance
-      - cpp20-migration-0.4.6-parity-p0
+      # PR #8 is verified by pull_request below, not duplicate push runs.
     paths:
       - 'native/**'
       - 'README.md'

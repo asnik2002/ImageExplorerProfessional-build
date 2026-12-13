@@ -155,6 +155,7 @@ if(IEP_BUILD_TESTS)
     if(MSVC)
         target_compile_options(iep_ui_smoke_tests PRIVATE /W4 /permissive- /utf-8 /EHsc /Zc:__cplusplus)
     endif()
+    add_dependencies(iep_ui_smoke_tests ImageExplorerProfessional)
     add_test(NAME iep_ui_layout COMMAND iep_ui_smoke_tests)
     set_tests_properties(iep_ui_layout PROPERTIES
         TIMEOUT 90

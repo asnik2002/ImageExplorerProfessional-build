@@ -1482,7 +1482,7 @@ void NativeCoreTests::indexedExifAndCachedDuplicateGroups() {
     AssetRecord a;
     a.pathUtf8 = "C:/fixture/a.jpg"; a.nameUtf8 = "a.jpg"; a.extension = ".jpg";
     a.size = 100; a.mtimeNs = 20; a.sha256 = std::string(64, 'a');
-    a.metadataJson = R"({"groups":{"EXIF":{"/ifd/make":"Canon","/ifd/model":"EOS 5D"},"XMP":{"description":"Nikon"}}})";
+    a.metadataJson = R"({"groups":{"EXIF":{"/ifd/{ushort=271}":"Canon","/ifd/{ushort=272}":"EOS 5D"},"XMP":{"description":"Nikon"}}})";
     QVERIFY(db.upsertAsset(a));
     auto b = a; b.pathUtf8 = "C:/fixture/b.jpg"; b.nameUtf8 = "b.jpg";
     b.metadataJson = "{}";
@@ -1496,6 +1496,7 @@ void NativeCoreTests::indexedExifAndCachedDuplicateGroups() {
     query.exifText = "EOS 5D"; QCOMPARE(db.searchAssets(query).size(), std::size_t(1));
     query.exifKey = "make"; QVERIFY(db.searchAssets(query).empty());
     query.exifKey = "model"; QCOMPARE(db.searchAssets(query).size(), std::size_t(1));
+    query.exifKey = "make"; query.exifText = "Canon"; QCOMPARE(db.searchAssets(query).size(), std::size_t(1));
     auto groups = db.cachedDuplicateGroups();
     QCOMPARE(groups.size(), std::size_t(1));
     QCOMPARE(groups.front().count, std::int64_t(2));

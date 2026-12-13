@@ -83,18 +83,42 @@ int main(int argc, char* argv[]) {
     QCoreApplication::setApplicationVersion(QStringLiteral("0.4.6"));
     // Worker exits before opening the catalogue or persistent settings.
     const auto workerArgs = application.arguments();
-    if (workerArgs.contains(QStringLiteral("--wic-preview-worker")) ||
+    const bool managed = workerArgs.size() > 1 && workerArgs.at(1)==QStringLiteral("--managed-qt-preview-worker");
+    if (managed || workerArgs.contains(QStringLiteral("--wic-preview-worker")) ||
         workerArgs.contains(QStringLiteral("--qt-preview-worker"))) {
-        if (workerArgs.size() != 4 ||
-            (workerArgs.at(1) != QStringLiteral("--wic-preview-worker") &&
-             workerArgs.at(1) != QStringLiteral("--qt-preview-worker"))) return 20;
-        if (!constrainPreviewWorker()) return 24;
+        int width=2048,height=2048,page=0;
+        if (managed) {
+            if (workerArgs.size()!=7) return 20;
+            bool w=false,h=false,p=false;
+            width=workerArgs.at(4).toInt(&w); height=workerArgs.at(5).toInt(&h); page=workerArgs.at(6).toInt(&p);
+            if (!w || !h || !p || width<1 || height<1 || width>2400 || height>2400 || page<0 || page>10000) return 20;
+#ifdef _WIN32
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+            BOOL inJob=FALSE;
+            if (!IsProcessInJob(GetCurrentProcess(),nullptr,&inJob) || !inJob ||
+                !QueryInformationJobObject(nullptr,JobObjectExtendedLimitInformation,&limits,sizeof(limits),nullptr))
+                return 24;
+            const DWORD required=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_ACTIVE_PROCESS |
+                JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_JOB_MEMORY;
+            if ((limits.BasicLimitInformation.LimitFlags & required)!=required ||
+                limits.BasicLimitInformation.ActiveProcessLimit!=1 ||
+                limits.ProcessMemoryLimit>512ull*1024*1024 || limits.JobMemoryLimit>512ull*1024*1024)
+                return 24;
+#else
+            return 24;
+#endif
+        } else {
+            if (workerArgs.size() != 4 ||
+                (workerArgs.at(1) != QStringLiteral("--wic-preview-worker") &&
+                 workerArgs.at(1) != QStringLiteral("--qt-preview-worker"))) return 20;
+            if (!constrainPreviewWorker()) return 24;
+        }
         const auto path = std::filesystem::path(workerArgs.at(2).toStdWString());
         QImage image = workerArgs.at(1) == QStringLiteral("--wic-preview-worker")
             ? iep::core::ImageMetadataReader::decodeWicPreview(path)
-            : iep::core::ImageDecoder::decodePreview(path, QSize(2048,2048)).image;
+            : iep::core::ImageDecoder::decodePreview(path, QSize(width,height),page).image;
         image = image.convertToFormat(QImage::Format_RGBA8888);
-        if (image.isNull() || image.width()>2048 || image.height()>2048) return 21;
+        if (image.isNull() || image.width()>width || image.height()>height) return 21;
         QFile output(workerArgs.at(3));
         if (!output.open(QIODevice::WriteOnly | QIODevice::NewOnly)) return 22;
         QDataStream stream(&output);
