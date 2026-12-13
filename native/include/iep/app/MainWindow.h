@@ -114,6 +114,7 @@ private:
     void recognizeSelected();
     void recognizeBatch();
     void showCachedDuplicateGroups();
+    void showIsolatedWicPreview();
     void toggleSlideshow();
     void advanceSlideshow();
     void stopSlideshow();

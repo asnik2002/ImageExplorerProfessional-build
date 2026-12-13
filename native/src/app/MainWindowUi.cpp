@@ -1063,6 +1063,8 @@ void MainWindow::buildMenus() {
         [this]() { showCodecRegistry(false); });
     addMenuAction(toolsMenu_, tr("Распознавание содержимого…"), this,
         [this]() { recognitionDock_->show(); recognizeSelected(); });
+    addMenuAction(toolsMenu_, tr("WIC-просмотр в отдельном процессе…"), this,
+        [this]() { showIsolatedWicPreview(); })->setObjectName(QStringLiteral("IEPWicPreviewWorker"));
     addMenuAction(toolsMenu_, tr("Пакетное OCR выбранных…"), this,
         [this]() { recognizeBatch(); })->setObjectName(QStringLiteral("IEPBatchOcrAction"));
     addMenuAction(toolsMenu_, tr("Группы точных дубликатов (кэш)…"), this,

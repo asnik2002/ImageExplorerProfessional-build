@@ -1,5 +1,7 @@
 #include "iep/app/MainWindow.h"
 #include "iep/core/OcrEngine.h"
+#include "iep/core/ImageMetadataReader.h"
+#include <QDataStream>
 #include <QApplication>
 #include <QDir>
 #include <QFile>
@@ -52,6 +54,23 @@ int main(int argc, char* argv[]) {
     QCoreApplication::setOrganizationName(QStringLiteral("IEP"));
     QCoreApplication::setApplicationName(QStringLiteral("ImageExplorerProfessional"));
     QCoreApplication::setApplicationVersion(QStringLiteral("0.4.6"));
+    // Worker exits before opening the catalogue or persistent settings.
+    const auto workerArgs = application.arguments();
+    if (workerArgs.contains(QStringLiteral("--wic-preview-worker"))) {
+        if (workerArgs.size() != 4 || workerArgs.at(1) != QStringLiteral("--wic-preview-worker")) return 20;
+        const auto image = iep::core::ImageMetadataReader::decodeWicPreview(
+            std::filesystem::path(workerArgs.at(2).toStdWString()));
+        if (image.isNull()) return 21;
+        QFile output(workerArgs.at(3));
+        if (!output.open(QIODevice::WriteOnly | QIODevice::NewOnly)) return 22;
+        QDataStream stream(&output);
+        stream.setByteOrder(QDataStream::LittleEndian);
+        stream << quint32(0x31504549) << quint32(image.width()) << quint32(image.height());
+        const auto bytes = static_cast<qint64>(image.sizeInBytes());
+        if (output.write(reinterpret_cast<const char*>(image.constBits()), bytes) != bytes ||
+            stream.status() != QDataStream::Ok || !output.flush()) return 23;
+        return 0;
+    }
     // Keep the platform-native Qt style, as used by the PySide6 0.4.5 UI.
     const bool smokeTest = application.arguments().contains(QStringLiteral("--smoke-test"));
     const bool startupBenchmark = application.arguments().contains(QStringLiteral("--startup-benchmark"));

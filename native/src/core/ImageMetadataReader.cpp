@@ -206,6 +206,41 @@ void enumerateMetadata(IWICMetadataQueryReader* reader, const QString& prefix,
 
 } // namespace
 
+QImage ImageMetadataReader::decodeWicPreview(const std::filesystem::path& path) {
+#ifdef _WIN32
+    thread_local WicThreadContext context;
+    if (!context.factory || path.empty()) return {};
+    ComPtr<IWICBitmapDecoder> decoder;
+    if (FAILED(context.factory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
+        WICDecodeMetadataCacheOnDemand, decoder.GetAddressOf())) || !decoder) return {};
+    ComPtr<IWICBitmapFrameDecode> frame;
+    if (FAILED(decoder->GetFrame(0, frame.GetAddressOf())) || !frame) return {};
+    UINT width = 0, height = 0;
+    if (FAILED(frame->GetSize(&width, &height)) || !width || !height ||
+        width > 32768 || height > 32768 || static_cast<quint64>(width)*height > 32000000ull) return {};
+    QSize target(static_cast<int>(width), static_cast<int>(height));
+    if (target.width() > 2048 || target.height() > 2048)
+        target.scale(2048, 2048, Qt::KeepAspectRatio);
+    target = target.expandedTo(QSize(1,1));
+    ComPtr<IWICBitmapScaler> scaler;
+    if (FAILED(context.factory->CreateBitmapScaler(scaler.GetAddressOf())) ||
+        FAILED(scaler->Initialize(frame.Get(), static_cast<UINT>(target.width()),
+            static_cast<UINT>(target.height()), WICBitmapInterpolationModeFant))) return {};
+    ComPtr<IWICFormatConverter> converter;
+    if (FAILED(context.factory->CreateFormatConverter(converter.GetAddressOf())) ||
+        FAILED(converter->Initialize(scaler.Get(), GUID_WICPixelFormat32bppRGBA,
+            WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) return {};
+    QImage output(target, QImage::Format_RGBA8888);
+    if (output.isNull() || output.sizeInBytes() > 2048ll*2048ll*4) return {};
+    if (FAILED(converter->CopyPixels(nullptr, static_cast<UINT>(output.bytesPerLine()),
+        static_cast<UINT>(output.sizeInBytes()), output.bits()))) return {};
+    return output;
+#else
+    (void)path;
+    return {};
+#endif
+}
+
 std::string ImageMetadataReader::readJson(const std::filesystem::path& path) {
 #ifdef _WIN32
     thread_local WicThreadContext context;

@@ -38,6 +38,10 @@
 #include <QAction>
 #include <QDockWidget>
 #include <QFileInfo>
+#include <QFile>
+#include <QProcess>
+#include <QTemporaryDir>
+#include <QDataStream>
 #include <QFileSystemModel>
 #include <QCheckBox>
 #include <QDir>
@@ -644,6 +648,75 @@ void MainWindow::recognizeBatch() {
         task.cancelled = cancel->load();
         return task;
     }));
+}
+
+void MainWindow::showIsolatedWicPreview() {
+    if (currentAssetPath_.empty()) {
+        statusBar()->showMessage(tr("Выберите изображение."), 5000); return;
+    }
+    const auto key = iep::core::ImageDecoder::cacheKey(currentAssetPath_);
+    if (key.empty()) return;
+    QTemporaryDir temporary;
+    if (!temporary.isValid()) return;
+    const QString output = QDir(temporary.path()).filePath(QStringLiteral("preview.rgba"));
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("WIC — отдельный процесс (эксперимент)"));
+    dialog.resize(840, 620);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* label = new QLabel(tr("Декодирование первой страницы…"), &dialog);
+    label->setAlignment(Qt::AlignCenter);
+    label->setWordWrap(true);
+    layout->addWidget(label, 1);
+    auto* close = new QPushButton(tr("Закрыть / отменить"), &dialog);
+    connect(close, &QPushButton::clicked, &dialog, &QDialog::reject);
+    layout->addWidget(close);
+    QProcess worker;
+    worker.setProgram(QCoreApplication::applicationFilePath());
+    worker.setArguments({QStringLiteral("--wic-preview-worker"),
+        iep::core::ImageDecoder::toQString(currentAssetPath_), output});
+    worker.setStandardOutputFile(QProcess::nullDevice());
+    worker.setStandardErrorFile(QProcess::nullDevice());
+    QTimer timeout;
+    timeout.setSingleShot(true);
+    bool timedOut = false;
+    connect(&timeout, &QTimer::timeout, &dialog, [&]() {
+        timedOut = true; worker.kill();
+        label->setText(tr("Превышено время декодирования (15 секунд)."));
+    });
+    connect(&worker, &QProcess::errorOccurred, &dialog, [&](QProcess::ProcessError) {
+        if (!timedOut) label->setText(tr("Процесс WIC не удалось запустить или он аварийно завершился."));
+    });
+    connect(&worker, qOverload<int,QProcess::ExitStatus>(&QProcess::finished), &dialog,
+        [&](int code, QProcess::ExitStatus status) {
+        timeout.stop();
+        if (timedOut) return;
+        if (status != QProcess::NormalExit || code != 0 ||
+            key != iep::core::ImageDecoder::cacheKey(currentAssetPath_)) {
+            label->setText(tr("WIC не прочитал файл или файл изменился.")); return;
+        }
+        QFile file(output);
+        if (!file.open(QIODevice::ReadOnly) || file.size() < 12 || file.size() > 12+2048ll*2048ll*4) {
+            label->setText(tr("Некорректный ответ процесса.")); return;
+        }
+        QDataStream stream(&file);
+        stream.setByteOrder(QDataStream::LittleEndian);
+        quint32 magic=0, width=0, height=0;
+        stream >> magic >> width >> height;
+        if (stream.status()!=QDataStream::Ok || magic!=0x31504549 || !width || !height ||
+            width>2048 || height>2048 || file.size()!=12+4ll*width*height) {
+            label->setText(tr("Некорректные размеры ответа.")); return;
+        }
+        QImage image(static_cast<int>(width), static_cast<int>(height), QImage::Format_RGBA8888);
+        if (image.isNull() || file.read(reinterpret_cast<char*>(image.bits()), image.sizeInBytes()) != image.sizeInBytes()) {
+            label->setText(tr("Не удалось прочитать ответ.")); return;
+        }
+        label->setPixmap(QPixmap::fromImage(image.scaled(800, 520, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+    });
+    timeout.start(15000);
+    worker.start();
+    dialog.exec();
+    timeout.stop();
+    if (worker.state()!=QProcess::NotRunning) { worker.kill(); worker.waitForFinished(2000); }
 }
 
 void MainWindow::showCachedDuplicateGroups() {

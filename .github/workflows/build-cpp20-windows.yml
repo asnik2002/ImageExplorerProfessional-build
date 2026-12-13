@@ -402,6 +402,9 @@ jobs:
             if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
           }
 
+      - name: Verify isolated WIC worker protocol
+        run: python native/tools/check_wic_worker.py dist/native/ImageExplorerProfessional.exe native/tests/fixtures/ocr_en.png
+
       - name: Verify graceful and emergency process exit on Windows
         run: python native/tools/check_shutdown.py dist/native/ImageExplorerProfessional.exe dist/native/SHUTDOWN_TEST.json
 
