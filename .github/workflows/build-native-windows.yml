@@ -1,4 +1,4 @@
-name: Build Native Windows EXE — IEP 0.4.4 candidate validation
+name: Build Native Windows EXE — IEP 0.4.5 candidate validation
 
 on:
   workflow_dispatch:
@@ -6,6 +6,7 @@ on:
     branches:
       - professional-0.4.0
       - professional-0.4.4-album-workspace
+      - professional-0.4.5-search-index
     paths:
       - 'IEP_0.2.0_NATIVE_SOURCE.zip'
       - '.github/workflows/build-native-windows.yml'
@@ -102,9 +103,11 @@ jobs:
           $testLine.Line | Add-Content QA_REPORT_RU.md
           'Automated test result: PASS' | Add-Content QA_REPORT_RU.md
 
-      - name: Measure catalogue queries and test installed codecs
+      - name: Measure catalogue queries, OCR search and test installed codecs
         working-directory: source/ImageExplorerProfessional
-        run: python bench_catalog.py BENCHMARK.json
+        run: |
+          python bench_catalog.py BENCHMARK.json
+          python bench_ocr_search.py OCR_BENCHMARK.json
 
       - name: Build single-file native Windows executable
         working-directory: source/ImageExplorerProfessional
@@ -145,7 +148,7 @@ jobs:
               throw 'Qt window smoke-test marker was not created.'
             }
             $marker = (Get-Content $env:IEP_SMOKE_MARKER -Raw).Trim()
-            if ($marker -ne 'ok|0.4.4|native-qt-window|no-http-server') {
+            if ($marker -ne 'ok|0.4.5|native-qt-window|no-http-server') {
               throw "Unexpected smoke marker: $marker"
             }
             Write-Host "Native Qt smoke test passed: $marker"
@@ -159,6 +162,106 @@ jobs:
         working-directory: source/ImageExplorerProfessional
         run: |
           'Windows Qt startup smoke test: PASS (offscreen CI)' | Add-Content QA_REPORT_RU.md
+
+      - name: Capture Python 0.4.5 UI reference screenshot
+        shell: pwsh
+        working-directory: source/ImageExplorerProfessional
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $env:QT_SCALE_FACTOR = '1'
+          $env:QT_QPA_FONTDIR = Join-Path $env:WINDIR 'Fonts'
+          $env:IEP_DATA_DIR = Join-Path $env:RUNNER_TEMP 'iep-045-ui-reference-data'
+          $env:IEP_UI_REFERENCE_PATH = Join-Path $env:RUNNER_TEMP 'UI_REFERENCE_0.4.5.png'
+          $env:IEP_UI_REFERENCE_META_PATH = Join-Path $env:RUNNER_TEMP 'UI_REFERENCE_0.4.5_META.json'
+          New-Item -ItemType Directory -Force $env:IEP_DATA_DIR | Out-Null
+          $script = @'
+          import json
+          import os
+          import sys
+          import traceback
+          from pathlib import Path
+          from PySide6.QtCore import QTimer
+          from PySide6.QtGui import QFont, QFontDatabase
+          from PySide6.QtWidgets import QApplication
+          from iep.native_ui_v04 import MainWindow
+          from iep.pro_media import register_formats
+          
+          def main():
+              register_formats()
+              app = QApplication(["ImageExplorerProfessional-0.4.5-UI-REFERENCE"])
+              app.setApplicationName("Image Explorer Professional")
+              app.setOrganizationName("IEP")
+              font_family = ""
+              font_dir = Path(os.environ.get("WINDIR", r"C:\\Windows")) / "Fonts"
+              for font_path in (font_dir / "segoeui.ttf", font_dir / "arial.ttf"):
+                  if not font_path.is_file():
+                      continue
+                  font_id = QFontDatabase.addApplicationFont(str(font_path))
+                  families = QFontDatabase.applicationFontFamilies(font_id) if font_id >= 0 else []
+                  if families:
+                      font_family = families[0]
+                      break
+              if not font_family:
+                  raise RuntimeError("Cannot load Segoe UI or Arial from the Windows Fonts directory.")
+              app.setFont(QFont(font_family, 9))
+              print(f"Using Windows UI font for 0.4.5 reference: {font_family}")
+              window = MainWindow()
+              window.resize(1280, 800)
+              window.show()
+              result = {"code": 0}
+              def capture():
+                  try:
+                      app.processEvents()
+                      pixmap = window.grab()
+                      if pixmap.isNull() or pixmap.width() != 1280 or pixmap.height() != 800:
+                          raise RuntimeError(f"Unexpected 0.4.5 reference size: {pixmap.width()}x{pixmap.height()}")
+                      output = Path(os.environ["IEP_UI_REFERENCE_PATH"])
+                      output.parent.mkdir(parents=True, exist_ok=True)
+                      if not pixmap.save(str(output), "PNG"):
+                          raise RuntimeError("Failed to save the Python 0.4.5 UI reference screenshot")
+                      metadata = {
+                          "source": "Python 0.4.5",
+                          "fontFamily": font_family,
+                          "width": pixmap.width(),
+                          "height": pixmap.height(),
+                          "qtPlatform": os.environ.get("QT_QPA_PLATFORM", ""),
+                          "captureMode": "offscreen"
+                      }
+                      Path(os.environ["IEP_UI_REFERENCE_META_PATH"]).write_text(
+                          json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8"
+                      )
+                      print(f"Captured Python 0.4.5 UI reference: {output}; font={font_family}")
+                  except Exception:
+                      traceback.print_exc()
+                      result["code"] = 2
+                  finally:
+                      app.exit(result["code"])
+              QTimer.singleShot(1500, capture)
+              return app.exec()
+          
+          if __name__ == "__main__":
+              sys.exit(main())
+          '@
+          $script | python -
+          if ($LASTEXITCODE -ne 0) { throw 'Python 0.4.5 UI reference capture failed.' }
+          if (!(Test-Path -LiteralPath $env:IEP_UI_REFERENCE_PATH)) { throw 'Python 0.4.5 UI reference screenshot is missing.' }
+          if (!(Test-Path -LiteralPath $env:IEP_UI_REFERENCE_META_PATH)) { throw 'Python 0.4.5 UI reference metadata is missing.' }
+          $hash = (Get-FileHash -LiteralPath $env:IEP_UI_REFERENCE_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  UI_REFERENCE_0.4.5.png" | Set-Content (Join-Path $env:RUNNER_TEMP 'UI_REFERENCE_0.4.5_SHA256.txt')
+          Write-Host "Python 0.4.5 UI reference SHA-256: $hash"
+          Get-Content -LiteralPath $env:IEP_UI_REFERENCE_META_PATH -Raw | Write-Host
+
+      - name: Upload Python 0.4.5 UI reference screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: ImageExplorerProfessional-0.4.5-Python-UI-REFERENCE-FONTFIX-Windows-x64
+          path: |
+            ${{ runner.temp }}/UI_REFERENCE_0.4.5.png
+            ${{ runner.temp }}/UI_REFERENCE_0.4.5_SHA256.txt
+            ${{ runner.temp }}/UI_REFERENCE_0.4.5_META.json
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Package patched source snapshot
         shell: pwsh
@@ -181,9 +284,9 @@ jobs:
             New-Item -ItemType Directory -Force -Path (Split-Path $destination) | Out-Null
             Copy-Item -LiteralPath $file.FullName -Destination $destination -Force
           }
-          Compress-Archive -Path (Join-Path $staging '*') -DestinationPath 'IEP_0.4.4_NATIVE_SOURCE.zip' -Force
-          $hash = (Get-FileHash 'IEP_0.4.4_NATIVE_SOURCE.zip' -Algorithm SHA256).Hash.ToLower()
-          "$hash  IEP_0.4.4_NATIVE_SOURCE.zip" | Set-Content 'IEP_0.4.4_NATIVE_SOURCE_SHA256.txt'
+          Compress-Archive -Path (Join-Path $staging '*') -DestinationPath 'IEP_0.4.5_NATIVE_SOURCE.zip' -Force
+          $hash = (Get-FileHash 'IEP_0.4.5_NATIVE_SOURCE.zip' -Algorithm SHA256).Hash.ToLower()
+          "$hash  IEP_0.4.5_NATIVE_SOURCE.zip" | Set-Content 'IEP_0.4.5_NATIVE_SOURCE_SHA256.txt'
 
       - name: Calculate executable SHA-256
         working-directory: source/ImageExplorerProfessional
@@ -199,17 +302,19 @@ jobs:
       - name: Upload native Windows release candidate
         uses: actions/upload-artifact@v4
         with:
-          name: ImageExplorerProfessional-0.4.4-Ultimate-Windows-x64
+          name: ImageExplorerProfessional-0.4.5-Ultimate-Windows-x64
           path: |
             source/ImageExplorerProfessional/dist/ImageExplorerProfessional.exe
             source/ImageExplorerProfessional/dist/ImageExplorerProfessional.exe.sha256.txt
             source/ImageExplorerProfessional/dist/EXE_SIZE.txt
             source/ImageExplorerProfessional/BENCHMARK.json
+            source/ImageExplorerProfessional/OCR_BENCHMARK.json
             source/ImageExplorerProfessional/qa-tests.log
             source-sha256.txt
-            IEP_0.4.4_NATIVE_SOURCE.zip
-            IEP_0.4.4_NATIVE_SOURCE_SHA256.txt
+            IEP_0.4.5_NATIVE_SOURCE.zip
+            IEP_0.4.5_NATIVE_SOURCE_SHA256.txt
             source/ImageExplorerProfessional/QA_REPORT_RU.md
+            source/ImageExplorerProfessional/REVIEW_0.4.5_RU.md
             source/ImageExplorerProfessional/CHANGELOG_RU.md
             source/ImageExplorerProfessional/RELEASE_NOTES_RU.md
             source/ImageExplorerProfessional/SUPPORTED_FORMATS_RU.md

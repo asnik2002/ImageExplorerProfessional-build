@@ -11,7 +11,7 @@ from apply_db_patch import apply as apply_database_patch
 
 apply_database_patch(project)
 
-for relative in ("bench_catalog.py", "REVIEW_0.4.4_RU.md", "app.ico", "iep/native_ui_v04.py", "iep/album_tools.py", "iep/album_workspace.py", "iep/ocr.py", "iep/p1_tools.py", "iep/ultimate_tools.py", "iep/pro_media.py", "iep/pro_dialogs.py", "iep/help_catalog.py", "iep/session_log.py", "iep/fast_hash.py", "iep/workflow_tools.py", "tests/test_v04.py", "tests/test_v041.py", "tests/test_v042.py", "tests/test_v043.py", "tests/test_v044.py"):
+for relative in ("bench_catalog.py", "bench_ocr_search.py", "REVIEW_0.4.4_RU.md", "REVIEW_0.4.5_RU.md", "app.ico", "iep/native_ui_v04.py", "iep/advanced_search.py", "iep/album_tools.py", "iep/album_workspace.py", "iep/ocr.py", "iep/p1_tools.py", "iep/ultimate_tools.py", "iep/pro_media.py", "iep/pro_dialogs.py", "iep/help_catalog.py", "iep/session_log.py", "iep/fast_hash.py", "iep/workflow_tools.py", "tests/test_v04.py", "tests/test_v041.py", "tests/test_v042.py", "tests/test_v043.py", "tests/test_v044.py", "tests/test_v045.py"):
     source = repo / "v04" / relative
     target = project / relative
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -401,3 +401,59 @@ state_file.write_text(state_file.read_text(encoding="utf-8") + """
 - Документы и портреты могут получать категории из локального OCR/OpenCV; прочие классы доступны для ручного назначения без ложных обещаний автоматического AI.
 - Новые действия записываются в существующий временный журнал сеанса; схема SQLite не меняется.
 """, encoding="utf-8")
+
+
+# 0.4.5 release identity and notes.
+for relative in ("iep/__init__.py", "iep/config.py"):
+    version_path = project / relative
+    version_text = version_path.read_text(encoding="utf-8").replace('"0.4.4"', '"0.4.5"')
+    version_path.write_text(version_text, encoding="utf-8")
+test_entry_text = test_entry.read_text(encoding="utf-8").replace('"0.4.4"', '"0.4.5"')
+test_entry.write_text(test_entry_text, encoding="utf-8")
+version_file = project / "VERSION.txt"
+version_lines = version_file.read_text(encoding="utf-8").splitlines()
+version_file.write_text("\n".join("Version: 0.4.5" if line.startswith("Version:") else line for line in version_lines) + "\n", encoding="utf-8")
+review_path = project / "REVIEW_0.4.5_RU.md"
+review_text = review_path.read_text(encoding="utf-8")
+(project / "QA_REPORT_RU.md").write_text(review_text + "\n\nCI evidence is appended by the Windows workflow after tests, benchmark, EXE build and smoke test.\n", encoding="utf-8")
+(project / "CHANGELOG_RU.md").write_text(
+    (project / "CHANGELOG_RU.md").read_text(encoding="utf-8") +
+    "\n## 0.4.5 — интеллектуальный локальный поиск и производительность\n" +
+    "- Добавлен необязательный SQLite FTS5 индекс OCR с триггерами INSERT/UPDATE/DELETE и автоматическим первоначальным заполнением.\n" +
+    "- При отсутствии FTS5 сохраняется совместимый поиск OCR через LIKE; база данных продолжает открываться.\n" +
+    "- Добавлен поиск на естественном языке: чеки за месяц, документы с подписью, скриншоты с ошибкой, животные, портреты, чертежи и другие категории.\n" +
+    "- Добавлены EXIF-фильтры camera, lens, ISO, aperture, focal и gps.\n" +
+    "- Поиск pHash переведён на компактные keyset-пагинированные выборки без загрузки metadata_json всей библиотеки.\n" +
+    "- Добавлены регрессионные тесты и 10 000-строчный OCR benchmark.\n",
+    encoding="utf-8",
+)
+(project / "RELEASE_NOTES_RU.md").write_text(
+    "# Image Explorer Professional 0.4.5 Ultimate — Search & Index Candidate\n\n" +
+    "- Быстрый локальный поиск по OCR на SQLite FTS5, с автоматическим LIKE fallback.\n" +
+    "- Естественные запросы по категориям и содержимому: «чеки за март 2026», «документы с подписью», «скриншоты с ошибкой».\n" +
+    "- Поиск по метаданным EXIF: камера, объектив, ISO, диафрагма, фокусное расстояние и наличие GPS.\n" +
+    "- Более экономичный поиск похожих изображений в больших библиотеках за счёт постраничной выборки pHash.\n" +
+    "- Все операции поиска локальные; фотографии и OCR-текст не отправляются в облако.\n\n" +
+    "Кандидат не заявляет семантическое распознавание объектов. Автоматическая классификация животных/транспорта/сцен требует отдельной локальной модели. Статус тестов и сборки публикуется в QA_REPORT_RU.md.\n",
+    encoding="utf-8",
+)
+readme_path = project / "README_RU.md"
+if readme_path.exists():
+    readme_path.write_text(
+        readme_path.read_text(encoding="utf-8") +
+        "\n## Версия 0.4.5 — локальный интеллектуальный поиск\n" +
+        "Добавлены FTS5-индексация OCR, естественные запросы по категориям, EXIF-фильтры и компактный потоковый поиск похожих изображений. FTS5 необязателен: при его отсутствии программа использует LIKE fallback.\n",
+        encoding="utf-8",
+    )
+state_path = project / "PROJECT_STATE_0.4.0.md"
+if state_path.exists():
+    state_path.write_text(
+        state_path.read_text(encoding="utf-8") +
+        "\n## 0.4.5 — локальный поиск и индекс OCR\n" +
+        "- Добавлена FTS5 virtual table recognition_fts с внешним содержимым recognition_results и триггерами insert/update/delete.\n" +
+        "- FTS5 индекс строится один раз при первом создании; существующие OCR-данные не удаляются.\n" +
+        "- Встроен LIKE fallback для SQLite без FTS5.\n" +
+        "- Добавлены категории естественного языка и фильтры EXIF camera/lens/ISO/aperture/focal/GPS.\n" +
+        "- pHash поиск использует компактные keyset-пагинированные выборки.\n",
+        encoding="utf-8",
+    )

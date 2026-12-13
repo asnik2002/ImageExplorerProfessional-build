@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import shutil
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from .analysis_tools import HASH_BITS
 
@@ -68,7 +68,7 @@ def categories_from_recognition(result: dict[str, Any]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(categories))
 
 
-def find_similar_to_asset(reference: dict[str, Any], assets: list[dict[str, Any]], threshold: int = 88) -> list[dict[str, Any]]:
+def find_similar_to_asset(reference: dict[str, Any], assets: Iterable[dict[str, Any]], threshold: int = 88) -> list[dict[str, Any]]:
     """Find direct pHash matches for one reference image, ordered by similarity."""
     threshold = max(50, min(99, int(threshold)))
     ref_hash = reference.get("phash")
