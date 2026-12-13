@@ -163,6 +163,74 @@ jobs:
         run: |
           'Windows Qt startup smoke test: PASS (offscreen CI)' | Add-Content QA_REPORT_RU.md
 
+      - name: Capture Python 0.4.5 UI reference screenshot
+        shell: pwsh
+        working-directory: source/ImageExplorerProfessional
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $env:QT_SCALE_FACTOR = '1'
+          $env:IEP_DATA_DIR = Join-Path $env:RUNNER_TEMP 'iep-045-ui-reference-data'
+          $env:IEP_UI_REFERENCE_PATH = Join-Path $env:RUNNER_TEMP 'UI_REFERENCE_0.4.5.png'
+          New-Item -ItemType Directory -Force $env:IEP_DATA_DIR | Out-Null
+          $script = @'
+import os
+import sys
+import traceback
+from pathlib import Path
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication
+from iep.native_ui_v04 import MainWindow
+from iep.pro_media import register_formats
+
+def main():
+    register_formats()
+    app = QApplication(["ImageExplorerProfessional-0.4.5-UI-REFERENCE"])
+    app.setApplicationName("Image Explorer Professional")
+    app.setOrganizationName("IEP")
+    window = MainWindow()
+    window.resize(1280, 800)
+    window.show()
+    result = {"code": 0}
+    def capture():
+        try:
+            app.processEvents()
+            pixmap = window.grab()
+            if pixmap.isNull() or pixmap.width() != 1280 or pixmap.height() != 800:
+                raise RuntimeError(f"Unexpected 0.4.5 reference size: {pixmap.width()}x{pixmap.height()}")
+            output = Path(os.environ["IEP_UI_REFERENCE_PATH"])
+            output.parent.mkdir(parents=True, exist_ok=True)
+            if not pixmap.save(str(output), "PNG"):
+                raise RuntimeError("Failed to save the Python 0.4.5 UI reference screenshot")
+            print(f"Captured Python 0.4.5 UI reference: {output}")
+        except Exception:
+            traceback.print_exc()
+            result["code"] = 2
+        finally:
+            app.exit(result["code"])
+    QTimer.singleShot(1500, capture)
+    return app.exec()
+
+if __name__ == "__main__":
+    sys.exit(main())
+'@
+          $script | python -
+          if ($LASTEXITCODE -ne 0) { throw 'Python 0.4.5 UI reference capture failed.' }
+          if (!(Test-Path -LiteralPath $env:IEP_UI_REFERENCE_PATH)) { throw 'Python 0.4.5 UI reference screenshot is missing.' }
+          $hash = (Get-FileHash -LiteralPath $env:IEP_UI_REFERENCE_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  UI_REFERENCE_0.4.5.png" | Set-Content (Join-Path $env:RUNNER_TEMP 'UI_REFERENCE_0.4.5_SHA256.txt')
+          Write-Host "Python 0.4.5 UI reference SHA-256: $hash"
+
+      - name: Upload Python 0.4.5 UI reference screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: ImageExplorerProfessional-0.4.5-Python-UI-REFERENCE-Windows-x64
+          path: |
+            ${{ runner.temp }}/UI_REFERENCE_0.4.5.png
+            ${{ runner.temp }}/UI_REFERENCE_0.4.5_SHA256.txt
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Package patched source snapshot
         shell: pwsh
         run: |
