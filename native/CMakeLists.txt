@@ -49,6 +49,10 @@ if(WIN32)
     target_link_libraries(iep_core PUBLIC windowscodecs ole32 propsys)
 endif()
 target_compile_definitions(iep_core PUBLIC IEP_VERSION="0.4.6" QT_NO_CAST_FROM_ASCII QT_NO_CAST_TO_ASCII)
+if(IEP_BUILD_TESTS)
+    # Deterministic Windows file-operation fault injection is test-only.
+    target_compile_definitions(iep_core PUBLIC IEP_ENABLE_TEST_HOOKS)
+endif()
 
 if(MSVC)
     target_compile_options(iep_core PRIVATE /W4 /permissive- /utf-8 /EHsc /Zc:__cplusplus /Zc:preprocessor)

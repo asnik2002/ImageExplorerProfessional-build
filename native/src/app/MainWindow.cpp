@@ -1839,8 +1839,8 @@ void MainWindow::moveSelectedToAlbum() {
         }
         catalogChanged = true;
 
-        const auto removed = iep::core::SafeFileOps::removeVerified(
-            source.path, copied.sha256, copied.sizeBytes, copied.lastWriteTime);
+        const auto removed = iep::core::SafeFileOps::removeSourceAfterVerifiedCopy(
+            source.path, destinationPath, copied, destinationTime);
         if (!removed.ok) {
             const QString reason = QString::fromUtf8(
                 removed.message.data(), static_cast<qsizetype>(removed.message.size()));
