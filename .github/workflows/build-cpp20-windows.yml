@@ -189,6 +189,38 @@ jobs:
           if ($uiProc.ExitCode -ne 0) { throw 'Native C++20 UI QtTest executable failed; captured UI diagnostics are printed above.' }
           if ($ctestExitCode -ne 0) { throw 'Native C++20 CTest gate failed.' }
 
+      - name: Release Gate — SafeFileOps P0-03
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $report = Join-Path $env:RUNNER_TEMP 'iep-native-qttest.txt'
+          if (!(Test-Path $report)) { throw 'Native QtTest report is missing; P0-03 cannot be accepted.' }
+          $testText = Get-Content $report -Raw
+          $requiredTests = @(
+            'verifiedCopyPreservesOriginalAndRejectsOverwrite',
+            'verifiedRemoveDeletesOnlyMatchingSource',
+            'verifiedCopyConcurrentWritersNeverOverwrite',
+            'fileOperationsRejectReparsePointPaths',
+            'atomicWriteCreatesNewFile',
+            'atomicWriteConcurrentWritersNeverOverwrite',
+            'verifiedCopyLocksSourceAgainstReplacement',
+            'safeFileOpsInjectedFailuresDiscardTemporaryFiles',
+            'verifiedMoveRejectsDestinationTamperingAndSourceReplacement',
+            'verifiedMoveDeletesOnlyWhenBothHandlesMatch'
+          )
+          foreach ($testName in $requiredTests) {
+            $pattern = '(?m)^PASS\s*:\s+NativeCoreTests::' + [regex]::Escape($testName) + '\(\)'
+            if ($testText -notmatch $pattern) {
+              throw "SafeFileOps P0-03 test did not report PASS: $testName"
+            }
+            Write-Host "PASS: $testName"
+          }
+          $totals = [regex]::Match($testText, 'Totals:\s+(\d+) passed,\s+(\d+) failed,\s+(\d+) skipped')
+          if (!$totals.Success -or [int]$totals.Groups[2].Value -ne 0 -or [int]$totals.Groups[3].Value -ne 0) {
+            throw 'SafeFileOps P0-03 requires a complete QtTest run with zero failures and zero skipped tests.'
+          }
+          Write-Host "Release Gate P0-03: PASS ($($requiredTests.Count) required file-operation tests; $($totals.Groups[1].Value) total QtTest passes)."
+
       - name: Upload native test diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -611,6 +643,7 @@ jobs:
           Copy-Item 'native/PACKAGE_README_RU.md' 'dist/native/README_RU.md' -Force
           Copy-Item 'native/KNOWN_LIMITATIONS_0.4.6_RU.md' 'dist/native/KNOWN_LIMITATIONS_RU.md' -Force
           Copy-Item 'native/CODE_REVIEW_0.4.6_CPP20_RU.md' 'dist/native/CODE_REVIEW_RU.md' -Force
+          Copy-Item 'native/SAFE_FILEOPS_P0_03_REVIEW_RU.md' 'dist/native/SAFE_FILEOPS_P0_03_REVIEW_RU.md' -Force
 
       - name: Record build manifest and SHA-256
         shell: pwsh
@@ -638,6 +671,23 @@ jobs:
           $qtPassed = [int]$qtTotals.Groups[1].Value
           $qtFailed = [int]$qtTotals.Groups[2].Value
           $qtSkipped = [int]$qtTotals.Groups[3].Value
+          $safeOpsTestNames = @(
+            'verifiedCopyPreservesOriginalAndRejectsOverwrite',
+            'verifiedRemoveDeletesOnlyMatchingSource',
+            'verifiedCopyConcurrentWritersNeverOverwrite',
+            'fileOperationsRejectReparsePointPaths',
+            'atomicWriteCreatesNewFile',
+            'atomicWriteConcurrentWritersNeverOverwrite',
+            'verifiedCopyLocksSourceAgainstReplacement',
+            'safeFileOpsInjectedFailuresDiscardTemporaryFiles',
+            'verifiedMoveRejectsDestinationTamperingAndSourceReplacement',
+            'verifiedMoveDeletesOnlyWhenBothHandlesMatch'
+          )
+          foreach ($testName in $safeOpsTestNames) {
+            $pattern = '(?m)^PASS\s*:\s+NativeCoreTests::' + [regex]::Escape($testName) + '\(\)'
+            if ($qtTestText -notmatch $pattern) { throw "P0-03 acceptance test missing or failed: $testName" }
+          }
+          $safeOpsGate = 'PASS'
           if ($qtFailed -ne 0 -or $qtSkipped -ne 0) {
             throw "QtTest gate failed: $qtFailed failed, $qtSkipped skipped."
           }
@@ -695,6 +745,17 @@ jobs:
           В этой сборке временные заглушки допустимы для функций, бизнес-логика которых ещё не перенесена. Это не production-релиз и он не должен заменять рабочую версию 0.4.5. Выпуск требует функционального соответствия, полного регрессионного тестирования, ревью кода и отдельного Release Gate.
           "@
           $uiReport | Set-Content 'dist/native/UI_COMPARISON_REPORT_RU.md' -Encoding utf8
+          $safeOpsGateReport = [ordered]@{
+            status = $safeOpsGate
+            sourceCommit = $env:GITHUB_SHA
+            requiredTests = $safeOpsTestNames
+            qtTestPassed = $qtPassed
+            qtTestFailed = $qtFailed
+            qtTestSkipped = $qtSkipped
+            generatedAtUtc = (Get-Date).ToUniversalTime().ToString('o')
+          }
+          $safeOpsGateReport | ConvertTo-Json -Depth 5 | Set-Content 'dist/native/SAFEFILEOPS_P0_03_GATE.json' -Encoding utf8
+
           $payloadFiles = @(
             Get-ChildItem -Path $stage -File -Recurse -Force |
               Where-Object { $_.Name -notin @('BUILD_MANIFEST.json', 'acceptance_latest.json', 'SHA256SUMS.txt') } |
@@ -735,6 +796,9 @@ jobs:
             nativeTests = 'PASS'
             nativeTestPassedCount = $qtPassed
             nativeTestSkippedCount = $qtSkipped
+            safeFileOpsP003 = $safeOpsGate
+            safeFileOpsRequiredTests = $safeOpsTestNames
+            safeFileOpsGateReport = 'SAFEFILEOPS_P0_03_GATE.json'
             ctestTestCaseCount = $ctestCases.Count
             ctestSkippedCount = $ctestSkipped
             catalogBenchmark = 'PASS'
@@ -789,6 +853,8 @@ jobs:
               qtTestPassed = $qtPassed
               qtTestFailed = $qtFailed
               qtTestSkipped = $qtSkipped
+              safeFileOpsP003 = $safeOpsGate
+              safeFileOpsRequiredTests = $safeOpsTestNames
               ctestTestCases = $ctestCases.Count
               ctestFailures = $ctestFailures
               ctestSkipped = $ctestSkipped

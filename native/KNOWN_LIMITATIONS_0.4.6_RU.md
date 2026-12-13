@@ -161,3 +161,39 @@ The toolbar exposes separate exact-only (SHA-256) and visual-only (pHash/dHash) 
 - A shared zoom control is provided. The inputs are bounded previews up to 1600×1600, not full-resolution source images. The difference view is intended for visual inspection; do not treat it as a forensic or lossless pixel audit.
 - Full-resolution tiled comparison and synchronized scroll-position/pan are not yet implemented.
 - Slideshow timer and playback controls remain pending.
+
+## P0-03 — Windows handle-based file-operation candidate
+
+Кандидатная реализация вынесена в отдельную ветку cpp20-migration-0.4.6-safeops, основанную на проверенном коммите 6bfe4c6. Основная ветка 0.4.6 и подтверждённые артефакты не изменяются.
+
+В кандидате:
+- открытие исходного файла с запретом совместного доступа на запись и удаление; проверка обычного файла, reparse-point и стабильного File ID;
+- последовательное открытие и удержание дескрипторов всех компонентов родительского пути без FILE_SHARE_DELETE;
+- потоковое копирование через ReadFile/WriteFile с SHA-256, проверкой размера и повторным чтением источника;
+- сохранение LastWriteTime;
+- создание временного файла через CREATE_NEW и атомарное переименование по дескриптору через SetFileInformationByHandle(FileRenameInfo), без перезаписи назначения;
+- удаление источника только через проверенный handle;
+- для перемещения — повторная проверка File ID исходника, SHA-256 источника и назначения непосредственно перед запросом удаления;
+- тестовые точки fault injection для частичной записи, отказа перед commit и отказа перед удалением.
+
+Статус: **IMPLEMENTED IN CANDIDATE — NOT YET CI-VERIFIED**. Пакет P0-03 нельзя считать закрытым до полного Windows Release Gate, проверки всех новых fault-injection тестов и ревью журнала CI. Отказ файловой системы при удалении временного файла может оставить временный файл для ручной диагностики; финальный файл назначения при этом не публикуется.
+
+
+## Дополнительное исправление кандидата после CI #221
+
+Обнаруженная ошибка компиляции MSVC в тесте Q_OS_WIN устранена в следующем кандидатном коммите. Кроме того, рабочие буферы SafeFileOps уменьшены до 64 KiB для снижения риска переполнения стандартного стека потока Windows. Fault injection теперь выполняется только на Windows, где реализованы соответствующие тестовые точки. Это исправления в кандидатной ветке; до успешного полного CI они не считаются принятыми.
+
+
+## CI gate for SafeFileOps P0-03
+
+The latest candidate workflow includes a dedicated Windows acceptance step requiring all ten SafeFileOps file-operation tests to report PASS. It writes SAFEFILEOPS_P0_03_GATE.json and records the result in acceptance_latest.json and BUILD_MANIFEST.json. The gate is not considered passed until a complete CI run for the exact current commit uploads those reports and artifacts.
+
+
+## Album move source-hash consistency
+
+If the library catalog already contains a SHA-256 for an image, the move workflow now compares it with the hash produced during the handle-locked copy. A mismatch cancels the move and preserves the original instead of silently updating the catalog to changed bytes. This check is conditional when no cached hash exists.
+
+
+## Win32 rename correction pending verification
+
+The first runtime test run exposed Windows error 87 from the handle-based same-directory rename. The candidate now uses RootDirectory=NULL with a fully qualified target path, while holding the validated parent-directory handles to prevent directory substitution. The rename remains no-overwrite. This correction is pending a new Windows CI run.
