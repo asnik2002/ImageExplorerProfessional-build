@@ -32,6 +32,7 @@
 #include <QSlider>
 #include <QScrollArea>
 #include <QSplitter>
+#include <QImageReader>
 #include <QWindow>
 #include <QTabWidget>
 #include <QTemporaryDir>
@@ -661,6 +662,31 @@ private slots:
         QVERIFY(differenceOpacityDisabled);
         QVERIFY(combinedVisible);
         QVERIFY(sideBySideHidden);
+        auto* gifAction = window.findChild<QAction*>(QStringLiteral("IEPAnimatedGifAction"));
+        QVERIFY(gifAction);
+        const QString animation = temporary.filePath(QStringLiteral("Сравнение.gif"));
+        const bool savedDialogPolicy = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+        QTimer gifResponder;
+        connect(&gifResponder, &QTimer::timeout, &window, [&] {
+            auto* modal = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!modal) return;
+            if (auto* picker = qobject_cast<QFileDialog*>(modal)) {
+                gifResponder.stop();
+                picker->selectFile(animation);
+                QMetaObject::invokeMethod(picker, "accept", Qt::QueuedConnection);
+            } else if (auto* buttons = modal->findChild<QDialogButtonBox*>()) {
+                if (auto* save = buttons->button(QDialogButtonBox::Save)) save->click();
+            }
+        });
+        gifResponder.start(30);
+        gifAction->trigger();
+        gifResponder.stop();
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, savedDialogPolicy);
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(animation), 15000);
+        QImageReader animationReader(animation);
+        QCOMPARE(animationReader.imageCount(), 12);
+        QCOMPARE(animationReader.size(), QSize(640,480));
         auto* batch = window.findChild<QAction*>(QStringLiteral("IEPBatchExport"));
         QVERIFY(batch);
         const bool previousDialogPolicy = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
