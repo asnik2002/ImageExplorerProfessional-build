@@ -128,6 +128,7 @@ bool Database::open() {
     lastError_.clear();
     const int currentVersion = userVersion();
     if (!lastError_.empty()) return failOpen();
+    if (currentVersion > 5) { setError("Catalogue schema is newer than this application supports."); return failOpen(); }
     if (!backupBeforeMigration(currentVersion)) return failOpen();
     if (!initializeSchema()) return failOpen();
     return true;
@@ -158,7 +159,7 @@ int Database::userVersion() {
 }
 
 bool Database::backupBeforeMigration(int currentVersion) {
-    if (currentVersion >= 4) return true;
+    if (currentVersion >= 5) return true;
     std::error_code error;
     const bool databaseExists = std::filesystem::exists(databasePath_, error);
     if (error) {
@@ -343,6 +344,10 @@ bool Database::initializeSchema() {
         }
     }
 
+    if (!ensureColumn("recognition_results", "page_index", "INTEGER NOT NULL DEFAULT 0")) {
+        (void)execute("ROLLBACK;");
+        return false;
+    }
     const char* catalogFtsSchema = R"SQL(
         CREATE VIRTUAL TABLE IF NOT EXISTS asset_catalog_fts USING fts5(
             name, path, content='assets', content_rowid='id', tokenize='unicode61'
@@ -408,7 +413,7 @@ bool Database::initializeSchema() {
         CREATE INDEX IF NOT EXISTS idx_recognition_regions_result
             ON recognition_regions(result_id, ordinal);
     )SQL";
-    if (!execute(indexes) || !execute("PRAGMA user_version=4;") || !execute("COMMIT;")) {
+    if (!execute(indexes) || !execute("PRAGMA user_version=5;") || !execute("COMMIT;")) {
         (void)execute("ROLLBACK;");
         return false;
     }
@@ -512,11 +517,11 @@ bool Database::saveRecognition(
     const std::string& optionsJson,
     const std::string& text,
     const std::string& metricsJson,
-    const std::vector<RecognitionRegionRecord>& regions
+    const std::vector<RecognitionRegionRecord>& regions, int page
 ) {
     std::scoped_lock lock(mutex_);
     if (db_ == nullptr) { setError("Database is not open."); return false; }
-    if (assetId <= 0 || sourceMtimeNs < 0 || engine.empty() || language.empty()) {
+    if (page < 0 || assetId <= 0 || sourceMtimeNs < 0 || engine.empty() || language.empty()) {
         setError("Recognition result requires a valid asset, source timestamp, engine and language.");
         return false;
     }
@@ -559,7 +564,7 @@ bool Database::saveRecognition(
 
     sqlite3_stmt* statement = nullptr;
     const char* deleteSql =
-        "DELETE FROM recognition_results WHERE asset_id=? AND language=?;";
+        "DELETE FROM recognition_results WHERE asset_id=? AND language=? AND (page_index=? OR source_mtime_ns<>?);";
     if (sqlite3_prepare_v2(db_, deleteSql, -1, &statement, nullptr) != SQLITE_OK) {
         setError(sqlite3_errmsg(db_));
         (void)execute("ROLLBACK;");
@@ -568,7 +573,9 @@ bool Database::saveRecognition(
     bool ok =
         sqlite3_bind_int64(statement, 1, assetId) == SQLITE_OK &&
         sqlite3_bind_text(statement, 2, language.c_str(), static_cast<int>(language.size()),
-                          SQLITE_TRANSIENT) == SQLITE_OK;
+                          SQLITE_TRANSIENT) == SQLITE_OK &&
+        sqlite3_bind_int(statement, 3, page) == SQLITE_OK &&
+        sqlite3_bind_int64(statement, 4, sourceMtimeNs) == SQLITE_OK;
     if (ok && sqlite3_step(statement) != SQLITE_DONE) ok = false;
     if (!ok) setError(sqlite3_errmsg(db_));
     sqlite3_finalize(statement);
@@ -578,8 +585,8 @@ bool Database::saveRecognition(
     }
 
     const char* insertSql =
-        "INSERT INTO recognition_results(asset_id,source_mtime_ns,engine,language,options_json,text,metrics_json) "
-        "VALUES(?,?,?,?,?,?,?);";
+        "INSERT INTO recognition_results(asset_id,source_mtime_ns,engine,language,options_json,text,metrics_json,page_index) "
+        "VALUES(?,?,?,?,?,?,?,?);";
     statement = nullptr;
     if (sqlite3_prepare_v2(db_, insertSql, -1, &statement, nullptr) != SQLITE_OK) {
         setError(sqlite3_errmsg(db_));
@@ -593,7 +600,8 @@ bool Database::saveRecognition(
         sqlite3_bind_text(statement, 4, language.c_str(), static_cast<int>(language.size()), SQLITE_TRANSIENT) == SQLITE_OK &&
         sqlite3_bind_text(statement, 5, optionsJson.c_str(), static_cast<int>(optionsJson.size()), SQLITE_TRANSIENT) == SQLITE_OK &&
         sqlite3_bind_text(statement, 6, text.c_str(), static_cast<int>(text.size()), SQLITE_TRANSIENT) == SQLITE_OK &&
-        sqlite3_bind_text(statement, 7, metricsJson.c_str(), static_cast<int>(metricsJson.size()), SQLITE_TRANSIENT) == SQLITE_OK;
+        sqlite3_bind_text(statement, 7, metricsJson.c_str(), static_cast<int>(metricsJson.size()), SQLITE_TRANSIENT) == SQLITE_OK &&
+        sqlite3_bind_int(statement, 8, page) == SQLITE_OK;
     if (ok && sqlite3_step(statement) != SQLITE_DONE) ok = false;
     if (!ok) setError(sqlite3_errmsg(db_));
     sqlite3_finalize(statement);
@@ -673,7 +681,7 @@ std::vector<RecognitionSearchResult> Database::searchRecognition(
     sqlite3_stmt* statement = nullptr;
     const char* sql = R"SQL(
         SELECT rr.id, rr.asset_id, rr.source_mtime_ns, a.path, a.name,
-               snippet(recognition_fts, 0, '[', ']', ' … ', 12), bm25(recognition_fts)
+               snippet(recognition_fts, 0, '[', ']', ' … ', 12), bm25(recognition_fts), rr.page_index
         FROM recognition_fts
         JOIN recognition_results rr ON rr.id=recognition_fts.rowid
         JOIN assets a ON a.id=rr.asset_id
@@ -705,6 +713,7 @@ std::vector<RecognitionSearchResult> Database::searchRecognition(
         result.nameUtf8 = columnText(statement, 4);
         result.snippet = columnText(statement, 5);
         result.rank = sqlite3_column_double(statement, 6);
+        result.page = sqlite3_column_int(statement, 7);
         results.push_back(std::move(result));
     }
     if (stepResult != SQLITE_DONE) setError(sqlite3_errmsg(db_));

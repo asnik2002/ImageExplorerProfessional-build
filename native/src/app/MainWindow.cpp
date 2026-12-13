@@ -498,9 +498,7 @@ void MainWindow::recognizeSelected() {
             return task;
         }
 
-        // The catalogue index currently has one recognition record per asset.
-        // Keep other pages and unindexed files available in the session panel.
-        if (page != 0 || assetId <= 0) return task;
+        if (assetId <= 0) return task;
         std::vector<iep::core::RecognitionRegionRecord> regions;
         regions.reserve(task.result.regions.size());
         for (const auto& source : task.result.regions) {
@@ -536,7 +534,7 @@ void MainWindow::recognizeSelected() {
             return task;
         }
         if (!writer.saveRecognition(assetId, indexedMtime, "Tesseract 5.5.5", "eng+rus",
-                                     optionsJson, task.result.text, metricsJson, regions)) {
+                                     optionsJson, task.result.text, metricsJson, regions, page)) {
             task.persistenceError = QString::fromStdString(writer.lastError());
             journal->log(QStringLiteral("ocr.persistence.failed"), task.persistenceError,
                          iep::core::SessionLogLevel::Error);
@@ -651,7 +649,8 @@ void MainWindow::searchOcr() {
             currentMtime != result.sourceMtimeNs) {
             continue;
         }
-        auto* item = new QListWidgetItem(name + QStringLiteral("\n") + snippet, list);
+        auto* item = new QListWidgetItem(name + tr(" · стр. %1").arg(result.page + 1) + QStringLiteral("\n") + snippet, list);
+        item->setData(Qt::UserRole + 3, result.page);
         item->setData(Qt::UserRole, path);
         item->setData(Qt::UserRole + 1, QVariant::fromValue<qlonglong>(result.assetId));
         item->setData(Qt::UserRole + 2, QVariant::fromValue<qlonglong>(result.sourceMtimeNs));
@@ -675,8 +674,9 @@ void MainWindow::searchOcr() {
                 currentAssetPath_ = pathFromQString(path);
                 currentAssetId_ = item->data(Qt::UserRole + 1).toLongLong();
                 currentAssetMtimeNs_ = item->data(Qt::UserRole + 2).toLongLong();
+                const int page = item->data(Qt::UserRole + 3).toInt();
                 dialog.accept();
-                showImage(currentAssetPath_);
+                showImage(currentAssetPath_, {}, page);
                 if (ocrButton_) ocrButton_->setEnabled(currentAssetId_ > 0 && !ocrWatcher_.isRunning());
                 if (albumCopyButton_) albumCopyButton_->setEnabled(true);
                 if (albumMoveButton_) albumMoveButton_->setEnabled(false);

@@ -31,6 +31,7 @@ struct RecognitionSearchResult {
     std::string nameUtf8;
     std::string snippet;
     double rank{0.0};
+    int page{0};
 };
 
 struct AssetAnnotationRecord {
@@ -98,7 +99,7 @@ public:
                                        const std::string& optionsJson,
                                        const std::string& text,
                                        const std::string& metricsJson,
-                                       const std::vector<RecognitionRegionRecord>& regions);
+                                       const std::vector<RecognitionRegionRecord>& regions, int page = 0);
     [[nodiscard]] std::vector<RecognitionSearchResult> searchRecognition(
         const std::string& query, int limit = 100);
     [[nodiscard]] bool upsertAnnotation(const AssetAnnotationRecord& annotation);

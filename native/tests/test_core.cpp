@@ -130,7 +130,8 @@ private slots:
     void recognitionResultsPersistAndSearch();
     void catalogSearchFiltersNameTagsAndOcr();
     void databaseV3MigrationBuildsCatalogSearchIndexes();
-    void databaseV2MigrationRebuildsRecognitionFts();
+    void migrateRecognitionIndex_data();
+    void migrateRecognitionIndex();
     void databaseMigratesLegacyRowsWithoutDroppingData();
     void assetModelLoadsCatalogByKeysetPages();
     void assetModelLoadsThumbnailsAsynchronously();
@@ -557,7 +558,7 @@ void NativeCoreTests::databaseOpenFailureClosesConnectionAndCanRetry() {
     QVERIFY(QFile::remove(databaseFile));
     QVERIFY2(database.open(), database.lastError().c_str());
     QVERIFY(database.isOpen());
-    QCOMPARE(database.userVersion(), 4);
+    QCOMPARE(database.userVersion(), 5);
 }
 
 void NativeCoreTests::databaseCreatesAndPersistsAssets() {
@@ -567,7 +568,7 @@ void NativeCoreTests::databaseCreatesAndPersistsAssets() {
         QDir(temporary.path()).filePath(QStringLiteral("catalog.sqlite3")).toStdWString());
     Database database(dbPath);
     QVERIFY2(database.open(), database.lastError().c_str());
-    QCOMPARE(database.userVersion(), 4);
+    QCOMPARE(database.userVersion(), 5);
 
     AssetRecord asset;
     asset.pathUtf8 = "C:/Images/пример.png";
@@ -905,6 +906,16 @@ void NativeCoreTests::recognitionResultsPersistAndSearch() {
     QCOMPARE(results.size(), std::size_t(1));
     QCOMPARE(results.front().nameUtf8, std::string("recognition.png"));
     QVERIFY(database.searchRecognition("replacement\" OR *").empty());
+    QVERIFY(database.saveRecognition(stored.front().id, 1234, "Tesseract 5.5.5", "eng+rus",
+        "{}", "drawing-sheet-two", "{}", {}, 1));
+    const auto sheetHits = database.searchRecognition("drawing-sheet-two");
+    QCOMPARE(sheetHits.size(), std::size_t(1));
+    QCOMPARE(sheetHits.front().page, 1);
+    QCOMPARE(database.searchRecognition("replacement").size(), std::size_t(1));
+    QVERIFY(database.saveRecognition(stored.front().id, 1234, "Tesseract 5.5.5", "eng+rus",
+        "{}", "revised-sheet-two", "{}", {}, 1));
+    QVERIFY(database.searchRecognition("drawing-sheet-two").empty());
+    QCOMPARE(database.searchRecognition("replacement").front().page, 0);
     QVERIFY(database.lastError().empty());
 
     asset.mtimeNs = 5678;
@@ -923,7 +934,7 @@ void NativeCoreTests::catalogSearchFiltersNameTagsAndOcr() {
     const QString dbFile = QDir(temporary.path()).filePath(QStringLiteral("catalog-search.sqlite3"));
     Database database(std::filesystem::path(dbFile.toStdWString()));
     QVERIFY2(database.open(), database.lastError().c_str());
-    QCOMPARE(database.userVersion(), 4);
+    QCOMPARE(database.userVersion(), 5);
 
     AssetRecord first;
     first.pathUtf8 = "C:/Проекты/Смета_Северный_объект.png";
@@ -1142,7 +1153,7 @@ void NativeCoreTests::databaseV3MigrationBuildsCatalogSearchIndexes() {
 
     Database migrated(dbPath);
     QVERIFY2(migrated.open(), migrated.lastError().c_str());
-    QCOMPARE(migrated.userVersion(), 4);
+    QCOMPARE(migrated.userVersion(), 5);
 
     AssetSearchQuery query;
     query.text = "legacy-catalog-marker";
@@ -1161,7 +1172,13 @@ void NativeCoreTests::databaseV3MigrationBuildsCatalogSearchIndexes() {
     QVERIFY2(!backups.isEmpty(), "Schema v3 migration must create a backup before catalog FTS rebuild.");
 }
 
-void NativeCoreTests::databaseV2MigrationRebuildsRecognitionFts() {
+void NativeCoreTests::migrateRecognitionIndex_data() {
+    QTest::addColumn<int>("version");
+    QTest::newRow("v2-rebuild-index") << 2;
+    QTest::newRow("v4-preserve-index") << 4;
+}
+void NativeCoreTests::migrateRecognitionIndex() {
+    QFETCH(int, version);
     QTemporaryDir temporary;
     QVERIFY(temporary.isValid());
     const QString dbFile = QDir(temporary.path()).filePath(QStringLiteral("legacy-v2.sqlite3"));
@@ -1195,17 +1212,26 @@ void NativeCoreTests::databaseV2MigrationRebuildsRecognitionFts() {
         "DROP TRIGGER IF EXISTS recognition_results_au;"
         "DROP TABLE IF EXISTS recognition_fts;"
         "PRAGMA user_version=2;";
-    const int downgradeResult = sqlite3_exec(raw, downgradeSql, nullptr, nullptr, &error);
+    const int downgradeResult = sqlite3_exec(raw, version == 2 ? downgradeSql : "ALTER TABLE recognition_results DROP COLUMN page_index; PRAGMA user_version=4;", nullptr, nullptr, &error);
     if (error != nullptr) sqlite3_free(error);
     QCOMPARE(downgradeResult, SQLITE_OK);
     sqlite3_close(raw);
 
     Database migrated(dbPath);
     QVERIFY2(migrated.open(), migrated.lastError().c_str());
-    QCOMPARE(migrated.userVersion(), 4);
+    QCOMPARE(migrated.userVersion(), 5);
     const auto results = migrated.searchRecognition("sentinel");
     QCOMPARE(results.size(), std::size_t(1));
     QCOMPARE(results.front().nameUtf8, std::string("legacy.png"));
+    QCOMPARE(results.front().page, 0);
+    QVERIFY(migrated.saveRecognition(results.front().assetId, 4567, "Tesseract", "eng",
+        "{}", "second sheet", "{}", {}, 1));
+    migrated.close();
+    QVERIFY(migrated.open());
+    QCOMPARE(migrated.searchRecognition("sentinel").size(), std::size_t(1));
+    const auto reopened = migrated.searchRecognition("second sheet");
+    QCOMPARE(reopened.size(), std::size_t(1));
+    QCOMPARE(reopened.front().page, 1);
 
     const auto backups = QDir(temporary.path()).entryList(
         {QStringLiteral("legacy-v2.sqlite3.pre_cpp20_*.bak")}, QDir::Files);
@@ -1232,7 +1258,7 @@ void NativeCoreTests::databaseMigratesLegacyRowsWithoutDroppingData() {
 
     Database database(std::filesystem::path(dbPath.toStdWString()));
     QVERIFY2(database.open(), database.lastError().c_str());
-    QCOMPARE(database.userVersion(), 4);
+    QCOMPARE(database.userVersion(), 5);
     QCOMPARE(database.assetCount(), std::int64_t(1));
     const auto rows = database.listAssets();
     QCOMPARE(rows.size(), std::size_t(1));
