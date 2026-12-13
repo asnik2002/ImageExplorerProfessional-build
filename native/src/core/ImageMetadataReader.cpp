@@ -222,19 +222,26 @@ QImage ImageMetadataReader::decodeWicPreview(const std::filesystem::path& path) 
     if (target.width() > 2048 || target.height() > 2048)
         target.scale(2048, 2048, Qt::KeepAspectRatio);
     target = target.expandedTo(QSize(1,1));
-    ComPtr<IWICBitmapScaler> scaler;
-    if (FAILED(context.factory->CreateBitmapScaler(scaler.GetAddressOf())) ||
-        FAILED(scaler->Initialize(frame.Get(), static_cast<UINT>(target.width()),
-            static_cast<UINT>(target.height()), WICBitmapInterpolationModeFant))) return {};
+    // Convert to the widely supported WIC BGRA format first. Avoid the scaler
+    // entirely when no downsampling is required.
     ComPtr<IWICFormatConverter> converter;
     if (FAILED(context.factory->CreateFormatConverter(converter.GetAddressOf())) ||
-        FAILED(converter->Initialize(scaler.Get(), GUID_WICPixelFormat32bppRGBA,
+        FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppBGRA,
             WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) return {};
-    QImage output(target, QImage::Format_RGBA8888);
+    IWICBitmapSource* source=converter.Get();
+    ComPtr<IWICBitmapScaler> scaler;
+    if (target!=QSize(static_cast<int>(width),static_cast<int>(height))) {
+        if (FAILED(context.factory->CreateBitmapScaler(scaler.GetAddressOf())) ||
+            FAILED(scaler->Initialize(source,static_cast<UINT>(target.width()),
+                static_cast<UINT>(target.height()),WICBitmapInterpolationModeFant))) return {};
+        source=scaler.Get();
+    }
+    // On little-endian Windows ARGB32 is stored in BGRA byte order.
+    QImage output(target, QImage::Format_ARGB32);
     if (output.isNull() || output.sizeInBytes() > 2048ll*2048ll*4) return {};
-    if (FAILED(converter->CopyPixels(nullptr, static_cast<UINT>(output.bytesPerLine()),
+    if (FAILED(source->CopyPixels(nullptr, static_cast<UINT>(output.bytesPerLine()),
         static_cast<UINT>(output.sizeInBytes()), output.bits()))) return {};
-    return output;
+    return output.convertToFormat(QImage::Format_RGBA8888);
 #else
     (void)path;
     return {};

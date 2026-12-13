@@ -324,12 +324,14 @@ PreviewResult ImageDecoder::decodePreview(const std::filesystem::path& path, con
 }
 
 PreviewResult ImageDecoder::decodeIsolatedPreview(const std::filesystem::path& path,
-    const QSize& maximumSize, int page, const std::atomic_bool* cancel) {
+    const QSize& maximumSize, int page, const std::atomic_bool* cancel, bool useWic) {
 #ifdef _WIN32
     auto failure = [](const QString& message) { return PreviewResult{{},message}; };
     if (page < 0 || page > 10000 || maximumSize.width() < 1 || maximumSize.height() < 1 ||
         maximumSize.width() > 2400 || maximumSize.height() > 2400)
         return failure(QStringLiteral("Invalid isolated preview bounds."));
+    if (useWic && (page!=0 || maximumSize!=QSize(2048,2048)))
+        return failure(QStringLiteral("Invalid WIC preview bounds."));
     if (cancel && cancel->load()) return failure(QStringLiteral("Preview cancelled."));
     QTemporaryDir temporary;
     if (!temporary.isValid()) return failure(QStringLiteral("Cannot create preview exchange directory."));
@@ -369,7 +371,7 @@ PreviewResult ImageDecoder::decodeIsolatedPreview(const std::filesystem::path& p
         return result;
     };
     std::wstring command;
-    for (const QString& arg:QStringList{executable,QStringLiteral("--managed-qt-preview-worker"),
+    for (const QString& arg:QStringList{executable,useWic ? QStringLiteral("--managed-wic-preview-worker") : QStringLiteral("--managed-qt-preview-worker"),
         toQString(path),output,QString::number(maximumSize.width()),QString::number(maximumSize.height()),
         QString::number(page)}) {
         if (!command.empty()) command.push_back(L' ');
@@ -419,6 +421,7 @@ PreviewResult ImageDecoder::decodeIsolatedPreview(const std::filesystem::path& p
     return {image,{}};
 #else
     if (cancel && cancel->load()) return {{},QStringLiteral("Preview cancelled.")};
+    if (useWic) return {{},QStringLiteral("WIC is only available on Windows.")};
     return decodePreview(path,maximumSize,page);
 #endif
 }

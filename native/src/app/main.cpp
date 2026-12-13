@@ -2,6 +2,7 @@
 #include "iep/core/OcrEngine.h"
 #include "iep/core/ImageMetadataReader.h"
 #include <QDataStream>
+#include <QDebug>
 #include "iep/core/ImageDecoder.h"
 #ifdef _WIN32
 #include <windows.h>
@@ -25,29 +26,6 @@
 #include <stdexcept>
 
 namespace {
-bool constrainPreviewWorker() {
-#ifdef _WIN32
-    // Keep the handle alive for the lifetime of this short-lived worker.
-    // Do not close a kill-on-close job while its own process is still running.
-    HANDLE job = CreateJobObjectW(nullptr, nullptr);
-    if (!job) return false;
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE |
-        JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_PROCESS_MEMORY |
-        JOB_OBJECT_LIMIT_JOB_MEMORY;
-    limits.BasicLimitInformation.ActiveProcessLimit = 1;
-    limits.ProcessMemoryLimit = 512ull * 1024 * 1024;
-    limits.JobMemoryLimit = 512ull * 1024 * 1024;
-    if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)) ||
-        !AssignProcessToJobObject(job, GetCurrentProcess())) {
-        CloseHandle(job);
-        return false;
-    }
-    return true;
-#else
-    return false;
-#endif
-}
 QString dataDirectory() {
     const QString overridePath = qEnvironmentVariable("IEP_DATA_DIR");
     if (!overridePath.isEmpty()) return overridePath;
@@ -83,15 +61,20 @@ int main(int argc, char* argv[]) {
     QCoreApplication::setApplicationVersion(QStringLiteral("0.4.6"));
     // Worker exits before opening the catalogue or persistent settings.
     const auto workerArgs = application.arguments();
-    const bool managed = workerArgs.size() > 1 && workerArgs.at(1)==QStringLiteral("--managed-qt-preview-worker");
-    if (managed || workerArgs.contains(QStringLiteral("--wic-preview-worker")) ||
-        workerArgs.contains(QStringLiteral("--qt-preview-worker"))) {
+    const QString mode = workerArgs.size()>1 ? workerArgs.at(1) : QString();
+    const bool managedQt = mode==QStringLiteral("--managed-qt-preview-worker");
+    const bool managedWic = mode==QStringLiteral("--managed-wic-preview-worker");
+    const bool controllerQt = mode==QStringLiteral("--qt-preview-worker");
+    const bool controllerWic = mode==QStringLiteral("--wic-preview-worker");
+    if (managedQt || managedWic || controllerQt || controllerWic) {
         int width=2048,height=2048,page=0;
-        if (managed) {
+        QImage image;
+        if (managedQt || managedWic) {
             if (workerArgs.size()!=7) return 20;
             bool w=false,h=false,p=false;
             width=workerArgs.at(4).toInt(&w); height=workerArgs.at(5).toInt(&h); page=workerArgs.at(6).toInt(&p);
             if (!w || !h || !p || width<1 || height<1 || width>2400 || height>2400 || page<0 || page>10000) return 20;
+            if (managedWic && (page!=0 || width!=2048 || height!=2048)) return 20;
 #ifdef _WIN32
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
             BOOL inJob=FALSE;
@@ -107,26 +90,32 @@ int main(int argc, char* argv[]) {
 #else
             return 24;
 #endif
+            const auto path=std::filesystem::path(workerArgs.at(2).toStdWString());
+            image=managedWic ? iep::core::ImageMetadataReader::decodeWicPreview(path)
+                : iep::core::ImageDecoder::decodePreview(path,QSize(width,height),page).image;
         } else {
-            if (workerArgs.size() != 4 ||
-                (workerArgs.at(1) != QStringLiteral("--wic-preview-worker") &&
-                 workerArgs.at(1) != QStringLiteral("--qt-preview-worker"))) return 20;
-            if (!constrainPreviewWorker()) return 24;
+            // The public worker entry point is a controller, not a self-owned job.
+            // It never decodes compressed image data in its own process.
+            if (workerArgs.size()!=4) return 20;
+            if (QFileInfo::exists(workerArgs.at(3))) return 22;
+            const auto result=iep::core::ImageDecoder::decodeIsolatedPreview(
+                std::filesystem::path(workerArgs.at(2).toStdWString()),QSize(width,height),0,nullptr,controllerWic);
+            if (!result.ok()) {
+                qWarning().noquote()<<result.error;
+                return 26;
+            }
+            image=result.image;
         }
-        const auto path = std::filesystem::path(workerArgs.at(2).toStdWString());
-        QImage image = workerArgs.at(1) == QStringLiteral("--wic-preview-worker")
-            ? iep::core::ImageMetadataReader::decodeWicPreview(path)
-            : iep::core::ImageDecoder::decodePreview(path, QSize(width,height),page).image;
-        image = image.convertToFormat(QImage::Format_RGBA8888);
+        image=image.convertToFormat(QImage::Format_RGBA8888);
         if (image.isNull() || image.width()>width || image.height()>height) return 21;
         QFile output(workerArgs.at(3));
         if (!output.open(QIODevice::WriteOnly | QIODevice::NewOnly)) return 22;
         QDataStream stream(&output);
         stream.setByteOrder(QDataStream::LittleEndian);
-        stream << quint32(0x31504549) << quint32(image.width()) << quint32(image.height());
-        const auto bytes = static_cast<qint64>(image.sizeInBytes());
-        if (output.write(reinterpret_cast<const char*>(image.constBits()), bytes) != bytes ||
-            stream.status() != QDataStream::Ok || !output.flush()) return 23;
+        stream<<quint32(0x31504549)<<quint32(image.width())<<quint32(image.height());
+        const auto bytes=static_cast<qint64>(image.sizeInBytes());
+        if (output.write(reinterpret_cast<const char*>(image.constBits()),bytes)!=bytes ||
+            stream.status()!=QDataStream::Ok || !output.flush()) return 23;
         return 0;
     }
     // Keep the platform-native Qt style, as used by the PySide6 0.4.5 UI.
