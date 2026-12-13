@@ -441,9 +441,9 @@ bool Database::upsertAssets(const std::vector<AssetRecord>& assets) {
             size=excluded.size, mtime_ns=excluded.mtime_ns, width=excluded.width,
             height=excluded.height, format=excluded.format, mode=excluded.mode,
             frames=excluded.frames, bit_depth=excluded.bit_depth,
-            sha256=CASE WHEN excluded.mtime_ns!=assets.mtime_ns THEN excluded.sha256 ELSE COALESCE(excluded.sha256,assets.sha256) END,
-            phash=CASE WHEN excluded.mtime_ns!=assets.mtime_ns THEN excluded.phash ELSE COALESCE(excluded.phash,assets.phash) END,
-            dhash=CASE WHEN excluded.mtime_ns!=assets.mtime_ns THEN excluded.dhash ELSE COALESCE(excluded.dhash,assets.dhash) END,
+            sha256=CASE WHEN (excluded.mtime_ns!=assets.mtime_ns OR excluded.size!=assets.size) THEN excluded.sha256 ELSE COALESCE(excluded.sha256,assets.sha256) END,
+            phash=CASE WHEN (excluded.mtime_ns!=assets.mtime_ns OR excluded.size!=assets.size) THEN excluded.phash ELSE COALESCE(excluded.phash,assets.phash) END,
+            dhash=CASE WHEN (excluded.mtime_ns!=assets.mtime_ns OR excluded.size!=assets.size) THEN excluded.dhash ELSE COALESCE(excluded.dhash,assets.dhash) END,
             metadata_json=excluded.metadata_json, status=excluded.status, error=excluded.error;
     )SQL";
 
@@ -830,6 +830,7 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
 
     if (query.text.size() > 4096 || query.text.find('\0') != std::string::npos ||
         query.ocrText.size() > 4096 || query.ocrText.find('\0') != std::string::npos ||
+        query.exifText.size() > 512 || query.exifText.find('\0') != std::string::npos ||
         query.rootUtf8.size() > 32768 || query.rootUtf8.find('\0') != std::string::npos ||
         query.categoryTag.size() > 256 || query.categoryTag.find('\0') != std::string::npos ||
         query.minRating < 0 || query.minRating > 5 ||
@@ -923,6 +924,15 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
             )
         )SQL";
     }
+    if (!query.exifText.empty()) {
+        sql += R"SQL(
+            AND EXISTS (
+                SELECT 1 FROM json_each(CASE WHEN json_valid(a.metadata_json)
+                    THEN a.metadata_json ELSE '{}' END, '$.groups.EXIF') AS exif
+                WHERE exif.type='text' AND instr(lower(exif.value),lower(?))>0
+            )
+        )SQL";
+    }
     sql += " ORDER BY a.name COLLATE NOCASE,a.path,a.id LIMIT ? OFFSET ?;";
 
     sqlite3_stmt* statement = nullptr;
@@ -958,6 +968,7 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
         if (bound && query.includeOcr) bound = bindText(textExpression);
     }
     if (bound && !ocrExpression.empty()) bound = bindText(ocrExpression);
+    if (bound && !query.exifText.empty()) bound = bindText(query.exifText);
     if (bound) bound = bindInt(std::clamp(query.limit, 1, 500));
     if (bound) bound = bindInt(std::clamp(query.offset, 0, 100000000));
     if (!bound) {
@@ -1322,6 +1333,30 @@ std::vector<AssetRecord> Database::listAssetsAfterId(std::int64_t lastId, int li
     if (stepResult != SQLITE_DONE) setError(sqlite3_errmsg(db_));
     sqlite3_finalize(statement);
     return assets;
+}
+
+std::vector<CachedDuplicateGroup> Database::cachedDuplicateGroups(int limit) {
+    std::scoped_lock lock(mutex_);
+    std::vector<CachedDuplicateGroup> rows;
+    if (!db_) { setError("Database is not open."); return rows; }
+    lastError_.clear();
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql = "SELECT lower(sha256),size,count(*) FROM assets "
+        "WHERE status='ok' AND length(sha256)=64 AND lower(sha256) NOT GLOB '*[^0-9a-f]*' "
+        "GROUP BY lower(sha256),size HAVING count(*)>1 "
+        "ORDER BY count(*) DESC,lower(sha256),size LIMIT ?;";
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_)); return rows;
+    }
+    if (sqlite3_bind_int(stmt, 1, std::clamp(limit, 1, 500)) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_)); sqlite3_finalize(stmt); return rows;
+    }
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW)
+        rows.push_back({columnText(stmt,0), sqlite3_column_int64(stmt,1), sqlite3_column_int64(stmt,2)});
+    if (rc != SQLITE_DONE) { setError(sqlite3_errmsg(db_)); rows.clear(); }
+    sqlite3_finalize(stmt);
+    return rows;
 }
 
 std::int64_t Database::assetCount() {

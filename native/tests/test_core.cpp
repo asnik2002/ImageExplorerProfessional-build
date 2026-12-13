@@ -223,6 +223,7 @@ private slots:
     void databaseBatchUpsertIsAtomic();
     void recognitionResultsPersistAndSearch();
     void catalogSearchFiltersNameTagsAndOcr();
+    void indexedExifAndCachedDuplicateGroups();
     void databaseV3MigrationBuildsCatalogSearchIndexes();
     void migrateRecognitionIndex_data();
     void migrateRecognitionIndex();
@@ -1441,6 +1442,34 @@ void NativeCoreTests::catalogSearchFiltersNameTagsAndOcr() {
     impossibleSizeQuery.hasMaxSize = true;
     QVERIFY(database.searchAssets(impossibleSizeQuery).empty());
     QVERIFY(!database.lastError().empty());
+}
+
+void NativeCoreTests::indexedExifAndCachedDuplicateGroups() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    Database db(std::filesystem::path(QDir(temporary.path()).filePath(QStringLiteral("groups.sqlite3")).toStdWString()));
+    QVERIFY(db.open());
+    AssetRecord a;
+    a.pathUtf8 = "C:/fixture/a.jpg"; a.nameUtf8 = "a.jpg"; a.extension = ".jpg";
+    a.size = 100; a.mtimeNs = 20; a.sha256 = std::string(64, 'a');
+    a.metadataJson = R"({"groups":{"EXIF":{"/ifd/make":"Canon","/ifd/model":"EOS 5D"},"XMP":{"description":"Nikon"}}})";
+    QVERIFY(db.upsertAsset(a));
+    auto b = a; b.pathUtf8 = "C:/fixture/b.jpg"; b.nameUtf8 = "b.jpg";
+    b.metadataJson = "{}";
+    QVERIFY(db.upsertAsset(b));
+    auto c = b; c.pathUtf8 = "C:/fixture/c.jpg"; c.nameUtf8 = "c.jpg";
+    c.metadataJson = "invalid json"; c.sha256.clear();
+    QVERIFY(db.upsertAsset(c));
+    AssetSearchQuery query; query.exifText = "canon";
+    QCOMPARE(db.searchAssets(query).size(), std::size_t(1));
+    query.exifText = "Nikon"; QVERIFY(db.searchAssets(query).empty());
+    query.exifText = "EOS 5D"; QCOMPARE(db.searchAssets(query).size(), std::size_t(1));
+    auto groups = db.cachedDuplicateGroups();
+    QCOMPARE(groups.size(), std::size_t(1));
+    QCOMPARE(groups.front().count, std::int64_t(2));
+    b.size += 1; b.sha256.clear();
+    QVERIFY(db.upsertAsset(b));
+    QVERIFY(db.cachedDuplicateGroups().empty());
 }
 
 void NativeCoreTests::databaseV3MigrationBuildsCatalogSearchIndexes() {

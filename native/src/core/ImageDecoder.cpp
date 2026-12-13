@@ -291,7 +291,8 @@ PreviewResult ImageDecoder::decodePreview(const std::filesystem::path& path, con
 
     const auto decodedPixels = static_cast<std::uint64_t>(result.image.width()) *
                                static_cast<std::uint64_t>(result.image.height());
-    if (decodedPixels > static_cast<std::uint64_t>(MaxPixels)) {
+    if (decodedPixels > static_cast<std::uint64_t>(MaxPixels) ||
+        result.image.sizeInBytes() > MaxUnscaledDecodeBytes) {
         result.image = QImage();
         result.error = QStringLiteral("Decoder returned an image above the configured pixel limit.");
         return result;

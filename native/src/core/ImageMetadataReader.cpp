@@ -59,6 +59,7 @@ struct WicThreadContext final {
 struct MetadataState final {
     QJsonObject groups;
     int itemCount{0};
+    int visitedCount{0};
     int totalCharacters{0};
     bool truncated{false};
 };
@@ -164,6 +165,10 @@ void enumerateMetadata(IWICMetadataQueryReader* reader, const QString& prefix,
     if (FAILED(reader->GetEnumerator(enumerator.GetAddressOf())) || !enumerator) return;
 
     while (!state.truncated) {
+        if (++state.visitedCount > kMaxMetadataItems * 2) {
+            state.truncated = true;
+            break;
+        }
         LPOLESTR rawName = nullptr;
         ULONG fetched = 0;
         const HRESULT nextResult = enumerator->Next(1, &rawName, &fetched);

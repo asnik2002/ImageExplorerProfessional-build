@@ -141,6 +141,11 @@ MainWindow::MainWindow(std::filesystem::path databasePath, QWidget* parent,
         applyOcrResult(ocrWatcher_.result());
     });
 
+    batchOcrTimer_ = new QTimer(this);
+    batchOcrTimer_->setInterval(200);
+    connect(batchOcrTimer_, &QTimer::timeout, this, [this]() {
+        if (batchOcrProgress_ && progressBar_) progressBar_->setValue(batchOcrProgress_->load());
+    });
     similarityProgressTimer_ = new QTimer(this);
     similarityProgressTimer_->setInterval(100);
     connect(similarityProgressTimer_, &QTimer::timeout, this, [this]() {
@@ -182,6 +187,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         closing_ = true;
         requestWorkerStop();
         if (searchTimer_) searchTimer_->stop();
+        if (batchOcrTimer_) batchOcrTimer_->stop();
         if (similarityProgressTimer_) similarityProgressTimer_->stop();
         if (similarityProgressDialog_) similarityProgressDialog_->hide();
         centralWidget()->setEnabled(false);
@@ -225,7 +231,7 @@ void MainWindow::chooseFolderAndScan() {
 }
 
 void MainWindow::scanFolder(const QString& folder) {
-    if (closing_ || scanWatcher_.isRunning() || similarityWatcher_.isRunning()) return;
+    if (closing_ || scanWatcher_.isRunning() || similarityWatcher_.isRunning() || ocrWatcher_.isRunning()) return;
     addLibraryRoot(folder);
     const std::filesystem::path root(folder.toStdWString());
     const auto databasePath = databasePath_;
@@ -273,6 +279,8 @@ void MainWindow::scanFolder(const QString& folder) {
         iep::core::FileScanner scanner;
         summary = scanner.scan(root, [&](const std::filesystem::path& path) {
             if (batchWriteFailed) return false;
+            const auto sourceKey = iep::core::ImageDecoder::cacheKey(path);
+            if (sourceKey.empty()) return false;
             const auto info = iep::core::ImageDecoder::probe(path);
             if (!info.ok) return false;
 
@@ -287,8 +295,10 @@ void MainWindow::scanFolder(const QString& folder) {
             const auto size = std::filesystem::file_size(path, error);
             if (error) return false;
             asset.size = static_cast<std::int64_t>(size);
-            asset.mtimeNs = modifiedNs(path);
+            if (size > static_cast<std::uintmax_t>(std::numeric_limits<std::int64_t>::max()) ||
+                !readModifiedNs(path, asset.mtimeNs)) return false;
             asset.metadataJson = iep::core::ImageMetadataReader::readJson(path);
+            if (sourceKey != iep::core::ImageDecoder::cacheKey(path)) return false;
             asset.width = info.width;
             asset.height = info.height;
             pendingAssets.push_back(std::move(asset));
@@ -548,6 +558,120 @@ void MainWindow::recognizeSelected() {
     }));
 }
 
+void MainWindow::recognizeBatch() {
+    if (closing_ || ocrWatcher_.isRunning() || scanWatcher_.isRunning() ||
+        similarityWatcher_.isRunning() || !assetList_ || !assetList_->selectionModel()) return;
+    std::vector<iep::core::AssetRecord> sources;
+    for (const auto& index : assetList_->selectionModel()->selectedIndexes()) {
+        const auto id = index.data(Qt::UserRole + 1).toLongLong();
+        const auto asset = database_->assetById(id);
+        if (asset && asset->status == "ok" &&
+            std::none_of(sources.begin(), sources.end(), [id](const auto& a){ return a.id == id; }))
+            sources.push_back(*asset);
+        if (sources.size() > 500) {
+            statusBar()->showMessage(tr("Выберите не более 500 изображений для одного задания OCR."), 9000);
+            return;
+        }
+    }
+    if (sources.empty()) {
+        statusBar()->showMessage(tr("Выберите изображения в каталоге."), 8000); return;
+    }
+    const auto engine = ocrEngine_;
+    const auto dbPath = databasePath_;
+    const auto tessdata = pathFromQString(QCoreApplication::applicationDirPath()) / "tessdata";
+    ocrCancel_ = std::make_shared<std::atomic_bool>(false);
+    batchOcrProgress_ = std::make_shared<std::atomic_int>(0);
+    if (ocrButton_) ocrButton_->setEnabled(false);
+    if (scanButton_) scanButton_->setEnabled(false);
+    if (ocrCancelButton_) {
+        ocrCancelButton_->setEnabled(true);
+        ocrCancelButton_->setText(tr("Отменить OCR"));
+        ocrCancelButton_->show();
+    }
+    if (progressBar_) {
+        progressBar_->setRange(0, static_cast<int>(sources.size()));
+        progressBar_->setValue(0);
+        progressBar_->show();
+    }
+    batchOcrTimer_->start();
+    statusBar()->showMessage(tr("Пакетное OCR: первая страница каждого выбранного изображения."));
+    ocrWatcher_.setFuture(QtConcurrent::run([sources = std::move(sources), engine, dbPath, tessdata,
+        cancel = ocrCancel_, progress = batchOcrProgress_]() {
+        OcrTaskResult task;
+        task.batchTotal = static_cast<int>(sources.size());
+        iep::core::Database writer(dbPath);
+        if (!writer.open() || (!engine->isReady() && !engine->initialize(tessdata, "eng+rus"))) {
+            task.error = QStringLiteral("Не удалось открыть каталог или инициализировать OCR.");
+            return task;
+        }
+        for (const auto& source : sources) {
+            if (cancel->load()) break;
+            const auto path = pathFromUtf8(source.pathUtf8);
+            std::int64_t mtime = 0;
+            std::error_code ec;
+            const auto size = std::filesystem::file_size(path, ec);
+            const auto key = iep::core::ImageDecoder::cacheKey(path);
+            bool saved = false;
+            if (!ec && source.size >= 0 && size == static_cast<std::uintmax_t>(source.size) &&
+                !key.empty() && readModifiedNs(path, mtime) && mtime == source.mtimeNs) {
+                iep::core::OcrOptions options;
+                options.cancel = cancel.get();
+                const auto result = engine->recognizeFile(path, options, 0);
+                if (cancel->load()) break;
+                if (result.ok && key == iep::core::ImageDecoder::cacheKey(path)) {
+                    std::vector<iep::core::RecognitionRegionRecord> regions;
+                    regions.reserve(result.regions.size());
+                    for (const auto& word : result.regions) {
+                        if (cancel->load()) break;
+                        iep::core::RecognitionRegionRecord row;
+                        row.ordinal = word.ordinal; row.text = word.text; row.confidence = word.confidence;
+                        row.leftPx = word.left; row.topPx = word.top; row.widthPx = word.width; row.heightPx = word.height;
+                        regions.push_back(std::move(row));
+                    }
+                    if (cancel->load()) break;
+                    const auto current = writer.assetById(source.id);
+                    if (current && current->pathUtf8 == source.pathUtf8 && current->size == source.size &&
+                        current->mtimeNs == source.mtimeNs && key == iep::core::ImageDecoder::cacheKey(path)) {
+                        saved = writer.saveRecognition(source.id, source.mtimeNs, "Tesseract 5.5.5",
+                            engine->languages(), "{\"dpi\":300,\"pageSegMode\":3,\"maxPixels\":12000000}",
+                            result.text, "{\"meanConfidence\":" + std::to_string(result.meanConfidence) + "}", regions, 0);
+                    }
+                }
+            }
+            if (saved) ++task.batchSaved; else ++task.batchFailed;
+            progress->fetch_add(1);
+        }
+        task.cancelled = cancel->load();
+        return task;
+    }));
+}
+
+void MainWindow::showCachedDuplicateGroups() {
+    if (scanWatcher_.isRunning() || similarityWatcher_.isRunning()) return;
+    const auto groups = database_->cachedDuplicateGroups(200);
+    if (!database_->lastError().empty()) {
+        statusBar()->showMessage(tr("Ошибка отчёта дубликатов."), 8000); return;
+    }
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Группы точных дубликатов — кэш каталога"));
+    dialog.resize(800, 500);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* hint = new QLabel(tr("До 200 групп по сохранённым SHA-256 и размеру. "
+        "Неиндексированные хэши не учитываются. Это отчёт, не проверка файлов и не удаление."), &dialog);
+    hint->setWordWrap(true);
+    layout->addWidget(hint);
+    auto* tree = new QTreeWidget(&dialog);
+    tree->setHeaderLabels({tr("SHA-256"), tr("Размер, байт"), tr("Файлов")});
+    for (const auto& group : groups)
+        new QTreeWidgetItem(tree, {QString::fromStdString(group.sha256),
+            QString::number(group.size), QString::number(group.count)});
+    layout->addWidget(tree);
+    auto* close = new QPushButton(tr("Закрыть"), &dialog);
+    connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
+    layout->addWidget(close);
+    dialog.exec();
+}
+
 void MainWindow::applyOcrResult(const OcrTaskResult& result) {
     if (ocrCancelButton_) {
         ocrCancelButton_->setVisible(false);
@@ -555,6 +679,18 @@ void MainWindow::applyOcrResult(const OcrTaskResult& result) {
         ocrCancelButton_->setText(tr("Отменить OCR"));
     }
     ocrCancel_.reset();
+    if (result.batchTotal > 0) {
+        batchOcrTimer_->stop();
+        batchOcrProgress_.reset();
+        if (progressBar_) progressBar_->hide();
+        if (scanButton_) scanButton_->setEnabled(true);
+        if (ocrButton_) ocrButton_->setEnabled(!currentPreview_.isNull());
+        statusBar()->showMessage(tr("Пакетное OCR: сохранено %1, ошибок %2, не обработано %3 из %4. %5")
+            .arg(result.batchSaved).arg(result.batchFailed)
+            .arg(result.batchTotal - result.batchSaved - result.batchFailed).arg(result.batchTotal)
+            .arg(result.error.isEmpty() ? (result.cancelled ? tr("Отменено.") : tr("Завершено.")) : result.error), 15000);
+        return;
+    }
     if (ocrButton_) ocrButton_->setEnabled(!currentPreview_.isNull() && !ocrWatcher_.isRunning());
     if (result.cancelled) {
         if (ocrText_) ocrText_->setPlainText(tr("Распознавание отменено. Результат не сохранён."));
@@ -1169,6 +1305,7 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
     iep::core::AssetSearchQuery query;
     QStringList textTerms;
     QStringList ocrTerms;
+    QString exifTerm;
     const QRegularExpression tokenPattern(QStringLiteral(R"iep((?:[\w-]+:)?"[^"]*"|\S+)iep"));
     auto tokens = tokenPattern.globalMatch(source);
     const QRegularExpression sizePattern(
@@ -1266,6 +1403,16 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
             }
             continue;
         }
+        if (token.startsWith(QStringLiteral("exif:"), Qt::CaseInsensitive)) {
+            QString value = token.mid(5).trimmed();
+            if (value.startsWith(QLatin1Char('"')) && value.endsWith(QLatin1Char('"')))
+                value = value.mid(1, value.size() - 2).trimmed();
+            if (value.isEmpty() || !exifTerm.isEmpty()) {
+                statusBar()->showMessage(tr("Укажите один непустой фильтр exif:."), 8000); return;
+            }
+            exifTerm = value;
+            continue;
+        }
         if (token.startsWith(QStringLiteral("ocr:"), Qt::CaseInsensitive)) {
             token = token.mid(4).trimmed();
             if (token.startsWith(QLatin1Char('"')) && token.endsWith(QLatin1Char('"')))
@@ -1295,6 +1442,7 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
     }
     query.text = textTerms.join(QLatin1Char(' ')).toUtf8().toStdString();
     query.ocrText = ocrTerms.join(QLatin1Char(' ')).toUtf8().toStdString();
+    query.exifText = exifTerm.toUtf8().toStdString();
 
     if (useAlbumFilters) {
         if (albumFormatCombo_ && !albumFormatCombo_->currentData().toString().isEmpty())
@@ -1317,7 +1465,7 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
         }
     }
 
-    if (query.text.empty() && query.ocrText.empty() && query.extension.empty() && query.rootUtf8.empty() &&
+    if (query.text.empty() && query.ocrText.empty() && query.exifText.empty() && query.extension.empty() && query.rootUtf8.empty() &&
         query.minRating == 0 && !query.favoritesOnly && !query.excludeFavorites &&
         query.categoryTag.empty() && query.minSizeBytes == 0 &&
         !query.hasMaxSize && query.maxSizeBytes == 0) {

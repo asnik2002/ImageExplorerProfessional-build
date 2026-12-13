@@ -75,6 +75,9 @@ private:
         std::int64_t assetId{0};
         QString error;
         QString persistenceError;
+        int batchTotal{0};
+        int batchSaved{0};
+        int batchFailed{0};
         bool persisted{false};
         bool cancelled{false};
     };
@@ -109,6 +112,8 @@ private:
     void exportOriginals(bool batch, bool allPages = false);
     void chooseTiffPage();
     void recognizeSelected();
+    void recognizeBatch();
+    void showCachedDuplicateGroups();
     void toggleSlideshow();
     void advanceSlideshow();
     void stopSlideshow();
@@ -163,6 +168,8 @@ private:
     QTimer* closeRetry_{nullptr};
     std::shared_ptr<std::atomic_bool> scanCancel_;
     std::shared_ptr<std::atomic_bool> ocrCancel_;
+    QTimer* batchOcrTimer_{nullptr};
+    std::shared_ptr<std::atomic_int> batchOcrProgress_;
 
     std::filesystem::path currentAssetPath_;
     QString currentRoot_;

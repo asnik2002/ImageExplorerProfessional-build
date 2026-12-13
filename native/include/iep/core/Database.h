@@ -51,8 +51,14 @@ struct AssetHashUpdate {
     std::string dhash;
 };
 
+struct CachedDuplicateGroup {
+    std::string sha256;
+    std::int64_t size{0};
+    std::int64_t count{0};
+};
 struct AssetSearchQuery {
     std::string text;          // Searches filename, path, tags and (optionally) current OCR text.
+    std::string exifText;      // Literal substring of indexed EXIF values; ASCII case-insensitive.
     std::string ocrText;       // Explicit OCR-only filter, ANDed with other filters.
     std::string extension;     // Optional extension, with or without a leading dot.
     std::string rootUtf8;      // Optional exact library root.
@@ -110,6 +116,7 @@ public:
     [[nodiscard]] std::vector<AssetRecord> listAssetsAfterId(std::int64_t lastId, int limit = 500);
     [[nodiscard]] std::vector<AssetRecord> listAssetsAfterIdForHashing(std::int64_t lastId,
                                                                        int limit = 500);
+    [[nodiscard]] std::vector<CachedDuplicateGroup> cachedDuplicateGroups(int limit = 200);
     [[nodiscard]] std::int64_t assetCount();
     [[nodiscard]] int userVersion();
     [[nodiscard]] const std::string& lastError() const noexcept { return lastError_; }
