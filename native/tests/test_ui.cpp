@@ -574,7 +574,7 @@ private slots:
     void compareThreeAndFourImagesShowsEverySelectedPane() {
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
-        const auto databasePath = std::filesystem::path(temporary.filePath("multi.sqlite3").toStdWString());
+        const auto databasePath = std::filesystem::path(temporary.filePath(QStringLiteral("multi.sqlite3")).toStdWString());
         iep::core::Database seed(databasePath);
         QVERIFY(seed.open());
         for (int i=0; i<4; ++i) {
@@ -610,8 +610,12 @@ private slots:
                 auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
                 if (!dialog || dialog->objectName()!=QStringLiteral("IEPMultiCompareDialog")) return;
                 auto* zoom = dialog->findChild<QSlider*>(QStringLiteral("IEPMultiCompareZoom"));
+                // Let the layout settle after zoom before inspecting scrollbar ranges.
+                if (zoom && zoom->value() != 200) {
+                    zoom->setValue(200);
+                    return;
+                }
                 seen = true; all = zoom != nullptr;
-                if (zoom) zoom->setValue(200);
                 for (int i=0; i<count; ++i) {
                     auto* label = dialog->findChild<QLabel*>(QStringLiteral("IEPMultiCompareImage%1").arg(i));
                     all = all && label && !label->pixmap().isNull();

@@ -156,7 +156,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed.' }
 
       - name: Build C++20 Release
-        run: cmake --build build/native --parallel
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $report = Join-Path $env:RUNNER_TEMP 'iep-native-build.txt'
+          cmake --build build/native --parallel 2>&1 | Tee-Object -FilePath $report
+          $code = $LASTEXITCODE
+          if ($code -ne 0) { throw "C++20 build failed (exit $code)." }
 
       - name: Download pinned offline OCR language data
         shell: pwsh
@@ -273,6 +280,8 @@ jobs:
             ${{ runner.temp }}/iep-ui-qttest-stderr.txt
             ${{ runner.temp }}/iep-ctest.txt
             build/native/ctest-results.xml
+            ${{ runner.temp }}/iep-native-build.txt
+            build/native/CMakeFiles/CMakeConfigureLog.yaml
           if-no-files-found: ignore
           retention-days: 14
 
@@ -403,7 +412,23 @@ jobs:
           }
 
       - name: Verify isolated WIC worker protocol
-        run: python native/tools/check_wic_worker.py dist/native/ImageExplorerProfessional.exe native/tests/fixtures/ocr_en.png
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $report = Join-Path $env:RUNNER_TEMP 'iep-worker-protocol.txt'
+          python native/tools/check_wic_worker.py dist/native/ImageExplorerProfessional.exe native/tests/fixtures/ocr_en.png 2>&1 | Tee-Object -FilePath $report
+          $code = $LASTEXITCODE
+          if ($code -ne 0) { throw "Isolated worker protocol failed (exit $code)." }
+
+      - name: Upload worker protocol diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: IEP-0.4.6-worker-protocol-diagnostics
+          path: ${{ runner.temp }}/iep-worker-protocol.txt
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Verify graceful and emergency process exit on Windows
         run: python native/tools/check_shutdown.py dist/native/ImageExplorerProfessional.exe dist/native/SHUTDOWN_TEST.json

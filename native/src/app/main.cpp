@@ -78,15 +78,18 @@ int main(int argc, char* argv[]) {
 #ifdef _WIN32
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
             BOOL inJob=FALSE;
-            if (!IsProcessInJob(GetCurrentProcess(),nullptr,&inJob) || !inJob ||
-                !QueryInformationJobObject(nullptr,JobObjectExtendedLimitInformation,&limits,sizeof(limits),nullptr))
+            if (!IsProcessInJob(GetCurrentProcess(),nullptr,&inJob) || !inJob)
                 return 24;
+            if (!QueryInformationJobObject(nullptr,JobObjectExtendedLimitInformation,&limits,sizeof(limits),nullptr))
+                return 27;
             const DWORD required=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_ACTIVE_PROCESS |
                 JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_JOB_MEMORY;
             if ((limits.BasicLimitInformation.LimitFlags & required)!=required ||
-                limits.BasicLimitInformation.ActiveProcessLimit!=1 ||
+                limits.BasicLimitInformation.ActiveProcessLimit!=1)
+                return 28;
+            if (limits.ProcessMemoryLimit==0 || limits.JobMemoryLimit==0 ||
                 limits.ProcessMemoryLimit>512ull*1024*1024 || limits.JobMemoryLimit>512ull*1024*1024)
-                return 24;
+                return 29;
 #else
             return 24;
 #endif
