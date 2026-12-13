@@ -191,10 +191,11 @@ jobs:
               app.setApplicationName("Image Explorer Professional")
               app.setOrganizationName("IEP")
               font_family = ""
-              for font_path in (r"C:\\Windows\\Fonts\\segoeui.ttf", r"C:\\Windows\\Fonts\\arial.ttf"):
-                  if not Path(font_path).exists():
+              font_dir = Path(os.environ.get("WINDIR", r"C:\\Windows")) / "Fonts"
+              for font_path in (font_dir / "segoeui.ttf", font_dir / "arial.ttf"):
+                  if not font_path.is_file():
                       continue
-                  font_id = QFontDatabase.addApplicationFont(font_path)
+                  font_id = QFontDatabase.addApplicationFont(str(font_path))
                   families = QFontDatabase.applicationFontFamilies(font_id) if font_id >= 0 else []
                   if families:
                       font_family = families[0]
