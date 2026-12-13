@@ -1372,6 +1372,11 @@ void NativeCoreTests::catalogSearchFiltersNameTagsAndOcr() {
     ocrOnly.ocrText = "!!!";
     QVERIFY(database.searchAssets(ocrOnly).empty());
     QVERIFY(!database.lastError().empty());
+    // An OCR result from a different file revision must not appear.
+    second.mtimeNs += 1;
+    QVERIFY2(database.upsertAsset(second), database.lastError().c_str());
+    ocrOnly.ocrText = "смета";
+    QVERIFY(database.searchAssets(ocrOnly).empty());
 
     query = AssetSearchQuery{};
     query.extension = ".PNG";

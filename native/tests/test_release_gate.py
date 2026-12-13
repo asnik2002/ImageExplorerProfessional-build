@@ -105,6 +105,12 @@ class ReleaseGateTests(unittest.TestCase):
             notice.write_text("", encoding="utf-8")
             report = release_gate.evaluate_release_gate("PASS", source, ui, audit, inventory, evidence, package_root=temp)
             self.assertFalse(report["productionReleaseEligible"])
+            with tempfile.TemporaryDirectory() as outside:
+                external_notice = Path(outside) / "notice.txt"
+                external_notice.write_text("notice", encoding="utf-8")
+                item["noticeFile"] = str(external_notice)
+                report = release_gate.evaluate_release_gate("PASS", source, ui, audit, inventory, evidence, package_root=temp)
+                self.assertFalse(report["productionReleaseEligible"])
 
     def test_missing_source_manifest_prevents_candidate(self):
         with tempfile.TemporaryDirectory() as temp:

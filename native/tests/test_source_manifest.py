@@ -10,6 +10,28 @@ import source_manifest
 
 
 class SourceManifestTests(unittest.TestCase):
+    def test_manifest_rejects_wrong_commit_and_dirty_tracked_files(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            def git(*args):
+                return subprocess.check_output(["git", "-C", temp, *args], text=True).strip()
+            git("init")
+            git("config", "user.email", "test@example.invalid")
+            git("config", "user.name", "Fixture")
+            (root / "README.md").write_text("original", encoding="utf-8")
+            git("add", "README.md")
+            git("commit", "-m", "fixture")
+            actual = git("rev-parse", "HEAD")
+            manifest, errors = source_manifest.build_manifest(root, actual)
+            self.assertEqual(errors, [])
+            self.assertEqual(manifest["sourceCommit"], actual)
+            _, errors = source_manifest.build_manifest(root, "0" * 40)
+            self.assertTrue(any("actual Git HEAD" in item for item in errors))
+            (root / "README.md").write_text("changed", encoding="utf-8")
+            _, errors = source_manifest.build_manifest(root, actual)
+            self.assertTrue(any("working tree differs" in item for item in errors))
+
     def test_forbidden_secret_and_build_paths(self):
         self.assertTrue(source_manifest.forbidden_reasons(".env"))
         self.assertTrue(source_manifest.forbidden_reasons(".env.production"))
