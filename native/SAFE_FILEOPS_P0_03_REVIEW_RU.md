@@ -66,3 +66,8 @@ The Windows workflow now has a dedicated Release Gate — SafeFileOps P0-03 step
 ## Indexed-hash precondition for album moves
 
 Before updating SQLite or deleting the source, MainWindow now compares the SHA-256 produced by SafeFileOps with the SHA-256 already stored in the catalog when that cached hash exists. If they differ, the move is cancelled, the original is retained, and the just-created copy is removed only through verified cleanup; if cleanup cannot be verified, the copy is left for recovery. This catches a source file replaced with different bytes while keeping the same path, size, and timestamp since the last scan.
+
+
+## Win32 rename correction after CI #227
+
+CI #227 compiled the candidate but exposed ERROR_INVALID_PARAMETER (87) for every positive copy/write path at SetFileInformationByHandle(FileRenameInfo). The failure was isolated to the same-directory rename call. The temporary file is created in the destination directory, so the Win32 common form now uses RootDirectory=NULL and the fully qualified destination path. The destination parent directory chain remains held open without FILE_SHARE_DELETE, and the rename remains atomic with ReplaceIfExists=FALSE. The FILE_RENAME_INFO buffer now uses sizeof(FILE_RENAME_INFO) plus the UTF-16 path bytes and a trailing NUL; FileNameLength remains the path byte count excluding the terminator. This follows the documented Win32 structure contract. A fresh Windows CI run must confirm the fix.

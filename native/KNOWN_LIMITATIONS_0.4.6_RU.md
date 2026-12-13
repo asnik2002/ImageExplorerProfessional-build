@@ -192,3 +192,8 @@ The latest candidate workflow includes a dedicated Windows acceptance step requi
 ## Album move source-hash consistency
 
 If the library catalog already contains a SHA-256 for an image, the move workflow now compares it with the hash produced during the handle-locked copy. A mismatch cancels the move and preserves the original instead of silently updating the catalog to changed bytes. This check is conditional when no cached hash exists.
+
+
+## Win32 rename correction pending verification
+
+The first runtime test run exposed Windows error 87 from the handle-based same-directory rename. The candidate now uses RootDirectory=NULL with a fully qualified target path, while holding the validated parent-directory handles to prevent directory substitution. The rename remains no-overwrite. This correction is pending a new Windows CI run.

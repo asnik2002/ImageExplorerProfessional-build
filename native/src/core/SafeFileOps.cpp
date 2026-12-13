@@ -435,30 +435,39 @@ bool createTemporaryFile(const std::filesystem::path& parent,
     return false;
 }
 
-bool renameHandleNoReplace(HANDLE fileHandle, HANDLE destinationDirectory,
-                           const std::filesystem::path& destinationLeaf,
+bool renameHandleNoReplace(HANDLE fileHandle,
+                           const std::filesystem::path& destination,
                            std::string& errorMessage) {
-    const std::wstring leaf = destinationLeaf.filename().native();
-    const std::size_t nameBytes = leaf.size() * sizeof(wchar_t);
-    const std::size_t headerBytes = offsetof(FILE_RENAME_INFO, FileName);
+    // The temporary file is created in the destination directory. For this
+    // same-directory rename, use the documented Win32 form: RootDirectory=NULL
+    // and a fully qualified target path. The parent directory handles remain
+    // held without FILE_SHARE_DELETE, so the path cannot be swapped mid-operation.
+    if (!destination.is_absolute()) {
+        errorMessage = "Destination rename path must be absolute.";
+        return false;
+    }
+    const std::wstring fullName = destination.native();
+    const std::size_t nameBytes = fullName.size() * sizeof(wchar_t);
+    const std::size_t headerBytes = sizeof(FILE_RENAME_INFO);
+    const std::size_t terminatorBytes = sizeof(wchar_t);
     if (nameBytes == 0 ||
         nameBytes > static_cast<std::size_t>(std::numeric_limits<DWORD>::max()) ||
-        headerBytes > std::numeric_limits<std::size_t>::max() - nameBytes) {
-        errorMessage = "Destination file name is invalid or too long.";
+        headerBytes > std::numeric_limits<std::size_t>::max() - nameBytes ||
+        headerBytes + nameBytes >
+            std::numeric_limits<std::size_t>::max() - terminatorBytes ||
+        headerBytes + nameBytes + terminatorBytes >
+            static_cast<std::size_t>(std::numeric_limits<DWORD>::max())) {
+        errorMessage = "Destination rename metadata is invalid or too large.";
         return false;
     }
 
-    if (headerBytes + nameBytes >
-        static_cast<std::size_t>(std::numeric_limits<DWORD>::max())) {
-        errorMessage = "Destination rename metadata is too large.";
-        return false;
-    }
-    std::vector<std::byte> storage(headerBytes + nameBytes);
+    std::vector<std::byte> storage(headerBytes + nameBytes + terminatorBytes);
     auto* renameInfo = reinterpret_cast<FILE_RENAME_INFO*>(storage.data());
     renameInfo->ReplaceIfExists = FALSE;
-    renameInfo->RootDirectory = destinationDirectory;
+    renameInfo->RootDirectory = nullptr;
     renameInfo->FileNameLength = static_cast<DWORD>(nameBytes);
-    std::memcpy(renameInfo->FileName, leaf.data(), nameBytes);
+    std::memcpy(renameInfo->FileName, fullName.data(), nameBytes);
+    renameInfo->FileName[fullName.size()] = L'\0';
 
     if (!SetFileInformationByHandle(fileHandle, FileRenameInfo,
                                     renameInfo, static_cast<DWORD>(storage.size()))) {
@@ -590,8 +599,8 @@ FileOperationResult copyVerifiedWindows(const std::filesystem::path& source,
     }
 #endif
 
-    if (!renameHandleNoReplace(temporary.handle.get(), destinationParent.leaf(),
-                               destination.filename(), errorMessage)) {
+    if (!renameHandleNoReplace(temporary.handle.get(), destination,
+                               errorMessage)) {
         return {false, errorMessage};
     }
     temporary.committed = true;
@@ -838,8 +847,8 @@ FileOperationResult writeNewAtomicallyWindows(const std::filesystem::path& desti
     }
 #endif
 
-    if (!renameHandleNoReplace(temporary.handle.get(), destinationParent.leaf(),
-                               destination.filename(), errorMessage)) {
+    if (!renameHandleNoReplace(temporary.handle.get(), destination,
+                               errorMessage)) {
         return {false, errorMessage};
     }
     temporary.committed = true;
