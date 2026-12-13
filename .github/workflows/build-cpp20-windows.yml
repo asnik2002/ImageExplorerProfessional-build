@@ -836,7 +836,10 @@ jobs:
           $nativeManifestPath = Join-Path $stage 'NATIVE_BUILD_MANIFEST.json'
           $nativeFiles = @(
             Get-ChildItem -Path $stage -File -Recurse -Force |
-              Where-Object { $_.Name -notin @('NATIVE_BUILD_MANIFEST.json', 'BUILD_MANIFEST.json', 'acceptance_latest.json', 'SHA256SUMS.txt') } |
+              Where-Object {
+                $relative = [System.IO.Path]::GetRelativePath($stage, $_.FullName).Replace('\', '/')
+                $relative -notin @('NATIVE_BUILD_MANIFEST.json', 'BUILD_MANIFEST.json', 'acceptance_latest.json', 'SHA256SUMS.txt')
+              } |
               Sort-Object FullName |
               ForEach-Object {
                 $relative = [System.IO.Path]::GetRelativePath($stage, $_.FullName).Replace('\', '/')
@@ -874,7 +877,10 @@ jobs:
 
           $payloadFiles = @(
             Get-ChildItem -Path $stage -File -Recurse -Force |
-              Where-Object { $_.Name -notin @('BUILD_MANIFEST.json', 'acceptance_latest.json', 'SHA256SUMS.txt') } |
+              Where-Object {
+                $relative = [System.IO.Path]::GetRelativePath($stage, $_.FullName).Replace('\', '/')
+                $relative -notin @('BUILD_MANIFEST.json', 'acceptance_latest.json', 'SHA256SUMS.txt')
+              } |
               Sort-Object FullName |
               ForEach-Object {
                 $relative = [System.IO.Path]::GetRelativePath($stage, $_.FullName).Replace('\', '/')
@@ -952,7 +958,7 @@ jobs:
             exeSha256 = $exeHash
             ocrSmokeFixtureSha256 = (Get-FileHash 'dist/native/ocr-smoke/ocr_en.png' -Algorithm SHA256).Hash.ToLower()
             payloadFileCount = $payloadFiles.Count
-            payloadHashScope = 'All staged files except BUILD_MANIFEST.json, acceptance_latest.json and SHA256SUMS.txt'
+            payloadHashScope = 'All staged files except top-level BUILD_MANIFEST.json, acceptance_latest.json and SHA256SUMS.txt; nested source-provenance SHA256SUMS.txt is included'
             sha256ListFile = 'SHA256SUMS.txt'
             files = $payloadFiles
           }
@@ -1029,7 +1035,9 @@ jobs:
 
           $checksumLines = @(
             Get-ChildItem -Path $stage -File -Recurse -Force |
-              Where-Object { $_.Name -ne 'SHA256SUMS.txt' } |
+              Where-Object {
+                [System.IO.Path]::GetRelativePath($stage, $_.FullName).Replace('\', '/') -ne 'SHA256SUMS.txt'
+              } |
               Sort-Object FullName |
               ForEach-Object {
                 $relative = [System.IO.Path]::GetRelativePath($stage, $_.FullName).Replace('\', '/')
