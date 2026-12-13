@@ -1371,6 +1371,33 @@ std::vector<AssetRecord> Database::listAssetsAfterId(std::int64_t lastId, int li
     return assets;
 }
 
+std::vector<std::int64_t> Database::slideshowIds(const std::string& rootUtf8, int limit) {
+    std::scoped_lock lock(mutex_);
+    std::vector<std::int64_t> ids;
+    lastError_.clear();
+    if (!db_) { setError("Database is not open."); return ids; }
+    if (limit < 1 || limit > 100001 || rootUtf8.find('\0') != std::string::npos) {
+        setError("Invalid slideshow snapshot bounds."); return ids;
+    }
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql = rootUtf8.empty()
+        ? "SELECT id FROM assets WHERE status='ok' ORDER BY id LIMIT ?;"
+        : "SELECT id FROM assets WHERE status='ok' AND root=? ORDER BY id LIMIT ?;";
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_)); return ids;
+    }
+    const int bindRoot = rootUtf8.empty() ? SQLITE_OK :
+        sqlite3_bind_text(stmt, 1, rootUtf8.c_str(), -1, SQLITE_TRANSIENT);
+    if (bindRoot != SQLITE_OK || sqlite3_bind_int(stmt, rootUtf8.empty() ? 1 : 2, limit) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_)); sqlite3_finalize(stmt); return ids;
+    }
+    int rc = SQLITE_OK;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) ids.push_back(sqlite3_column_int64(stmt, 0));
+    if (rc != SQLITE_DONE) { setError(sqlite3_errmsg(db_)); ids.clear(); }
+    sqlite3_finalize(stmt);
+    return ids;
+}
+
 std::vector<CachedDuplicateGroup> Database::cachedDuplicateGroups(int limit) {
     std::scoped_lock lock(mutex_);
     std::vector<CachedDuplicateGroup> rows;

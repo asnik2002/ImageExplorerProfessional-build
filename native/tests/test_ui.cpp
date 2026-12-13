@@ -224,6 +224,8 @@ private slots:
         settings.setValue(QStringLiteral("album_root"), albumRoot);
         settings.setValue(QStringLiteral("slideshow_interval"), 7);
         settings.setValue(QStringLiteral("slideshow_loop"), true);
+        settings.setValue(QStringLiteral("slideshow_scope"), QStringLiteral("all"));
+        settings.setValue(QStringLiteral("slideshow_random"), false);
         settings.sync();
         {
             iep::app::MainWindow window(nativeDatabasePath);
@@ -427,6 +429,7 @@ private slots:
             slideshowButton->click();
             QVERIFY(!slideshowTimer->isActive());
             QCOMPARE(slideshowButton->text(), QStringLiteral("▶"));
+            // Paused snapshot is intentionally retained; catalogue reload is not required.
             settings.setValue(QStringLiteral("slideshow_loop"), false);
             settings.sync();
             list->setCurrentIndex(list->model()->index(1, 0));
@@ -435,9 +438,20 @@ private slots:
             QTRY_VERIFY_WITH_TIMEOUT(!slideshowTimer->isActive(), 2000);
             QCOMPARE(list->currentIndex().row(), 1);
             QCOMPARE(slideshowButton->text(), QStringLiteral("▶"));
+            // Selected scope must never include another catalogue entry.
+            settings.setValue(QStringLiteral("slideshow_scope"), QStringLiteral("selected"));
+            settings.setValue(QStringLiteral("slideshow_random"), true);
+            settings.sync();
+            list->selectionModel()->select(list->model()->index(0, 0),
+                QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+            slideshowButton->click();
+            QTRY_COMPARE_WITH_TIMEOUT(list->currentIndex().row(), 0, 2000);
+            QTRY_VERIFY_WITH_TIMEOUT(!slideshowTimer->isActive(), 2000);
         }
         settings.remove(QStringLiteral("slideshow_interval"));
         settings.remove(QStringLiteral("slideshow_loop"));
+        settings.remove(QStringLiteral("slideshow_scope"));
+        settings.remove(QStringLiteral("slideshow_random"));
         settings.remove(QStringLiteral("album_root"));
         settings.sync();
     }

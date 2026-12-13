@@ -566,6 +566,7 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
         const auto* item = rootsTree_ ? rootsTree_->currentItem() : nullptr;
         if (!item) return;
         const QString root = item->data(0, Qt::UserRole).toString();
+        stopSlideshow();
         currentRoot_ = root;
         settings_.setValue(QStringLiteral("last_root"), root);
     });
@@ -1313,6 +1314,7 @@ void MainWindow::showSettingsDialog() {
         const int slideshowSeconds = std::clamp(
             settings_.value(QStringLiteral("slideshow_interval"), 3).toInt(), 1, 60);
         settings_.setValue(QStringLiteral("slideshow_interval_ms"), slideshowSeconds * 1000);
+        stopSlideshow();
         if (slideshowTimer_) slideshowTimer_->setInterval(slideshowSeconds * 1000);
         settings_.sync();
         if (themeCombo_) {
@@ -1409,7 +1411,7 @@ void MainWindow::showHelpDialog() {
         {tr("Карантин"), tr("Резервирование и восстановление копии без удаления оригинала. Полное перемещение в карантин пока отключено.")},
         {tr("Конвертация"), tr("Заглушка: пакетное преобразование форматов ещё не подключено.")},
         {tr("Назад и Вперёд"), tr("Работают: переходят к предыдущему или следующему изображению в текущем списке.")},
-        {tr("Автопросмотр"), tr("Таймер последовательно показывает изображения текущего списка. Интервал и зацикливание настраиваются; случайный порядок и отдельный выбор области пока не перенесены.")},
+        {tr("Автопросмотр"), tr("Автопросмотр: текущая папка, выбранные миниатюры или вся библиотека; случайный порядок, пауза, интервал и зацикливание. Не более 100 000 изображений за сеанс; при недоступных файлах выполняется ограниченный поиск следующего изображения.")},
         {tr("Полноэкранный просмотр"), tr("Работает: показывает только изображение; Esc закрывает полноэкранный режим.")},
         {tr("Масштаб"), tr("Работает: ползунок задаёт масштаб от 10% до 1000%; область просмотра поддерживает масштабирование.")},
         {tr("Яркость и контраст"), tr("Ползунок задаёт 0–200%. Отмена возвращает прежнее значение. Поправки действуют в обычном и полноэкранном просмотре.")},

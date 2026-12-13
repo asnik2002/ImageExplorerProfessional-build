@@ -62,6 +62,8 @@
 
 #include <algorithm>
 #include <map>
+#include <random>
+#include <QGridLayout>
 #include <cmath>
 #include <limits>
 #include <chrono>
@@ -365,83 +367,122 @@ void MainWindow::openExternalImage(const QString& file, iep::core::PreviewAdjust
 }
 
 void MainWindow::toggleSlideshow() {
-    if (!slideshowTimer_) return;
+    if (!slideshowTimer_ || closing_) return;
     if (slideshowTimer_->isActive()) {
-        stopSlideshow();
+        slideshowTimer_->stop();
+        if (slideshowButton_) {
+            slideshowButton_->setText(QStringLiteral("▶"));
+            slideshowButton_->setToolTip(tr("Продолжить автопросмотр."));
+        }
         statusBar()->showMessage(tr("Автопросмотр приостановлен."), 5000);
-        if (journal_) journal_->log(QStringLiteral("slideshow.paused"));
         return;
     }
-    if (!assetList_ || !assetList_->model()) {
-        statusBar()->showMessage(tr("Сначала откройте библиотеку изображений."), 6000);
-        return;
+    if (!assetList_ || !assetList_->model() || !database_) return;
+    if (slideshowIds_.empty()) {
+        const QString scope = settings_.value(QStringLiteral("slideshow_scope"), QStringLiteral("current")).toString();
+        constexpr int maxItems = 100000;
+        if (scope == QStringLiteral("selected")) {
+            const auto selected = assetList_->selectionModel()->selectedRows();
+            for (const auto& index : selected)
+                slideshowIds_.push_back(index.data(Qt::UserRole + 1).toLongLong());
+            std::sort(slideshowIds_.begin(), slideshowIds_.end());
+            slideshowIds_.erase(std::unique(slideshowIds_.begin(), slideshowIds_.end()), slideshowIds_.end());
+        } else {
+            slideshowIds_ = database_->slideshowIds(
+                scope == QStringLiteral("current") ? currentRoot_.toUtf8().toStdString() : std::string{}, maxItems + 1);
+            if (!database_->lastError().empty()) {
+                stopSlideshow();
+                statusBar()->showMessage(tr("Ошибка чтения каталога для автопросмотра."), 6000);
+                return;
+            }
+        }
+        if (slideshowIds_.empty() || slideshowIds_.size() > maxItems) {
+            stopSlideshow();
+            statusBar()->showMessage(tr("Автопросмотр: пустая область или более 100 000 изображений."), 6000);
+            return;
+        }
+        const bool random = settings_.value(QStringLiteral("slideshow_random"), false).toBool();
+        if (random) {
+            std::mt19937 generator(std::random_device{}());
+            std::shuffle(slideshowIds_.begin(), slideshowIds_.end(), generator);
+        }
+        const auto current = std::find(slideshowIds_.begin(), slideshowIds_.end(), currentAssetId_);
+        slideshowPosition_ = (!random && current != slideshowIds_.end())
+            ? static_cast<int>(current - slideshowIds_.begin()) : -1;
     }
-
-    QAbstractItemModel* model = assetList_->model();
-    if (model->rowCount() == 0 && model->canFetchMore(QModelIndex()))
-        model->fetchMore(QModelIndex());
-    if (model->rowCount() == 0) {
-        statusBar()->showMessage(tr("В текущем списке нет изображений для автопросмотра."), 6000);
-        return;
-    }
-    if (!assetList_->currentIndex().isValid())
-        assetList_->setCurrentIndex(model->index(0, 0));
-
     slideshowTimer_->start();
     if (slideshowButton_) {
         slideshowButton_->setText(QStringLiteral("Ⅱ"));
         slideshowButton_->setToolTip(tr("Пауза автопросмотра."));
     }
-    statusBar()->showMessage(
-        tr("Автопросмотр запущен. Интервал: %1 с.")
-            .arg(static_cast<double>(slideshowTimer_->interval()) / 1000.0, 0, 'f', 1), 5000);
-    if (journal_) journal_->log(QStringLiteral("slideshow.started"),
-        QStringLiteral("interval_ms=%1").arg(slideshowTimer_->interval()));
+    if (slideshowPosition_ < 0) advanceSlideshow();
 }
 
 void MainWindow::stopSlideshow() {
     if (slideshowTimer_) slideshowTimer_->stop();
+    slideshowIds_.clear();
+    slideshowPosition_ = -1;
     if (slideshowButton_) {
         slideshowButton_->setText(QStringLiteral("▶"));
         slideshowButton_->setToolTip(tr("Автопросмотр: запуск / пауза."));
     }
 }
 
+bool MainWindow::showSlideshowAsset(std::int64_t id) {
+    const auto asset = database_->assetById(id);
+    if (!asset) return false;
+    const auto path = pathFromUtf8(asset->pathUtf8);
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(path, error) || error) return false;
+    auto* model = assetList_->model();
+    // The thumbnail model is ordered by ID. Do not fetch thousands of
+    // thumbnails merely to show an image outside the loaded page.
+    int low = 0, high = model->rowCount();
+    while (low < high) {
+        const int mid = low + (high - low) / 2;
+        if (model->index(mid, 0).data(Qt::UserRole + 1).toLongLong() < id) low = mid + 1;
+        else high = mid;
+    }
+    if (low < model->rowCount()) {
+        const auto index = model->index(low, 0);
+        if (index.data(Qt::UserRole + 1).toLongLong() == id) {
+            if (assetList_->currentIndex() != index)
+                assetList_->selectionModel()->setCurrentIndex(index, QItemSelectionModel::NoUpdate);
+            else showSelectedPreview();
+            return true;
+        }
+    }
+    assetList_->selectionModel()->clear();
+    currentAssetPath_ = path;
+    currentAssetId_ = id;
+    currentAssetMtimeNs_ = asset->mtimeNs;
+    showImage(path);
+    if (ocrButton_) ocrButton_->setEnabled(!ocrWatcher_.isRunning());
+    if (albumCopyButton_) albumCopyButton_->setEnabled(true);
+    if (albumMoveButton_) albumMoveButton_->setEnabled(true);
+    if (albumAssignCategoryButton_) albumAssignCategoryButton_->setEnabled(true);
+    refreshCurrentAnnotationControls();
+    updatePropertiesPanel();
+    return true;
+}
+
 void MainWindow::advanceSlideshow() {
     if (!slideshowTimer_ || !slideshowTimer_->isActive()) return;
-    if (!assetList_ || !assetList_->model()) {
-        stopSlideshow();
-        return;
-    }
-
-    QAbstractItemModel* model = assetList_->model();
-    int count = model->rowCount();
-    if (count == 0 && model->canFetchMore(QModelIndex())) {
-        model->fetchMore(QModelIndex());
-        count = model->rowCount();
-    }
-    if (count == 0) {
-        stopSlideshow();
-        statusBar()->showMessage(tr("Автопросмотр остановлен: список изображений пуст."), 6000);
-        return;
-    }
-
-    const int currentRow = assetList_->currentIndex().row();
-    int nextRow = currentRow < 0 ? 0 : currentRow + 1;
-    if (nextRow >= count && model->canFetchMore(QModelIndex())) {
-        model->fetchMore(QModelIndex());
-        count = model->rowCount();
-    }
-    if (nextRow >= count) {
-        if (!settings_.value(QStringLiteral("slideshow_loop"), true).toBool()) {
-            stopSlideshow();
-            statusBar()->showMessage(tr("Автопросмотр завершён."), 5000);
+    const int count = static_cast<int>(slideshowIds_.size());
+    const bool loop = settings_.value(QStringLiteral("slideshow_loop"), true).toBool();
+    // Bound work per timer tick even if many catalogue paths are missing.
+    for (int checked = 0; checked < std::min(count, 32); ++checked) {
+        if (++slideshowPosition_ >= count) {
+            if (!loop) break;
+            slideshowPosition_ = 0;
+        }
+        if (showSlideshowAsset(slideshowIds_[static_cast<std::size_t>(slideshowPosition_)])) {
+            statusBar()->showMessage(tr("Автопросмотр %1 / %2").arg(slideshowPosition_ + 1).arg(count), 5000);
             return;
         }
-        nextRow = 0;
     }
-    const QModelIndex nextIndex = model->index(nextRow, 0);
-    if (nextIndex.isValid()) assetList_->setCurrentIndex(nextIndex);
+    stopSlideshow();
+    statusBar()->showMessage(tr("Автопросмотр завершён или файлы недоступны."), 5000);
 }
 
 void MainWindow::recognizeSelected() {
@@ -1338,13 +1379,73 @@ void MainWindow::applySimilaritySearchResult(const SimilarityTaskResult& result)
 void MainWindow::compareSelectedImages() {
     if (!assetList_ || !assetList_->selectionModel()) return;
     QModelIndexList selected = assetList_->selectionModel()->selectedRows();
-    if (selected.size() < 2) {
+    if (selected.size() < 2 || selected.size() > 4) {
         QMessageBox::information(this, tr("Сравнение изображений"),
-            tr("Выберите два изображения в панели миниатюр. Для выбора нескольких файлов используйте Ctrl или Shift."));
+            tr("Выберите от двух до четырёх изображений в панели миниатюр. Для выбора нескольких файлов используйте Ctrl или Shift."));
         return;
     }
     std::sort(selected.begin(), selected.end(),
         [](const QModelIndex& left, const QModelIndex& right) { return left.row() < right.row(); });
+    if (selected.size() > 2) {
+        std::vector<QImage> images;
+        QStringList names;
+        for (const auto& index : selected) {
+            const auto preview = iep::core::ImageDecoder::decodePreview(
+                pathFromQString(index.data(Qt::UserRole).toString()), QSize(1200, 1200));
+            if (!preview.ok()) {
+                QMessageBox::warning(this, tr("Сравнение изображений"),
+                    tr("Не удалось открыть %1: %2").arg(index.data(Qt::DisplayRole).toString(), preview.error));
+                return;
+            }
+            images.push_back(preview.image);
+            names.push_back(index.data(Qt::DisplayRole).toString());
+        }
+        QDialog dialog(this);
+        dialog.setObjectName(QStringLiteral("IEPMultiCompareDialog"));
+        dialog.setWindowTitle(tr("Сравнение 3–4 изображений"));
+        dialog.resize(1250, 850);
+        auto* layout = new QVBoxLayout(&dialog);
+        auto* zoom = new QSlider(Qt::Horizontal, &dialog);
+        zoom->setObjectName(QStringLiteral("IEPMultiCompareZoom"));
+        zoom->setRange(25, 200);
+        zoom->setValue(50);
+        layout->addWidget(new QLabel(tr("Общий масштаб (%)"), &dialog));
+        layout->addWidget(zoom);
+        auto* grid = new QGridLayout();
+        std::vector<QLabel*> labels;
+        for (int i = 0; i < static_cast<int>(images.size()); ++i) {
+            auto* panel = new QWidget(&dialog);
+            auto* column = new QVBoxLayout(panel);
+            auto* name = new QLabel(names.at(i), panel);
+            name->setTextFormat(Qt::PlainText);
+            column->addWidget(name);
+            auto* scroll = new QScrollArea(panel);
+            scroll->setAlignment(Qt::AlignCenter);
+            auto* label = new QLabel();
+            label->setObjectName(QStringLiteral("IEPMultiCompareImage%1").arg(i));
+            scroll->setWidget(label);
+            column->addWidget(scroll, 1);
+            grid->addWidget(panel, i / 2, i % 2);
+            labels.push_back(label);
+        }
+        layout->addLayout(grid, 1);
+        const auto render = [&]() {
+            for (std::size_t i = 0; i < images.size(); ++i) {
+                const QSize size(std::max(1, images[i].width()*zoom->value()/100),
+                                 std::max(1, images[i].height()*zoom->value()/100));
+                const auto pixmap = QPixmap::fromImage(images[i]).scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                labels[i]->setPixmap(pixmap);
+                labels[i]->resize(pixmap.size());
+            }
+        };
+        connect(zoom, &QSlider::valueChanged, &dialog, render);
+        auto* close = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+        connect(close, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        layout->addWidget(close);
+        render();
+        dialog.exec();
+        return;
+    }
     const auto firstPath = pathFromQString(selected.at(0).data(Qt::UserRole).toString());
     const auto secondPath = pathFromQString(selected.at(1).data(Qt::UserRole).toString());
     if (firstPath.empty() || secondPath.empty()) {
@@ -1782,6 +1883,7 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
 }
 
 void MainWindow::loadLibrary() {
+    stopSlideshow();
     resetEditHistory();
     if (activePreviewCancel_) activePreviewCancel_->store(true, std::memory_order_relaxed);
     ++previewRequestId_;

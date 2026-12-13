@@ -120,6 +120,8 @@ public:
     [[nodiscard]] std::vector<AssetRecord> listAssetsAfterIdForHashing(std::int64_t lastId,
                                                                        int limit = 500);
     [[nodiscard]] std::vector<CachedDuplicateGroup> cachedDuplicateGroups(int limit = 200);
+    // Bounded snapshot of catalogue IDs, in stable ID order.
+    [[nodiscard]] std::vector<std::int64_t> slideshowIds(const std::string& rootUtf8, int limit);
     [[nodiscard]] std::int64_t assetCount();
     [[nodiscard]] int userVersion();
     [[nodiscard]] const std::string& lastError() const noexcept { return lastError_; }

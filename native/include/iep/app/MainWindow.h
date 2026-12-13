@@ -125,6 +125,7 @@ private:
     void toggleSlideshow();
     void advanceSlideshow();
     void stopSlideshow();
+    bool showSlideshowAsset(std::int64_t id);
     void applyOcrResult(const OcrTaskResult& result);
     void searchOcr();
     void searchLibrary(const QString& rawQuery = QString(), bool useAlbumFilters = false);
@@ -214,6 +215,8 @@ private:
     QLineEdit* searchEdit_{nullptr};
     QTimer* searchTimer_{nullptr};
     QTimer* slideshowTimer_{nullptr};
+    std::vector<std::int64_t> slideshowIds_;
+    int slideshowPosition_{-1};
 
     QSplitter* mainSplitter_{nullptr};
     QSplitter* albumSplitter_{nullptr};
