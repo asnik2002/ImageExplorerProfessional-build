@@ -349,14 +349,14 @@ PreviewResult ImageDecoder::decodeIsolatedPreview(const std::filesystem::path& p
     };
     Handle job;
     job.value = CreateJobObjectW(nullptr,nullptr);
-    if (!job.value) return failure(QStringLiteral("Cannot create preview job."));
+    if (!job.value) return failure(QStringLiteral("Cannot create preview job (Win32 %1).").arg(GetLastError()));
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE |
         JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_JOB_MEMORY;
     limits.BasicLimitInformation.ActiveProcessLimit = 1;
     limits.ProcessMemoryLimit = limits.JobMemoryLimit = 512ull*1024*1024;
     if (!SetInformationJobObject(job.value,JobObjectExtendedLimitInformation,&limits,sizeof(limits)))
-        return failure(QStringLiteral("Cannot set preview job limits."));
+        return failure(QStringLiteral("Cannot set preview job limits (Win32 %1).").arg(GetLastError()));
     // Windows argv quoting, including trailing backslashes before a quote.
     const auto quote=[](const QString& arg) {
         std::wstring result=L"\"";
@@ -383,14 +383,21 @@ PreviewResult ImageDecoder::decodeIsolatedPreview(const std::filesystem::path& p
     const auto applicationPath=executable.toStdWString();
     if (!CreateProcessW(applicationPath.c_str(),command.data(),nullptr,nullptr,FALSE,
         CREATE_SUSPENDED|CREATE_NO_WINDOW,nullptr,nullptr,&startup,&processInfo))
-        return failure(QStringLiteral("Cannot start preview worker."));
+        return failure(QStringLiteral("Cannot start preview worker (Win32 %1).").arg(GetLastError()));
     Handle process,thread;
     process.value=processInfo.hProcess; thread.value=processInfo.hThread;
     // No decoder runs until the parent has assigned the suspended worker.
-    if (!AssignProcessToJobObject(job.value,process.value) || ResumeThread(thread.value)==DWORD(-1)) {
+    if (!AssignProcessToJobObject(job.value,process.value)) {
+        const DWORD error = GetLastError();
         TerminateProcess(process.value,24);
         WaitForSingleObject(process.value,2000);
-        return failure(QStringLiteral("Preview job assignment failed."));
+        return failure(QStringLiteral("Preview job assignment failed (Win32 %1).").arg(error));
+    }
+    if (ResumeThread(thread.value)==DWORD(-1)) {
+        const DWORD error = GetLastError();
+        TerminateJobObject(job.value,24);
+        WaitForSingleObject(process.value,2000);
+        return failure(QStringLiteral("Preview worker resume failed (Win32 %1).").arg(error));
     }
     QElapsedTimer elapsed; elapsed.start();
     for (;;) {

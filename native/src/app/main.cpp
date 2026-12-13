@@ -102,6 +102,14 @@ int main(int argc, char* argv[]) {
                 std::filesystem::path(workerArgs.at(2).toStdWString()),QSize(width,height),0,nullptr,controllerWic);
             if (!result.ok()) {
                 qWarning().noquote()<<result.error;
+#ifdef _WIN32
+                // GUI-subsystem EXEs do not reliably expose Qt logging on stderr.
+                const QByteArray diagnostic = result.error.toUtf8() + '\n';
+                const HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
+                DWORD written = 0;
+                if (err && err != INVALID_HANDLE_VALUE)
+                    WriteFile(err, diagnostic.constData(), static_cast<DWORD>(diagnostic.size()), &written, nullptr);
+#endif
                 return 26;
             }
             image=result.image;

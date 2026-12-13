@@ -432,7 +432,14 @@ void MainWindow::advanceSlideshow() {
         model->fetchMore(QModelIndex());
         count = model->rowCount();
     }
-    if (nextRow >= count) nextRow = 0;
+    if (nextRow >= count) {
+        if (!settings_.value(QStringLiteral("slideshow_loop"), true).toBool()) {
+            stopSlideshow();
+            statusBar()->showMessage(tr("Автопросмотр завершён."), 5000);
+            return;
+        }
+        nextRow = 0;
+    }
     const QModelIndex nextIndex = model->index(nextRow, 0);
     if (nextIndex.isValid()) assetList_->setCurrentIndex(nextIndex);
 }

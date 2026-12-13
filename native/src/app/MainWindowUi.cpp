@@ -276,8 +276,11 @@ void MainWindow::buildUi() {
     slideshowTimer_ = new QTimer(this);
     slideshowTimer_->setObjectName(QStringLiteral("IEPSlideshowTimer"));
     slideshowTimer_->setTimerType(Qt::CoarseTimer);
-    slideshowTimer_->setInterval(std::clamp(
-        settings_.value(QStringLiteral("slideshow_interval_ms"), 3000).toInt(), 1000, 60000));
+    const int legacyInterval = std::clamp(
+        settings_.value(QStringLiteral("slideshow_interval_ms"), 3000).toInt(), 1000, 60000);
+    const int slideshowSeconds = std::clamp(
+        settings_.value(QStringLiteral("slideshow_interval"), legacyInterval / 1000).toInt(), 1, 60);
+    slideshowTimer_->setInterval(slideshowSeconds * 1000);
     connect(slideshowTimer_, &QTimer::timeout, this, &MainWindow::advanceSlideshow);
     nextButton_ = makeToolButton(previewPanel_, tr("Вперёд ▶"),
         tr("Вперёд (стрелка вправо)."),
@@ -1094,6 +1097,7 @@ void MainWindow::buildMenus() {
             tr("Время показа одного изображения (секунды):"), currentSeconds, 1, 60, 1, &accepted);
         if (!accepted) return;
         if (slideshowTimer_) slideshowTimer_->setInterval(seconds * 1000);
+        settings_.setValue(QStringLiteral("slideshow_interval"), seconds);
         settings_.setValue(QStringLiteral("slideshow_interval_ms"), seconds * 1000);
         statusBar()->showMessage(tr("Интервал автопросмотра: %1 с.").arg(seconds), 5000);
     });
@@ -1225,7 +1229,8 @@ void MainWindow::showSettingsDialog() {
             QStringLiteral("icons_text"));
     }, tr("язык тема панель инструментов"));
     addGroup(tr("Просмотр"), [&](QGroupBox* group) {
-        addSpin(group, QStringLiteral("slideshow_interval"), tr("Интервал автопросмотра (сек.)"), 3, 1, 25);
+        addSpin(group, QStringLiteral("slideshow_interval"), tr("Интервал автопросмотра (сек.)"),
+            slideshowTimer_ ? slideshowTimer_->interval() / 1000 : 3, 1, 60);
         addCombo(group, QStringLiteral("slideshow_scope"), tr("Область автопросмотра"),
             {{tr("Текущая папка"), QStringLiteral("current")}, {tr("Выбранные миниатюры"), QStringLiteral("selected")}, {tr("Вся библиотека"), QStringLiteral("all")}},
             QStringLiteral("current"));
@@ -1305,6 +1310,10 @@ void MainWindow::showSettingsDialog() {
             else if (auto* check = qobject_cast<QCheckBox*>(it.value()))
                 settings_.setValue(it.key(), check->isChecked());
         }
+        const int slideshowSeconds = std::clamp(
+            settings_.value(QStringLiteral("slideshow_interval"), 3).toInt(), 1, 60);
+        settings_.setValue(QStringLiteral("slideshow_interval_ms"), slideshowSeconds * 1000);
+        if (slideshowTimer_) slideshowTimer_->setInterval(slideshowSeconds * 1000);
         settings_.sync();
         if (themeCombo_) {
             const int index = themeCombo_->findData(settings_.value(QStringLiteral("theme"), QStringLiteral("system")));
@@ -1400,7 +1409,7 @@ void MainWindow::showHelpDialog() {
         {tr("Карантин"), tr("Резервирование и восстановление копии без удаления оригинала. Полное перемещение в карантин пока отключено.")},
         {tr("Конвертация"), tr("Заглушка: пакетное преобразование форматов ещё не подключено.")},
         {tr("Назад и Вперёд"), tr("Работают: переходят к предыдущему или следующему изображению в текущем списке.")},
-        {tr("Автопросмотр"), tr("Заглушка: таймерная смена изображений ещё не реализована.")},
+        {tr("Автопросмотр"), tr("Таймер последовательно показывает изображения текущего списка. Интервал и зацикливание настраиваются; случайный порядок и отдельный выбор области пока не перенесены.")},
         {tr("Полноэкранный просмотр"), tr("Работает: показывает только изображение; Esc закрывает полноэкранный режим.")},
         {tr("Масштаб"), tr("Работает: ползунок задаёт масштаб от 10% до 1000%; область просмотра поддерживает масштабирование.")},
         {tr("Яркость и контраст"), tr("Ползунок задаёт 0–200%. Отмена возвращает прежнее значение. Поправки действуют в обычном и полноэкранном просмотре.")},

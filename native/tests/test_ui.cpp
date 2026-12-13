@@ -222,6 +222,8 @@ private slots:
 
         QSettings settings;
         settings.setValue(QStringLiteral("album_root"), albumRoot);
+        settings.setValue(QStringLiteral("slideshow_interval"), 7);
+        settings.setValue(QStringLiteral("slideshow_loop"), true);
         settings.sync();
         {
             iep::app::MainWindow window(nativeDatabasePath);
@@ -414,6 +416,7 @@ private slots:
             auto* slideshowTimer = window.findChild<QTimer*>(QStringLiteral("IEPSlideshowTimer"));
             QVERIFY(slideshowButton && slideshowTimer);
             QTRY_COMPARE_WITH_TIMEOUT(list->model()->rowCount(), 2, 5000);
+            QCOMPARE(slideshowTimer->interval(), 7000);
             slideshowTimer->setInterval(200);
             list->setCurrentIndex(list->model()->index(0, 0));
             slideshowButton->click();
@@ -424,7 +427,17 @@ private slots:
             slideshowButton->click();
             QVERIFY(!slideshowTimer->isActive());
             QCOMPARE(slideshowButton->text(), QStringLiteral("▶"));
+            settings.setValue(QStringLiteral("slideshow_loop"), false);
+            settings.sync();
+            list->setCurrentIndex(list->model()->index(1, 0));
+            slideshowButton->click();
+            QVERIFY(slideshowTimer->isActive());
+            QTRY_VERIFY_WITH_TIMEOUT(!slideshowTimer->isActive(), 2000);
+            QCOMPARE(list->currentIndex().row(), 1);
+            QCOMPARE(slideshowButton->text(), QStringLiteral("▶"));
         }
+        settings.remove(QStringLiteral("slideshow_interval"));
+        settings.remove(QStringLiteral("slideshow_loop"));
         settings.remove(QStringLiteral("album_root"));
         settings.sync();
     }

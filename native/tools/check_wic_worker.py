@@ -23,11 +23,14 @@ def main():
                   f"stderr={result.stderr.decode(errors='replace')[-2000:]}", flush=True)
             return result.returncode
 
+        failures = []
         for name in ("wic", "qt"):
             mode = f"--{name}-preview-worker"
             output = root / f"{name}.rgba"
             rc = run(fixture, output, mode)
-            assert rc == 0, f"{mode} expected success, got {rc}"
+            if rc != 0:
+                failures.append(f"{mode} expected success, got {rc}")
+                continue
             data = output.read_bytes()
             magic, width, height = struct.unpack_from("<III", data)
             assert magic == 0x31504549 and 0 < width <= 2048 and 0 < height <= 2048
@@ -39,6 +42,7 @@ def main():
             assert run(fixture, direct, f"--managed-{name}-preview-worker",
                        "2048", "2048", "0") != 0 and not direct.exists()
         assert not (root / "must-not-exist").exists(), "Worker created catalogue directory"
+        assert not failures, "; ".join(failures)
         print("WIC and Qt parent-managed process protocols: PASS")
 if __name__ == "__main__":
     main()
