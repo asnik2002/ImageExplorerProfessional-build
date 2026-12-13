@@ -176,6 +176,9 @@ private slots:
     void fullResolutionAndProjectRoundTrip();
     void decoderRegistryListsInstalledFormats();
     void decoderMatrixDecodesInstalledFormats();
+    void decoderRoundTripsEveryInstalledReadWriteCodec();
+    void decoderRejectsMalformedPayloadForEveryInstalledFormat();
+    void decoderDetectsContentWithMismatchedExtensionAndSvg();
     void decoderRejectsOversizedImageHeaders();
     void decoderEnforcesQtAllocationLimit();
     void imageCacheKeyTracksFileChanges();
@@ -298,6 +301,13 @@ void NativeCoreTests::animatedGifEncodesTransitions() {
         const QString path = tmp.filePath(QStringLiteral("результат%1.gif").arg(int(mode)));
         const QString error = writeAnimatedGif(paths, path, options, cancel);
         QVERIFY2(error.isEmpty(), qPrintable(error));
+        const auto gifInfo = ImageDecoder::probe(std::filesystem::path(path.toStdWString()));
+        QVERIFY2(gifInfo.ok, qPrintable(gifInfo.error));
+        QCOMPARE(gifInfo.format, QStringLiteral("gif"));
+        const auto gifPreview = ImageDecoder::decodePreview(
+            std::filesystem::path(path.toStdWString()), QSize(32, 32));
+        QVERIFY2(gifPreview.ok(), qPrintable(gifPreview.error));
+        QCOMPARE(gifPreview.image.size(), QSize(32, 24));
         QImageReader reader(path);
         const int count = mode == GifEffect::Cut ? 2 : options.loop ? 12 : 7;
         QCOMPARE(reader.imageCount(), count);
@@ -476,6 +486,93 @@ void NativeCoreTests::decoderMatrixDecodesInstalledFormats() {
         QVERIFY2(preview.ok(), qPrintable(QStringLiteral("%1 preview failed: %2").arg(entry.first, preview.error)));
         QCOMPARE(preview.image.size(), QSize(48, 32));
     }
+}
+
+void NativeCoreTests::decoderRoundTripsEveryInstalledReadWriteCodec() {
+    const auto capabilities = ImageDecoder::codecCapabilities(true);
+    int roundTripCount = 0;
+    for (const auto& row : capabilities) {
+        const QString sample = row.sampleResult.isEmpty()
+            ? (row.readable && !row.writable ? QStringLiteral("READ_ONLY")
+               : !row.readable && row.writable ? QStringLiteral("WRITE_ONLY")
+               : QStringLiteral("NOT_TESTED"))
+            : row.sampleResult;
+        qInfo().noquote() << QStringLiteral("DECODER_MATRIX format=%1 readable=%2 writable=%3 sample=%4")
+            .arg(row.format, row.readable ? QStringLiteral("yes") : QStringLiteral("no"),
+                 row.writable ? QStringLiteral("yes") : QStringLiteral("no"), sample);
+        if (!row.readable || !row.writable) continue;
+        ++roundTripCount;
+        QVERIFY2(row.sampleResult == QStringLiteral("PASS"),
+                 qPrintable(QStringLiteral("Installed codec round-trip failed for %1: %2")
+                                .arg(row.format, row.sampleResult)));
+    }
+    QVERIFY2(roundTripCount >= 4,
+             "The runtime must expose and round-trip at least PNG, JPEG, TIFF and WebP codecs.");
+}
+
+void NativeCoreTests::decoderRejectsMalformedPayloadForEveryInstalledFormat() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QStringList formats = ImageDecoder::supportedFormats();
+    QVERIFY(!formats.isEmpty());
+    const QByteArray malformed(256, char(0xA5));
+    for (const QString& format : formats) {
+        const QString path = temporary.filePath(QStringLiteral("invalid.%1").arg(format));
+        QFile file(path);
+        QVERIFY2(file.open(QIODevice::WriteOnly),
+                 qPrintable(QStringLiteral("Cannot create malformed fixture for %1").arg(format)));
+        QCOMPARE(file.write(malformed), qint64(malformed.size()));
+        file.close();
+
+        const auto info = ImageDecoder::probe(std::filesystem::path(path.toStdWString()));
+        QVERIFY2(!info.ok,
+                 qPrintable(QStringLiteral("Malformed payload was accepted by probe for %1").arg(format)));
+        const auto preview = ImageDecoder::decodePreview(
+            std::filesystem::path(path.toStdWString()), QSize(64, 64));
+        QVERIFY2(!preview.ok(),
+                 qPrintable(QStringLiteral("Malformed payload was decoded for %1").arg(format)));
+        qInfo().noquote() << QStringLiteral("DECODER_CORRUPT format=%1 rejected=PASS").arg(format);
+    }
+}
+
+void NativeCoreTests::decoderDetectsContentWithMismatchedExtensionAndSvg() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    QImage source(96, 64, QImage::Format_RGB32);
+    source.fill(QColor(42, 91, 137));
+
+    const QString mismatchedPath = temporary.filePath(QStringLiteral("png-disguised-as-jpeg.jpg"));
+    QVERIFY(source.save(mismatchedPath, "PNG"));
+    const auto mismatchedInfo = ImageDecoder::probe(
+        std::filesystem::path(mismatchedPath.toStdWString()));
+    QVERIFY2(mismatchedInfo.ok, qPrintable(mismatchedInfo.error));
+    QCOMPARE(mismatchedInfo.format, QStringLiteral("png"));
+    const auto mismatchedPreview = ImageDecoder::decodePreview(
+        std::filesystem::path(mismatchedPath.toStdWString()), QSize(48, 48));
+    QVERIFY2(mismatchedPreview.ok(), qPrintable(mismatchedPreview.error));
+    QCOMPARE(mismatchedPreview.image.size(), QSize(48, 32));
+
+    const QStringList formats = ImageDecoder::supportedFormats();
+    QVERIFY2(formats.contains(QStringLiteral("svg")),
+             "The packaged Qt SVG decoder must be visible in the runtime registry.");
+    const QString svgPath = temporary.filePath(QStringLiteral("vector.svg"));
+    QFile svg(svgPath);
+    QVERIFY(svg.open(QIODevice::WriteOnly));
+    const QByteArray svgBytes(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"96\" height=\"64\">"
+        "<rect width=\"96\" height=\"64\" fill=\"#2a5b89\"/></svg>");
+    QCOMPARE(svg.write(svgBytes), qint64(svgBytes.size()));
+    svg.close();
+
+    const auto svgInfo = ImageDecoder::probe(std::filesystem::path(svgPath.toStdWString()));
+    QVERIFY2(svgInfo.ok, qPrintable(svgInfo.error));
+    QCOMPARE(svgInfo.format, QStringLiteral("svg"));
+    QCOMPARE(svgInfo.width, 96);
+    QCOMPARE(svgInfo.height, 64);
+    const auto svgPreview = ImageDecoder::decodePreview(
+        std::filesystem::path(svgPath.toStdWString()), QSize(48, 48));
+    QVERIFY2(svgPreview.ok(), qPrintable(svgPreview.error));
+    QCOMPARE(svgPreview.image.size(), QSize(48, 32));
 }
 
 void NativeCoreTests::decoderRejectsOversizedImageHeaders() {
