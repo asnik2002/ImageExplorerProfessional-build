@@ -61,3 +61,8 @@ The candidate is now based on the current migration branch head 3995aa7ae96bf570
 ## Explicit CI acceptance gate
 
 The Windows workflow now has a dedicated Release Gate — SafeFileOps P0-03 step. It requires PASS lines for all ten file-operation regression tests, including source locking, deterministic fault injection, destination tampering, source replacement, and successful verified move. The acceptance report and build manifest record safeFileOpsP003=PASS, the required test names, and a separate SAFEFILEOPS_P0_03_GATE.json. A missing test, skipped test, or failure blocks packaging and artifact upload. This gate is a technical candidate gate only; the package remains UI_COMPARISON_ONLY and is not a production release.
+
+
+## Indexed-hash precondition for album moves
+
+Before updating SQLite or deleting the source, MainWindow now compares the SHA-256 produced by SafeFileOps with the SHA-256 already stored in the catalog when that cached hash exists. If they differ, the move is cancelled, the original is retained, and the just-created copy is removed only through verified cleanup; if cleanup cannot be verified, the copy is left for recovery. This catches a source file replaced with different bytes while keeping the same path, size, and timestamp since the last scan.

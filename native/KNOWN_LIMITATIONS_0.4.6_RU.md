@@ -187,3 +187,8 @@ The toolbar exposes separate exact-only (SHA-256) and visual-only (pHash/dHash) 
 ## CI gate for SafeFileOps P0-03
 
 The latest candidate workflow includes a dedicated Windows acceptance step requiring all ten SafeFileOps file-operation tests to report PASS. It writes SAFEFILEOPS_P0_03_GATE.json and records the result in acceptance_latest.json and BUILD_MANIFEST.json. The gate is not considered passed until a complete CI run for the exact current commit uploads those reports and artifacts.
+
+
+## Album move source-hash consistency
+
+If the library catalog already contains a SHA-256 for an image, the move workflow now compares it with the hash produced during the handle-locked copy. A mismatch cancels the move and preserves the original instead of silently updating the catalog to changed bytes. This check is conditional when no cached hash exists.

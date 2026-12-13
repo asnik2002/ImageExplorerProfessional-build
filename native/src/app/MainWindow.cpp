@@ -1825,6 +1825,22 @@ void MainWindow::moveSelectedToAlbum() {
                 destinationPath, copied.sha256, copied.sizeBytes, destinationTime);
         };
 
+        // If the catalog already has a SHA-256, require the copied bytes to match it.
+        // This catches same-size/same-timestamp source replacement since the last scan.
+        if (!stored->sha256.empty()) {
+            const QString indexedHash = QString::fromStdString(stored->sha256).toLower();
+            const QString copiedHash = QString::fromLatin1(copied.sha256.toHex());
+            if (indexedHash != copiedHash) {
+                const auto cleanup = cleanupDestination();
+                QString message = tr("SHA-256 исходника не совпадает с контрольной суммой каталога; перемещение отменено, оригинал сохранён.");
+                if (!cleanup.ok) {
+                    message += tr(" Проверенная копия оставлена для восстановления: %1").arg(destinationPathText);
+                }
+                rememberFailure(QStringLiteral("album.move.source_hash_mismatch"), message);
+                continue;
+            }
+        }
+
         if (!database_->updateAssetLocation(source.assetId, stored->pathUtf8,
                                              newPathUtf8, newNameUtf8, stored->extension,
                                              newSize, destinationMtimeNs)) {
