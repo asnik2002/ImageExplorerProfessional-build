@@ -1,0 +1,14 @@
+/build/
+/dist/
+/native/build/
+/native/dist/
+*.user
+*.suo
+*.pdb
+*.ilk
+*.obj
+*.pch
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.bak

@@ -1,0 +1,274 @@
+#include "iep/app/MainWindow.h"
+#include "iep/core/OcrEngine.h"
+#include <QApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QFont>
+#include <QFontDatabase>
+#include <QMessageBox>
+#include <QDockWidget>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QImage>
+#include <QTimer>
+#include <QToolButton>
+#include <QSemaphore>
+#include <QtConcurrent/QtConcurrentRun>
+#include <filesystem>
+#include <stdexcept>
+
+namespace {
+QString dataDirectory() {
+    const QString overridePath = qEnvironmentVariable("IEP_DATA_DIR");
+    if (!overridePath.isEmpty()) return overridePath;
+    const QString localAppData = qEnvironmentVariable("LOCALAPPDATA");
+    if (!localAppData.isEmpty()) {
+        return QDir(localAppData).filePath(QStringLiteral("ImageExplorerProfessional"));
+    }
+    return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+}
+bool writeSmokeMarker(const QString& message) {
+    const QString markerPath = qEnvironmentVariable("IEP_SMOKE_MARKER");
+    if (markerPath.isEmpty()) return false;
+    QFile marker(markerPath);
+    if (!marker.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        const QString errorPath = qEnvironmentVariable("IEP_SMOKE_ERROR");
+        if (!errorPath.isEmpty()) {
+            QFile errorFile(errorPath);
+            if (errorFile.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                errorFile.write(marker.errorString().toUtf8());
+        }
+        return false;
+    }
+    marker.write(message.toUtf8());
+    marker.close();
+    return true;
+}
+} // namespace
+
+int main(int argc, char* argv[]) {
+    QApplication application(argc, argv);
+    QCoreApplication::setOrganizationName(QStringLiteral("IEP"));
+    QCoreApplication::setApplicationName(QStringLiteral("ImageExplorerProfessional"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("0.4.6"));
+    // Keep the platform-native Qt style, as used by the PySide6 0.4.5 UI.
+    const bool smokeTest = application.arguments().contains(QStringLiteral("--smoke-test"));
+    const bool startupBenchmark = application.arguments().contains(QStringLiteral("--startup-benchmark"));
+    const bool uiSnapshot = application.arguments().contains(QStringLiteral("--ui-snapshot"));
+    const bool shutdownProbe = application.arguments().contains(QStringLiteral("--shutdown-probe"));
+    const bool headlessTest = smokeTest || startupBenchmark || uiSnapshot || shutdownProbe;
+    if ((smokeTest && uiSnapshot) || (startupBenchmark && (smokeTest || uiSnapshot))) return 2;
+    if (uiSnapshot) {
+        const QStringList candidates{
+            QStringLiteral("C:/Windows/Fonts/segoeui.ttf"),
+            QStringLiteral("C:/Windows/Fonts/arial.ttf")
+        };
+        QString registeredFamily;
+        for (const QString& fontPath : candidates) {
+            if (!QFile::exists(fontPath)) continue;
+            const int fontId = QFontDatabase::addApplicationFont(fontPath);
+            const QStringList families = QFontDatabase::applicationFontFamilies(fontId);
+            if (fontId >= 0 && !families.isEmpty()) {
+                registeredFamily = families.first();
+                break;
+            }
+        }
+        if (registeredFamily.isEmpty()) {
+            const QString errorPath = qEnvironmentVariable("IEP_SMOKE_ERROR");
+            if (!errorPath.isEmpty()) {
+                QFile errorFile(errorPath);
+                if (errorFile.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                    errorFile.write("Unable to register Segoe UI or Arial for the comparison screenshot.");
+            }
+            return 9;
+        }
+        application.setFont(QFont(registeredFamily, 9));
+    }
+
+    const QString dataDir = dataDirectory();
+    if (!QDir().mkpath(dataDir)) {
+        if (!headlessTest) {
+            QMessageBox::critical(nullptr, QObject::tr("Image Explorer Professional"),
+                                  QObject::tr("Не удалось создать каталог данных: %1").arg(dataDir));
+        }
+        return 2;
+    }
+    if (shutdownProbe) {
+        // Keep process-level regression runs isolated from the user's registry.
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dataDir);
+    }
+    const std::filesystem::path databasePath =
+        std::filesystem::path(QDir(dataDir).filePath(QStringLiteral("iep.sqlite3")).toStdWString());
+
+    if (uiSnapshot) {
+        QSettings snapshotSettings;
+        snapshotSettings.remove(QStringLiteral("window_state"));
+        snapshotSettings.remove(QStringLiteral("window_geometry"));
+        snapshotSettings.remove(QStringLiteral("thumbnail_dock_area"));
+        snapshotSettings.sync();
+    }
+
+    try {
+        auto ocrEngine = std::make_shared<iep::core::OcrEngine>();
+        if (smokeTest) {
+            const std::filesystem::path tessdataPath =
+                std::filesystem::path(QCoreApplication::applicationDirPath().toStdWString()) /
+                "tessdata";
+            if (!ocrEngine->initialize(tessdataPath, "eng+rus")) {
+                const QString message = QString::fromStdString(ocrEngine->lastError());
+                const QString errorPath = qEnvironmentVariable("IEP_SMOKE_ERROR");
+                if (!errorPath.isEmpty()) {
+                    QFile errorFile(errorPath);
+                    if (errorFile.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                        errorFile.write(message.toUtf8());
+                }
+                return 5;
+            }
+
+            const QString fixturePath = QDir(QCoreApplication::applicationDirPath())
+                .filePath(QStringLiteral("ocr-smoke/ocr_en.png"));
+            QImage sample(fixturePath);
+            if (sample.isNull()) {
+                const QString message = QStringLiteral("OCR smoke fixture is missing: %1").arg(fixturePath);
+                const QString errorPath = qEnvironmentVariable("IEP_SMOKE_ERROR");
+                if (!errorPath.isEmpty()) {
+                    QFile errorFile(errorPath);
+                    if (errorFile.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                        errorFile.write(message.toUtf8());
+                }
+                return 6;
+            }
+            iep::core::OcrOptions options;
+            options.pageSegMode = 7;
+            const auto recognized = ocrEngine->recognize(sample, options);
+            const QString recognizedText = QString::fromUtf8(
+                recognized.text.data(), static_cast<qsizetype>(recognized.text.size()));
+            if (!recognized.ok || !recognizedText.contains(QStringLiteral("IMAGE"))) {
+                const QString message = recognized.ok
+                    ? QStringLiteral("OCR smoke image text was not recognized: %1").arg(recognizedText)
+                    : QString::fromStdString(recognized.error);
+                const QString errorPath = qEnvironmentVariable("IEP_SMOKE_ERROR");
+                if (!errorPath.isEmpty()) {
+                    QFile errorFile(errorPath);
+                    if (errorFile.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                        errorFile.write(message.toUtf8());
+                }
+                return 6;
+            }
+        }
+        iep::app::MainWindow window(databasePath, nullptr, ocrEngine);
+        if (uiSnapshot) {
+            // Capture at the common hosted-runner viewport used by both implementations.
+            window.resize(1280, 800);
+        }
+        window.show();
+        const auto arguments = application.arguments();
+        const auto scanIndex = arguments.indexOf(QStringLiteral("--scan-folder"));
+        if (scanIndex >= 0) {
+            if (headlessTest || scanIndex + 1 >= arguments.size()) return 2;
+            const QFileInfo folder(arguments.at(scanIndex + 1));
+            if (!folder.isDir()) return 2;
+            QTimer::singleShot(0, &window, [&window, path = folder.absoluteFilePath()] {
+                window.scanFolder(path);
+            });
+        }
+        if (uiSnapshot) {
+            // QMainWindow may defer dock layout until after show(); apply the
+            // reference geometry only after the dock layout is active.
+            QTimer::singleShot(80, &application, [&window]() {
+                if (auto* thumbnails = window.findChild<QDockWidget*>(QStringLiteral("IEPThumbDock"))) {
+                    thumbnails->setMinimumHeight(220);
+                    window.resizeDocks({thumbnails}, {220}, Qt::Vertical);
+                    qInfo() << "UI snapshot thumbnail dock geometry:" << thumbnails->geometry();
+                }
+                if (auto* properties = window.findChild<QDockWidget*>(QStringLiteral("IEPInfoDock"))) {
+                    window.resizeDocks({properties}, {120}, Qt::Horizontal);
+                    qInfo() << "UI snapshot properties dock geometry:" << properties->geometry();
+                }
+            });
+        }
+        if (shutdownProbe) {
+            // Hold a pool task until after an ordinary close request. This exercises
+            // the draining window and lets an external test observe actual PID exit.
+            auto release = std::make_shared<QSemaphore>();
+            auto started = std::make_shared<QSemaphore>();
+            auto worker = QtConcurrent::run([release, started] {
+                started->release();
+                release->tryAcquire(1, 30000);
+            });
+            if (!started->tryAcquire(1, 5000)) return 10;
+            QTimer::singleShot(0, &window, [&window, &application, release] {
+                if (!writeSmokeMarker(QStringLiteral("ready"))) { application.exit(11); return; }
+                auto* trigger = new QTimer(&window);
+                trigger->setInterval(20);
+                QObject::connect(trigger, &QTimer::timeout, &window, [&window, &application, release, trigger] {
+                    if (!QFileInfo::exists(qEnvironmentVariable("IEP_CLOSE_TRIGGER"))) return;
+                    trigger->stop();
+                    if (window.close() || !window.isVisible()) { application.exit(12); return; }
+                    if (qEnvironmentVariable("IEP_CLOSE_MODE") == QStringLiteral("emergency")) {
+                        auto* button = window.findChild<QToolButton*>(QStringLiteral("IEPEmergencyExit"));
+                        if (!button || !button->isVisible() || !button->isEnabled()) { application.exit(13); return; }
+                        button->click();
+                    } else {
+                        QTimer::singleShot(100, &window, [release] { release->release(); });
+                    }
+                });
+                trigger->start();
+            });
+        } else if (startupBenchmark) {
+            // Normal startup deliberately leaves OCR uninitialized. The marker is
+            // written after the main window has been shown and the event loop starts.
+            QTimer::singleShot(50, &application, [&application]() {
+                if (!writeSmokeMarker(QStringLiteral("ok|0.4.6|cpp20-native-qt|startup-ready|ocr=lazy"))) {
+                    application.exit(3);
+                    return;
+                }
+                application.exit(0);
+            });
+        } else if (smokeTest) {
+            QTimer::singleShot(250, &application, [&application]() {
+                if (!writeSmokeMarker(QStringLiteral("ok|0.4.6|cpp20-native-qt|no-http-server|ocr=ready"))) {
+                    application.exit(3);
+                    return;
+                }
+                application.exit(0);
+            });
+        } else if (uiSnapshot) {
+            QString snapshotPath = qEnvironmentVariable("IEP_UI_SNAPSHOT");
+            if (snapshotPath.isEmpty())
+                snapshotPath = QDir(dataDir).filePath(QStringLiteral("ui-comparison-cpp20.png"));
+            QTimer::singleShot(650, &application, [&application, &window, snapshotPath]() {
+                QDir().mkpath(QFileInfo(snapshotPath).absolutePath());
+                const QImage screenshot = window.grab().toImage();
+                if (screenshot.isNull() || !screenshot.save(snapshotPath)) {
+                    const QString errorPath = qEnvironmentVariable("IEP_SMOKE_ERROR");
+                    if (!errorPath.isEmpty()) {
+                        QFile errorFile(errorPath);
+                        if (errorFile.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                            errorFile.write(QStringLiteral("Unable to capture native UI screenshot: %1").arg(snapshotPath).toUtf8());
+                    }
+                    application.exit(7);
+                    return;
+                }
+                if (!writeSmokeMarker(QStringLiteral("ok|0.4.6|cpp20-native-qt|ui-snapshot|reference=0.4.5"))) {
+                    application.exit(8);
+                    return;
+                }
+                application.exit(0);
+            });
+        }
+        return application.exec();
+    } catch (const std::exception& error) {
+        const QString message = QString::fromUtf8(error.what());
+        const QString errorPath = qEnvironmentVariable("IEP_SMOKE_ERROR");
+        if (!errorPath.isEmpty()) {
+            QFile errorFile(errorPath);
+            if (errorFile.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                errorFile.write(message.toUtf8());
+        }
+        if (!headlessTest) QMessageBox::critical(nullptr, QObject::tr("Image Explorer Professional"), message);
+        return 4;
+    }
+}
