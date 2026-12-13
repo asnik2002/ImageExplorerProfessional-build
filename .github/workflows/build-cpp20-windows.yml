@@ -6,15 +6,40 @@ on:
     branches:
       - cpp20-migration-0.4.6
       - cpp20-migration-0.4.6-safeops
+      - cpp20-migration-0.4.6-safeops-governance
     paths:
       - 'native/**'
+      - 'README.md'
+      - 'README-NATIVE-BUILD.md'
+      - 'ARCHITECTURE.md'
+      - 'BUILD.md'
+      - 'SECURITY.md'
+      - 'CHANGELOG.md'
+      - 'DEPENDENCIES_AND_LICENSES.md'
+      - '.gitignore'
+      - '.github/workflows/build-cpp20-windows.yml'
+      - '.github/workflows/build-native-windows.yml'
+  pull_request:
+    branches:
+      - cpp20-migration-0.4.6-safeops
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'native/**'
+      - 'README.md'
+      - 'README-NATIVE-BUILD.md'
+      - 'ARCHITECTURE.md'
+      - 'BUILD.md'
+      - 'SECURITY.md'
+      - 'CHANGELOG.md'
+      - 'DEPENDENCIES_AND_LICENSES.md'
+      - '.gitignore'
       - '.github/workflows/build-cpp20-windows.yml'
       - '.github/workflows/build-native-windows.yml'
 
 concurrency:
-  group: iep-cpp20-${{ github.ref }}
-  # Finish the active verification run; newer commits replace only the pending run.
-  cancel-in-progress: false
+  group: iep-cpp20-${{ github.head_ref != '' && format('refs/heads/{0}', github.head_ref) || github.ref }}
+  # Keep only the latest candidate verification run for this branch.
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -28,6 +53,16 @@ jobs:
     steps:
       - name: Checkout migration branch
         uses: actions/checkout@v4
+
+      - name: Run source provenance governance tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m unittest discover -s native/tests -p 'test_*.py' -v
+          if ($LASTEXITCODE -ne 0) { throw 'Source/license/Release Gate unit tests failed.' }
+          python native/tools/source_manifest.py --check-only
+          if ($LASTEXITCODE -ne 0) { throw 'Tracked source/archive audit failed.' }
+
 
       - name: Configure MSVC x64
         uses: ilammy/msvc-dev-cmd@v1
@@ -249,7 +284,6 @@ jobs:
           Copy-Item $exe (Join-Path $stage 'ImageExplorerProfessional.exe') -Force
           $licenseDir = Join-Path $stage 'licenses'
           New-Item -ItemType Directory -Force $licenseDir | Out-Null
-          Copy-Item (Join-Path $env:VCPKG_INSTALLED_DIR 'x64-windows-static-md/share/giflib/copyright') (Join-Path $licenseDir 'giflib.txt')
           $deploy = Join-Path $env:QT_ROOT_DIR 'bin/windeployqt.exe'
           if (!(Test-Path $deploy)) { throw "windeployqt not found: $deploy" }
           & $deploy --release --no-translations --compiler-runtime --no-system-d3d-compiler --no-opengl-sw --dir $stage (Join-Path $stage 'ImageExplorerProfessional.exe')
@@ -289,6 +323,47 @@ jobs:
           $offscreenPlugin = Join-Path $env:QT_ROOT_DIR 'plugins/platforms/qoffscreen.dll'
           if (!(Test-Path $offscreenPlugin)) { throw "Qt offscreen platform plugin is missing: $offscreenPlugin" }
           Copy-Item -LiteralPath $offscreenPlugin -Destination (Join-Path $platformDir 'qoffscreen.dll') -Force
+          $qtBase = Split-Path -Parent (Split-Path -Parent $env:QT_ROOT_DIR)
+          $qtLicenseSource = Join-Path $qtBase 'Licenses'
+          if (Test-Path $qtLicenseSource) {
+            Copy-Item -Path $qtLicenseSource -Destination (Join-Path $licenseDir 'qt') -Recurse -Force
+          }
+          else {
+            Write-Warning "Qt license directory was not found: $qtLicenseSource"
+          }
+          if ($env:VCToolsRedistDir -and (Test-Path $env:VCToolsRedistDir)) {
+            $msvcLicenseDir = Join-Path $licenseDir 'msvc'
+            New-Item -ItemType Directory -Force $msvcLicenseDir | Out-Null
+            Get-ChildItem -Path $env:VCToolsRedistDir -Recurse -File |
+              Where-Object { $_.Name -match '^(REDIST|ThirdPartyNotices|LICENSE)(\..*)?$' } |
+              ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $msvcLicenseDir $_.Name) -Force }
+          }
+          $vendorInventory = @(
+            Get-ChildItem -Path $stage -File -Recurse -Force |
+              Where-Object { $_.Extension.ToLowerInvariant() -in @('.exe', '.dll', '.ocx', '.sys') } |
+              Sort-Object FullName |
+              ForEach-Object {
+                $version = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($_.FullName)
+                [ordered]@{
+                  path = [System.IO.Path]::GetRelativePath($stage, $_.FullName).Replace('\', '/')
+                  sizeBytes = [long]$_.Length
+                  sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+                  companyName = $version.CompanyName
+                  productName = $version.ProductName
+                  fileDescription = $version.FileDescription
+                  fileVersion = $version.FileVersion
+                  productVersion = $version.ProductVersion
+                }
+              }
+          )
+          $vendorInventory | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $stage 'VENDOR_BINARY_INVENTORY.json') -Encoding utf8
+
+      - name: Collect pinned vcpkg license notices
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python native/tools/collect_vcpkg_notices.py --installed-root 'build/native/vcpkg_installed' --output-dir 'dist/native/licenses/vcpkg' --inventory-output 'dist/native/vcpkg-license-inventory.json'
+          if ($LASTEXITCODE -ne 0) { throw 'vcpkg license notice collection failed.' }
 
       - name: Smoke test the actual native Qt EXE
         shell: pwsh
@@ -645,6 +720,17 @@ jobs:
           Copy-Item 'native/KNOWN_LIMITATIONS_0.4.6_RU.md' 'dist/native/KNOWN_LIMITATIONS_RU.md' -Force
           Copy-Item 'native/CODE_REVIEW_0.4.6_CPP20_RU.md' 'dist/native/CODE_REVIEW_RU.md' -Force
           Copy-Item 'native/SAFE_FILEOPS_P0_03_REVIEW_RU.md' 'dist/native/SAFE_FILEOPS_P0_03_REVIEW_RU.md' -Force
+          New-Item -ItemType Directory -Force 'dist/native/licenses' | Out-Null
+          Copy-Item 'ARCHITECTURE.md' 'dist/native/ARCHITECTURE.md' -Force
+          Copy-Item 'BUILD.md' 'dist/native/BUILD.md' -Force
+          Copy-Item 'SECURITY.md' 'dist/native/SECURITY.md' -Force
+          Copy-Item 'CHANGELOG.md' 'dist/native/CHANGELOG.md' -Force
+          Copy-Item 'DEPENDENCIES_AND_LICENSES.md' 'dist/native/DEPENDENCIES_AND_LICENSES.md' -Force
+          Copy-Item 'native/THIRD_PARTY_NOTICES.md' 'dist/native/THIRD_PARTY_NOTICES.md' -Force
+          Copy-Item 'native/license-audit.json' 'dist/native/license-audit.json' -Force
+          Copy-Item 'native/REFERENCE_SOURCES.json' 'dist/native/REFERENCE_SOURCES.json' -Force
+          Copy-Item 'native/RELEASE_EVIDENCE_TEMPLATE.json' 'dist/native/RELEASE_EVIDENCE_TEMPLATE.json' -Force
+          Copy-Item 'native/licenses/tessdata_fast_LICENSE.txt' 'dist/native/licenses/tessdata_fast_LICENSE.txt' -Force
 
       - name: Record build manifest and SHA-256
         shell: pwsh
@@ -757,9 +843,62 @@ jobs:
           }
           $safeOpsGateReport | ConvertTo-Json -Depth 5 | Set-Content 'dist/native/SAFEFILEOPS_P0_03_GATE.json' -Encoding utf8
 
+          $sourceBranch = if ($env:GITHUB_HEAD_REF) { $env:GITHUB_HEAD_REF } else { $env:GITHUB_REF_NAME }
+          python native/tools/source_manifest.py --root . --output-dir 'dist/native/source-provenance' --source-commit $env:GITHUB_SHA --source-branch $sourceBranch
+          if ($LASTEXITCODE -ne 0) { throw 'Source manifest generation or historical archive verification failed.' }
+          python native/tools/release_gate.py --automated-ci-status PASS --source-manifest 'dist/native/source-provenance/SOURCE_MANIFEST.json' --ui-metrics 'dist/native/UI_COMPARISON_METRICS.json' --license-audit 'native/license-audit.json' --license-inventory 'dist/native/vcpkg-license-inventory.json' --manual-evidence 'native/RELEASE_EVIDENCE_TEMPLATE.json' --package-root 'dist/native' --source-commit $env:GITHUB_SHA --source-branch $sourceBranch --output 'dist/native/RELEASE_GATE.json'
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate Release Gate could not validate automated evidence/source provenance.' }
+          $releaseGate = Get-Content 'dist/native/RELEASE_GATE.json' -Raw | ConvertFrom-Json
+
+          $nativeManifestPath = Join-Path $stage 'NATIVE_BUILD_MANIFEST.json'
+          $nativeFiles = @(
+            Get-ChildItem -Path $stage -File -Recurse -Force |
+              Where-Object {
+                $relative = [System.IO.Path]::GetRelativePath($stage, $_.FullName).Replace('\', '/')
+                $relative -notin @('NATIVE_BUILD_MANIFEST.json', 'BUILD_MANIFEST.json', 'acceptance_latest.json', 'SHA256SUMS.txt')
+              } |
+              Sort-Object FullName |
+              ForEach-Object {
+                $relative = [System.IO.Path]::GetRelativePath($stage, $_.FullName).Replace('\', '/')
+                [ordered]@{
+                  path = $relative
+                  bytes = [long]$_.Length
+                  sha256 = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+                }
+              }
+          )
+          $nativeExe = $nativeFiles | Where-Object { $_.path -eq 'ImageExplorerProfessional.exe' } | Select-Object -First 1
+          $nativeManifest = [ordered]@{
+            product = 'ImageExplorerProfessional'
+            version = '0.4.6'
+            build = 'cpp20-native-qt'
+            configuration = 'Release'
+            architecture = 'x64'
+            compiler = $compilerVersion
+            qt = '6.12.1'
+            sourceCommit = $env:GITHUB_SHA
+            sourceBranch = $sourceBranch
+            sourceHeadCommit = '${{ github.event.pull_request.head.sha || github.sha }}'
+            status = $releaseGate.status
+            releaseGateStatus = $releaseGate.releaseGateStatus
+            productionReleaseEligible = [bool]$releaseGate.productionReleaseEligible
+            manualWindows10Acceptance = $releaseGate.manualAcceptance.windows10
+            manualWindows11Acceptance = $releaseGate.manualAcceptance.windows11
+            uiParityReview = $releaseGate.manualAcceptance.uiParity
+            licenseCompliance = $releaseGate.licenseCompliance
+            releaseBlockers = $releaseGate.blockers
+            executable = $nativeExe
+            payloadFileCount = $nativeFiles.Count
+            files = $nativeFiles
+          }
+          $nativeManifest | ConvertTo-Json -Depth 10 | Set-Content $nativeManifestPath -Encoding utf8
+
           $payloadFiles = @(
             Get-ChildItem -Path $stage -File -Recurse -Force |
-              Where-Object { $_.Name -notin @('BUILD_MANIFEST.json', 'acceptance_latest.json', 'SHA256SUMS.txt') } |
+              Where-Object {
+                $relative = [System.IO.Path]::GetRelativePath($stage, $_.FullName).Replace('\', '/')
+                $relative -notin @('BUILD_MANIFEST.json', 'acceptance_latest.json', 'SHA256SUMS.txt')
+              } |
               Sort-Object FullName |
               ForEach-Object {
                 $relative = [System.IO.Path]::GetRelativePath($stage, $_.FullName).Replace('\', '/')
@@ -773,9 +912,20 @@ jobs:
           $manifest = [ordered]@{
             product = 'Image Explorer Professional'
             version = '0.4.6'
-            buildType = 'UI_COMPARISON_ONLY'
+            buildType = $releaseGate.status
+            status = $releaseGate.status
+            releaseGateStatus = $releaseGate.releaseGateStatus
             uiParityTarget = '0.4.5'
-            productionReleaseEligible = $false
+            productionReleaseEligible = [bool]$releaseGate.productionReleaseEligible
+            manualWindows10Acceptance = $releaseGate.manualAcceptance.windows10
+            manualWindows11Acceptance = $releaseGate.manualAcceptance.windows11
+            uiParityReview = $releaseGate.manualAcceptance.uiParity
+            licenseCompliance = $releaseGate.licenseCompliance
+            releaseBlockers = $releaseGate.blockers
+            sourceManifestFile = 'source-provenance/SOURCE_MANIFEST.json'
+            sourceManifestSha256 = $releaseGate.sourceManifest.sha256
+            releaseGateFile = 'RELEASE_GATE.json'
+            vcpkgLicenseInventory = 'vcpkg-license-inventory.json'
             uiScreenshot = 'UI_COMPARISON_CPP20.png'
             uiReferenceScreenshot = 'UI_REFERENCE_0.4.5.png'
             uiReferenceRunId = $env:UI_REFERENCE_RUN_ID
@@ -794,6 +944,8 @@ jobs:
             vcpkgBaseline = 'dc0f219e397cea305777b0f86782fbcdb7ac8850'
             triplet = 'x64-windows-static-md'
             sourceCommit = '${{ github.sha }}'
+            sourceBranch = '${{ github.head_ref || github.ref_name }}'
+            sourceHeadCommit = '${{ github.event.pull_request.head.sha || github.sha }}'
             nativeTests = 'PASS'
             nativeTestPassedCount = $qtPassed
             nativeTestSkippedCount = $qtSkipped
@@ -826,7 +978,7 @@ jobs:
             exeSha256 = $exeHash
             ocrSmokeFixtureSha256 = (Get-FileHash 'dist/native/ocr-smoke/ocr_en.png' -Algorithm SHA256).Hash.ToLower()
             payloadFileCount = $payloadFiles.Count
-            payloadHashScope = 'All staged files except BUILD_MANIFEST.json, acceptance_latest.json and SHA256SUMS.txt'
+            payloadHashScope = 'All staged files except top-level BUILD_MANIFEST.json, acceptance_latest.json and SHA256SUMS.txt; nested source-provenance SHA256SUMS.txt is included'
             sha256ListFile = 'SHA256SUMS.txt'
             files = $payloadFiles
           }
@@ -836,8 +988,18 @@ jobs:
             product = 'Image Explorer Professional'
             version = '0.4.6'
             sourceCommit = '${{ github.sha }}'
-            status = 'UI_COMPARISON_ONLY'
-            productionReleaseEligible = $false
+            status = $releaseGate.status
+            releaseGateStatus = $releaseGate.releaseGateStatus
+            productionReleaseEligible = [bool]$releaseGate.productionReleaseEligible
+            manualWindows10Acceptance = $releaseGate.manualAcceptance.windows10
+            manualWindows11Acceptance = $releaseGate.manualAcceptance.windows11
+            uiParityReview = $releaseGate.manualAcceptance.uiParity
+            licenseCompliance = $releaseGate.licenseCompliance
+            releaseBlockers = $releaseGate.blockers
+            sourceManifestFile = 'source-provenance/SOURCE_MANIFEST.json'
+            sourceManifestSha256 = $releaseGate.sourceManifest.sha256
+            releaseGateFile = 'RELEASE_GATE.json'
+            vcpkgLicenseInventory = 'vcpkg-license-inventory.json'
             uiParityTarget = '0.4.5'
             uiScreenshot = 'UI_COMPARISON_CPP20.png'
             uiReferenceScreenshot = 'UI_REFERENCE_0.4.5.png'
@@ -893,7 +1055,9 @@ jobs:
 
           $checksumLines = @(
             Get-ChildItem -Path $stage -File -Recurse -Force |
-              Where-Object { $_.Name -ne 'SHA256SUMS.txt' } |
+              Where-Object {
+                [System.IO.Path]::GetRelativePath($stage, $_.FullName).Replace('\', '/') -ne 'SHA256SUMS.txt'
+              } |
               Sort-Object FullName |
               ForEach-Object {
                 $relative = [System.IO.Path]::GetRelativePath($stage, $_.FullName).Replace('\', '/')

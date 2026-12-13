@@ -1,12 +1,29 @@
+# Native local build output
 /build/
 /dist/
-*.user
-*.suo
-*.pdb
-*.ilk
-*.obj
-*.pch
+/out/
+/CMakeFiles/
+/CMakeCache.txt
+/Testing/
+/.vs/
+CMakeUserPresets.json
+
+# Local runtime state
+*.sqlite
 *.sqlite3
-*.sqlite3-wal
-*.sqlite3-shm
+*.db
+*.db3
+*.db-wal
+*.db-shm
+*.log
+*.tmp
 *.bak
+*.cache
+
+# Local Python/governance output
+__pycache__/
+.pytest_cache/
+.venv/
+venv/
+*.pyc
+*.pyo

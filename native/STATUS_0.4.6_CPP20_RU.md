@@ -2,14 +2,57 @@
 
 Обновляется по фактически проверенным commit и CI. Наличие исходного кода или тестового сценария само по себе не означает PASS.
 
-## Базовая точка
+## Актуальная контрольная точка — 13.12.2026
+
+- Сохранённый legacy MASTER: main, commit 8ab45f08d8ea85e48a2bcd3e5eebd23051b8561b (0.1.2).
+- Functional/UI reference: professional-0.4.5-search-index, commit ad479b05b87c9c12e8e8101f2072b7212906279f.
+- Проверенный C++20 candidate: cpp20-migration-0.4.6-safeops, commit 2c684cb6d1669c71db7710b93c2166d5c3b01f0a.
+- Windows CI #259: PASS на exact HEAD; run 49086596591.
+- Native QtTest 50/50; UI QtTest 9/9; CTest 3/3; SafeFileOps P0-03 10/10.
+- Реальный EXE/OCR smoke, штатное и аварийное закрытие, close-during-indexing: PASS.
+- 100k catalogue: 100000 rows / 100 pages / insert 4508 ms / query 81 ms / initial model 500.
+- Startup: 20 processes / median 129.05 ms / observed P95 235.81 ms.
+- UI comparison с 0.4.5: 92.4922% exact RGB pixels / MAE 5.98486 / SSIM 0.962206. Полная parity не подтверждена.
+- Final artifact: 107007505 bytes; SHA-256 632755e462dbce3411a8ca5926dcda1dd0eabd9a6b52bed9f9a116aefa8b26d2; BUILD_MANIFEST 49/49, SHA256SUMS 51/51.
+- Архив main 0.1.2: внешний SHA/sidecar подтверждены, внутренний manifest INCOMPLETE — в ZIP отсутствует .gitignore, указанный в двух внутренних списках; архив остаётся только историческим reference.
+- Статус: UI_COMPARISON_ONLY; Windows 10/11 manual acceptance, UI parity и полный license clearance остаются открытыми.
+- PR #6 остаётся Draft; эта governance ветка создана отдельно от exact candidate HEAD.
+
+### Текущая матрица приёмки
+
+| Пакет | Состояние на exact HEAD #259 | Что подтверждено | Что остаётся |
+|---|---|---|---|
+| P0-01 | PASS | Windows x64 Release, MSVC 2022, Qt 6.12.1, pinned vcpkg, EXE package, manifests | Повторяемость на чистой пользовательской Windows 10/11 |
+| P0-02 | PASS для automated slice | Native 50/50, UI 9/9, CTest 3/3, EXE/OCR smoke | Полная функциональная parity с 0.4.5 |
+| P0-03 | PASS | SafeFileOps gate 10/10, no-overwrite, atomic create, reparse-point и handle-based проверки | Дополнительные fault-injection/crash-recovery сценарии на реальной Windows |
+| P0-04 | PARTIAL | Qt decoder, content probing, dimension/pixel guards, PNG/JPEG/TIFF/WebP и базовые malformed-file tests | WIC, RAW, HEIC/HEIF, AVIF, JPEG XL, PDF/PSD, fuzzing и decoder process isolation |
+| P0-05 | PARTIAL | Release build, EXE lifecycle, startup benchmark | Cold-start и размер на целевых ПК |
+| P0-06 | PASS для 100k benchmark | Keyset paging, 100k rows, 100 pages, 4508 ms insert, 81 ms query, initial model 500 | Реальные большие папки, RSS/memory и UI responsiveness на целевых ПК |
+| P0-07 | PARTIAL | Local-only base flow, RAM-only journal, no local HTTP server | Полная network/privacy audit и diagnostic export |
+| P1 | PARTIAL | OCR RU/EN, catalog, preview, edit, GIF и базовые workflows | Полная матрица 0.4.5 и acceptance каждого P1 requirement |
+| P2 | NOT STARTED / PARTIAL | Архитектурная дорожная карта | AI, video, cloud adapters, SDK и расширенные домены |
+
+### Run #259 evidence
+
+- Run: https://github.com/asnik2002/ImageExplorerProfessional-build/actions/runs/49086596591
+- Source commit: 2c684cb6d1669c71db7710b93c2166d5c3b01f0a.
+- EXE SHA-256: 1d21d8622ea5c566bd039bab4177bf4afef7ab86d59881ba335753dc0d9d22c0.
+- Final artifact: 107007505 bytes; SHA-256 632755e462dbce3411a8ca5926dcda1dd0eabd9a6b52bed9f9a116aefa8b26d2.
+- Source branch и exact commit фиксируются в CI manifest; PASS не переносится на более поздний commit.
+
+### Governance status
+
+SOURCE_MANIFEST.json должен содержать SHA-256 каждого tracked source/config/test/reference file и audit внутренних manifests/sidecars архивов. RELEASE_GATE.json объединяет automated CI, notices, Qt/MSVC/DXC provenance, Windows 10/11 manual acceptance, UI parity и явное approval. Tag/release/MASTER не создаются.
+
+
+## Историческая базовая точка (до safeops candidate)
 
 - Функциональная база: 0.4.5, commit `84c558cd7c6d41088021aded8d95838e84a1e634`.
 - Нативная ветка: `cpp20-migration-0.4.6`.
 - PR: #2, Draft, target `professional-0.4.5-search-index`.
 - Исходная реализация 0.4.5 остаётся нетронутой и должна сохраняться как fallback.
 
-## Пакеты
+## Историческая таблица пакетов (до run #259; не текущий статус)
 
 | Пакет | Состояние | Что реально реализовано в ветке | Что остаётся до закрытия |
 |---|---|---|---|
@@ -23,7 +66,7 @@
 | P1-01—P1-12 | Частично | Реализован первый OCR vertical slice: локальное распознавание выбранного изображения, русский/английский, отображение текста, word regions, SQLite/FTS5 поиск и открытие результата | Batch OCR, язык/PSM settings, полный перенос 0.4.5, редактор, сравнение, дубликаты, альбомы и расширенный поиск |
 | P2-01—P2-09 | Не начаты | Архитектурная дорожная карта | AI-анализ, видео, workflow, облачные адаптеры, SDK и comparative native benchmarks; базовый OCR не считать AI-функцией |
 
-## Подтверждённые результаты CI — 2026-12-11
+## Исторические результаты CI — 2026-12-11 (не текущий HEAD)
 
 ### Нативная контрольная база b477b6f
 

@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "instructions": "Copy to RELEASE_EVIDENCE.json only after actual manual acceptance. Do not include usernames, machine identifiers, personal paths or user data.",
+  "windows10": {
+    "status": "PENDING",
+    "testedBuildSha256": "",
+    "testDateUtc": "",
+    "notes": ""
+  },
+  "windows11": {
+    "status": "PENDING",
+    "testedBuildSha256": "",
+    "testDateUtc": "",
+    "notes": ""
+  },
+  "uiParity": {
+    "status": "PENDING",
+    "referenceVersion": "0.4.5",
+    "comparisonArtifactSha256": "",
+    "reviewDateUtc": "",
+    "notes": ""
+  },
+  "licenseCompliance": {
+    "status": "PENDING",
+    "evidenceReference": "",
+    "reviewDateUtc": "",
+    "notes": ""
+  },
+  "releaseApproval": {
+    "status": "PENDING",
+    "approvedAtUtc": "",
+    "approvalReference": ""
+  }
+}

@@ -1,69 +1,55 @@
-# Image Explorer Professional — нативная ветка C++20 (0.4.6)
+# Image Explorer Professional — нативный C++20 candidate 0.4.6
 
-## Назначение
+Это инженерный кандидат Windows x64 на C++20 / Qt 6.12.1. Он не заменяет Python/PySide6 0.4.5 до завершения функциональной и визуальной parity.
 
-Эта папка содержит новое нативное ядро и приложение на C++20. Ветка создана от проверенного исходного состояния 0.4.5 и не заменяет существующую Python/Qt-сборку до прохождения проверки функциональной эквивалентности.
+## Проверенная конфигурация
 
-## Текущий вертикальный срез
+- Windows Server 2022 CI / MSVC 2022 x64.
+- Qt 6.12.1.
+- vcpkg baseline dc0f219e397cea305777b0f86782fbcdb7ac8850.
+- Triplet x64-windows-static-md.
+- SQLite 3.55.0 / Tesseract 5.5.5 / Leptonica 1.87.0 / GIFLIB 6.1.3.
+- C++20, CMake, QtTest и CTest.
 
-- Qt 6 Widgets: окно приложения, список изображений и область предварительного просмотра.
-- C++20: сканирование папок, проверка формата, декодирование уменьшенного preview.
-- Каталог: QListView/QAbstractListModel с ленивой keyset-пагинацией SQLite; список не загружает весь каталог при старте.
-- Предварительный просмотр: декодирование вне GUI-потока, защита от показа устаревшего результата при быстром переключении файлов.
-- Миниатюры: сетка QListView с асинхронной генерацией в двух фоновых потоках, ограничением очереди 64 заданиями и общим LRU-кешем 128 MiB.
-- Кеш preview: LRU в оперативной памяти с жёстким лимитом 128 MiB; ключ учитывает нормализованный путь, размер и время изменения файла; кеш не создаёт файлы на диске.
-- Реестр форматов: список форматов, реально доступных через Qt image plugins; в CI проверяются PNG, JPEG, TIFF и WebP.
-- Развёртывание форматов: Qt Image Formats addon устанавливается отдельно, а imageformats plugins включаются в portable-папку.
-- SQLite: отдельное соединение на поток, транзакционная миграция схемы, резервная копия перед изменением БД; пакетная индексация по 256 записей в одной транзакции.
-- Файловые операции: проверяемое копирование по размеру и SHA-256, атомарное создание новых файлов, запрет перезаписи существующего назначения.
-- Журнал сеанса: действия приложения с ISO-временными отметками в ограниченном буфере RAM; журнал можно открыть и очистить, на диск он не записывается.
-- Тесты: сканирование вложенных папок, декодирование, PNG/JPEG/TIFF/WebP, повреждённые изображения, миграция и целостность backup, batch rollback, конкурентная атомарная запись, асинхронная миниатюра, LRU-кеш, инвалидация cache key и журнал сеанса.
-- CI-отчёт: BUILD_MANIFEST.json и acceptance_latest.json с compiler provenance, количеством тестов и SHA-256; QtTest/CTest логи сохраняются отдельным диагностическим артефактом.
-- CI: Windows Server 2022 / Visual Studio 2022, CMake, Qt 6.8.3, закреплённый vcpkg baseline.
+Не использовать старые инструкции, в которых указана Qt 6.8.3: они относятся к предыдущему поколению конфигурации.
 
-Это рабочий начальный слой, а не заявление о полном переносе всех функций 0.4.5. OCR UI/engine, расширенное редактирование, сравнение, дубликаты, альбомы, умный поиск, видео, RAW, AI, voice, плагины и прочие возможности будут переноситься отдельными проверяемыми пакетами.
+## Архитектура и сборка
 
-## Сборка Windows x64
+См. корневые документы ARCHITECTURE.md и BUILD.md. Кратко:
 
-Требуется Visual Studio 2022 с компонентом Desktop development with C++, CMake, Qt 6.8.3 MSVC 2022 x64 и vcpkg на baseline, указанном в vcpkg.json.
+- UI: Qt Widgets, MainWindow, AssetListModel, PreviewCanvas.
+- Core: SQLite catalog, scanner, decoder, metadata, OCR, SafeFileOps, preview cache, GIF, similarity и edit projects.
+- Данные: AppLocalDataLocation, база iep.sqlite3; тесты используют отдельный IEP_DATA_DIR.
+- Сканирование, OCR и preview не должны блокировать GUI thread.
 
-Из корня репозитория:
+## Проверенный CI baseline #259
 
-1. Установить Qt 6.8.3 для MSVC 2022 x64.
-2. Клонировать vcpkg и переключить его на baseline commit dc0f219e397cea305777b0f86782fbcdb7ac8850.
-3. Выполнить bootstrap-vcpkg.bat.
-4. Установить sqlite3 triplet x64-windows-static-md.
-5. Сконфигурировать CMake из каталога native и указать vcpkg toolchain и Qt prefix.
-6. Собрать конфигурацию Release.
-7. Перед запуском тестового EXE добавить `$env:QT_ROOT_DIR\bin` в PATH, затем выполнить CTest.
+На commit 2c684cb6d1669c71db7710b93c2166d5c3b01f0a:
 
-Команды PowerShell (каждый параметр можно передать отдельным аргументом):
+- Native 50/50, UI 9/9, CTest 3/3.
+- SafeFileOps P0-03: 10/10.
+- EXE/OCR smoke, shutdown, close-during-indexing: PASS.
+- 100k catalog: insert 4,508 ms, page query 81 ms.
+- Startup: median 129.05 ms, observed P95 235.81 ms.
+- UI: 92.4922% exact pixels, MAE 5.98486, SSIM 0.962206.
 
-    cmake -S native -B build/native -G "Visual Studio 17 2022" -A x64 -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" -DIEP_BUILD_TESTS=ON
-    cmake --build build/native --config Release --parallel
-    $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
-    ctest --test-dir build/native -C Release --output-on-failure --verbose
+Результат: UI_COMPARISON_ONLY, не production release.
 
-## Данные и совместимость
+## Package provenance
 
-- Каталог данных остаётся %LOCALAPPDATA%\ImageExplorerProfessional.
-- Имя БД остаётся iep.sqlite3.
-- QSettings сохраняет organization IEP и application ImageExplorerProfessional.
-- Перед миграцией БД создаётся timestamped backup .bak.
-- Миграция добавляет недостающие таблицы/столбцы и не удаляет строки или существующие OCR-таблицы.
-- Оригинальные изображения не изменяются при индексировании и preview.
-- Preview cache является временным и очищается при завершении процесса.
+Финальный candidate package должен содержать:
 
-## Smoke test
+- NATIVE_BUILD_MANIFEST.json
+- BUILD_MANIFEST.json
+- acceptance_latest.json
+- RELEASE_GATE.json
+- source-provenance/SOURCE_MANIFEST.json
+- source-provenance/SHA256SUMS.txt
+- vcpkg-license-inventory.json
+- SHA256SUMS.txt
 
-EXE принимает аргумент --smoke-test. При заданных переменных IEP_DATA_DIR, IEP_SMOKE_MARKER и IEP_SMOKE_ERROR программа инициализирует БД, создаёт окно Qt, завершает работу и записывает маркер:
+Release Gate обязан оставаться заблокированным, пока не подтверждены Windows 10/11 manual acceptance, UI parity, лицензии всех runtime компонентов и явное approval.
 
-    ok|0.4.6|cpp20-native-qt|no-http-server
+## Ограничения
 
-## Политика релиза
-
-Не публиковать C++-сборку как MASTER, пока не пройдены legacy regression tests 0.4.5, нативные тесты, проверка реального EXE, контрольная сумма, проверка установки/portable-папки и сравнение функциональности по матрице.
-
-## Ограничение использования кандидата
-
-Нативная ветка 0.4.6 пока является инженерным кандидатом, а не заменой 0.4.5. До завершения миграции и проверки на копии реальной базы не используйте её как основное приложение с единственной копией пользовательских данных. CI smoke test всегда работает с отдельным временным каталогом. Перед тестированием на реальных данных сначала сделайте независимую копию папки данных.
+Не считать перенесёнными функции, для которых нет подтверждённых сценариев и тестов. Не тестировать единственную копию пользовательской БД. Не выполнять destructive file operations без подтверждения пользователя. Не публиковать tag/release/MASTER из candidate branch.
