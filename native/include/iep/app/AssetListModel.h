@@ -8,6 +8,7 @@
 #include <QString>
 #include <QThreadPool>
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -53,6 +54,7 @@ private:
     mutable QSet<QString> pendingThumbnailKeys_;
     mutable QSet<QString> failedThumbnailKeys_;
     bool stopping_{false};
+    std::shared_ptr<std::atomic_bool> thumbnailCancel_{std::make_shared<std::atomic_bool>(false)};
     QThreadPool thumbnailPool_;
 };
 

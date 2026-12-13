@@ -31,6 +31,7 @@
 #include <QMenuBar>
 #include <QSlider>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSplitter>
 #include <QImageReader>
 #include <QWindow>
@@ -578,7 +579,7 @@ private slots:
         QVERIFY(seed.open());
         for (int i=0; i<4; ++i) {
             const QString file = temporary.filePath(QStringLiteral("image-%1.png").arg(i));
-            QImage image(64, 48, QImage::Format_RGB32);
+            QImage image(1000, 900, QImage::Format_RGB32);
             image.fill(QColor(20+i*40, 70, 110));
             QVERIFY(image.save(file));
             iep::core::AssetRecord asset;
@@ -587,7 +588,7 @@ private slots:
             asset.rootUtf8 = temporary.path().toUtf8().toStdString();
             asset.extension = ".png";
             asset.size = QFileInfo(file).size();
-            asset.width = 64; asset.height = 48;
+            asset.width = 1000; asset.height = 900;
             QVERIFY(seed.upsertAsset(asset));
         }
         seed.close();
@@ -610,10 +611,24 @@ private slots:
                 if (!dialog || dialog->objectName()!=QStringLiteral("IEPMultiCompareDialog")) return;
                 auto* zoom = dialog->findChild<QSlider*>(QStringLiteral("IEPMultiCompareZoom"));
                 seen = true; all = zoom != nullptr;
-                if (zoom) zoom->setValue(100);
+                if (zoom) zoom->setValue(200);
                 for (int i=0; i<count; ++i) {
                     auto* label = dialog->findChild<QLabel*>(QStringLiteral("IEPMultiCompareImage%1").arg(i));
                     all = all && label && !label->pixmap().isNull();
+                }
+                auto* sync = dialog->findChild<QCheckBox*>(QStringLiteral("IEPMultiCompareSync"));
+                auto* first = dialog->findChild<QScrollArea*>(QStringLiteral("IEPMultiCompareScroll0"));
+                auto* second = dialog->findChild<QScrollArea*>(QStringLiteral("IEPMultiCompareScroll1"));
+                all = all && sync && first && second;
+                if (sync && first && second) {
+                    auto* a = first->horizontalScrollBar();
+                    auto* b = second->horizontalScrollBar();
+                    all = all && a->maximum() > 0 && b->maximum() > 0;
+                    a->setValue(a->maximum());
+                    all = all && b->value() == b->maximum();
+                    sync->setChecked(false);
+                    a->setValue(0);
+                    all = all && b->value() == b->maximum();
                 }
                 dialog->accept();
             });

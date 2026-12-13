@@ -18,6 +18,8 @@
 #include <QDialogButtonBox>
 #include <QProgressDialog>
 #include <QScrollArea>
+#include <QScrollBar>
+#include <QSignalBlocker>
 #include <QSlider>
 #include <QPainter>
 #include <QColor>
@@ -1377,6 +1379,31 @@ void MainWindow::applySimilaritySearchResult(const SimilarityTaskResult& result)
     statusBar()->showMessage(summary, 8000);
 }
 
+namespace {
+// Proportional scroll synchronization also works when panes differ in size.
+// Blocking peer signals avoids recursive rounding and feedback loops.
+void linkCompareScrollbars(const std::vector<QScrollArea*>& panes, QCheckBox* enabled, QObject* context) {
+    for (auto* source : panes) {
+        for (const bool horizontal : {true, false}) {
+            auto* bar = horizontal ? source->horizontalScrollBar() : source->verticalScrollBar();
+            QObject::connect(bar, &QScrollBar::valueChanged, context,
+                [panes, source, bar, horizontal, enabled](int value) {
+                    if (!enabled->isChecked() || bar->maximum() <= bar->minimum()) return;
+                    const double fraction = static_cast<double>(value - bar->minimum()) /
+                        (bar->maximum() - bar->minimum());
+                    for (auto* peer : panes) {
+                        if (peer == source) continue;
+                        auto* target = horizontal ? peer->horizontalScrollBar() : peer->verticalScrollBar();
+                        const QSignalBlocker blocker(target);
+                        target->setValue(target->minimum() + static_cast<int>(std::lround(
+                            fraction * (target->maximum() - target->minimum()))));
+                    }
+                });
+        }
+    }
+}
+} // namespace
+
 void MainWindow::compareSelectedImages() {
     if (!assetList_ || !assetList_->selectionModel()) return;
     QModelIndexList selected = assetList_->selectionModel()->selectedRows();
@@ -1412,8 +1439,13 @@ void MainWindow::compareSelectedImages() {
         zoom->setValue(50);
         layout->addWidget(new QLabel(tr("Общий масштаб (%)"), &dialog));
         layout->addWidget(zoom);
+        auto* sync = new QCheckBox(tr("Синхронная прокрутка"), &dialog);
+        sync->setObjectName(QStringLiteral("IEPMultiCompareSync"));
+        sync->setChecked(true);
+        layout->addWidget(sync);
         auto* grid = new QGridLayout();
         std::vector<QLabel*> labels;
+        std::vector<QScrollArea*> scrolls;
         for (int i = 0; i < static_cast<int>(images.size()); ++i) {
             auto* panel = new QWidget(&dialog);
             auto* column = new QVBoxLayout(panel);
@@ -1421,7 +1453,10 @@ void MainWindow::compareSelectedImages() {
             name->setTextFormat(Qt::PlainText);
             column->addWidget(name);
             auto* scroll = new QScrollArea(panel);
+            scroll->setObjectName(QStringLiteral("IEPMultiCompareScroll%1").arg(i));
+            scroll->setWidgetResizable(false);
             scroll->setAlignment(Qt::AlignCenter);
+            scrolls.push_back(scroll);
             auto* label = new QLabel();
             label->setObjectName(QStringLiteral("IEPMultiCompareImage%1").arg(i));
             scroll->setWidget(label);
@@ -1430,6 +1465,7 @@ void MainWindow::compareSelectedImages() {
             labels.push_back(label);
         }
         layout->addLayout(grid, 1);
+        linkCompareScrollbars(scrolls, sync, &dialog);
         const auto render = [&]() {
             for (std::size_t i = 0; i < images.size(); ++i) {
                 const QSize size(std::max(1, images[i].width()*zoom->value()/100),
@@ -1537,6 +1573,10 @@ void MainWindow::compareSelectedImages() {
     opacitySlider->setMaximumWidth(180);
     controls->addWidget(opacityLabel);
     controls->addWidget(opacitySlider);
+    auto* sync = new QCheckBox(tr("Синхронная прокрутка"), &dialog);
+    sync->setObjectName(QStringLiteral("IEPCompareSync"));
+    sync->setChecked(true);
+    controls->addWidget(sync);
     controls->addStretch(1);
     root->addLayout(controls);
 
@@ -1567,6 +1607,7 @@ void MainWindow::compareSelectedImages() {
     panes->addWidget(rightScroll, 1);
     panes->addWidget(combinedScroll, 1);
     root->addLayout(panes, 1);
+    linkCompareScrollbars({leftScroll, rightScroll}, sync, &dialog);
 
     const auto render = [=]() {
         const int mode = modeCombo->currentData().toInt();
@@ -1574,13 +1615,16 @@ void MainWindow::compareSelectedImages() {
         const auto setScaledPixmap = [zoom](QLabel* label, const QImage& image) {
             const QSize target(std::max(1, image.width() * zoom / 100),
                                std::max(1, image.height() * zoom / 100));
-            label->setPixmap(QPixmap::fromImage(image).scaled(
-                target, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            const auto pixmap = QPixmap::fromImage(image).scaled(
+                target, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            label->setPixmap(pixmap);
+            label->resize(pixmap.size());
         };
         leftScroll->setVisible(mode == 0);
         rightScroll->setVisible(mode == 0);
         combinedScroll->setVisible(mode != 0);
         opacitySlider->setEnabled(mode == 1);
+        sync->setEnabled(mode == 0);
         if (mode == 0) {
             setScaledPixmap(leftImageLabel, normalizedA);
             setScaledPixmap(rightImageLabel, normalizedB);

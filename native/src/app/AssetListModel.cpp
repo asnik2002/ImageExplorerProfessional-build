@@ -49,7 +49,9 @@ AssetListModel::~AssetListModel() {
 
 void AssetListModel::stopThumbnails() {
     stopping_ = true;
-    thumbnailPool_.clear();
+    thumbnailCancel_->store(true, std::memory_order_relaxed);
+    // Let queued tasks finish with a cancellation result; clearing the pool
+    // may strand futures before their finished handlers run.
 }
 
 int AssetListModel::rowCount(const QModelIndex& parent) const {
@@ -120,12 +122,17 @@ void AssetListModel::requestThumbnail(const std::filesystem::path& path,
     });
 
     const auto cache = thumbnailCache_;
-    watcher->setFuture(QtConcurrent::run(&thumbnailPool_, [path, cacheKey, assetId, cache]() {
+    const auto cancel = thumbnailCancel_;
+    watcher->setFuture(QtConcurrent::run(&thumbnailPool_, [path, cacheKey, assetId, cache, cancel]() {
         ThumbnailTaskResult result;
         result.cacheKey = cacheKey;
         result.assetId = assetId;
-        const auto decoded = iep::core::ImageDecoder::decodePreview(path, QSize(160, 120));
-        result.ok = decoded.ok();
+        if (cancel->load(std::memory_order_relaxed)) return result;
+        const auto key = iep::core::ImageDecoder::cacheKey(path);
+        if (key.empty() || "thumb:160x120:" + key != cacheKey.toStdString()) return result;
+        const auto decoded = iep::core::ImageDecoder::decodeIsolatedPreview(path, QSize(160, 120), 0, cancel.get());
+        result.ok = decoded.ok() && !cancel->load(std::memory_order_relaxed) &&
+            key == iep::core::ImageDecoder::cacheKey(path);
         if (result.ok) cache->put(cacheKey.toStdString(), decoded.image);
         return result;
     }));
