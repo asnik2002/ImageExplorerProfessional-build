@@ -827,7 +827,7 @@ jobs:
           }
           $safeOpsGateReport | ConvertTo-Json -Depth 5 | Set-Content 'dist/native/SAFEFILEOPS_P0_03_GATE.json' -Encoding utf8
 
-          $payloadFiles = @(          python native/tools/source_manifest.py --root . --output-dir 'dist/native/source-provenance' --source-commit $env:GITHUB_SHA --source-branch $env:GITHUB_REF_NAME
+          python native/tools/source_manifest.py --root . --output-dir 'dist/native/source-provenance' --source-commit $env:GITHUB_SHA --source-branch $env:GITHUB_REF_NAME
           if ($LASTEXITCODE -ne 0) { throw 'Source manifest generation or historical archive verification failed.' }
           python native/tools/release_gate.py --automated-ci-status PASS --source-manifest 'dist/native/source-provenance/SOURCE_MANIFEST.json' --ui-metrics 'dist/native/UI_COMPARISON_METRICS.json' --license-audit 'native/license-audit.json' --license-inventory 'dist/native/vcpkg-license-inventory.json' --manual-evidence 'native/RELEASE_EVIDENCE_TEMPLATE.json' --package-root 'dist/native' --source-commit $env:GITHUB_SHA --source-branch $env:GITHUB_REF_NAME --output 'dist/native/RELEASE_GATE.json'
           if ($LASTEXITCODE -ne 0) { throw 'Candidate Release Gate could not validate automated evidence/source provenance.' }
@@ -872,7 +872,7 @@ jobs:
           }
           $nativeManifest | ConvertTo-Json -Depth 10 | Set-Content $nativeManifestPath -Encoding utf8
 
-
+          $payloadFiles = @(
             Get-ChildItem -Path $stage -File -Recurse -Force |
               Where-Object { $_.Name -notin @('BUILD_MANIFEST.json', 'acceptance_latest.json', 'SHA256SUMS.txt') } |
               Sort-Object FullName |
