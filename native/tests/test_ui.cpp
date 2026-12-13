@@ -751,6 +751,9 @@ private slots:
     }
 
     void mouseResizesWorkspaceBoundaries() {
+        QSettings cleanSettings;
+        cleanSettings.clear();
+        cleanSettings.sync();
         QTemporaryDir tmp;
         iep::app::MainWindow window(std::filesystem::path(tmp.filePath(QStringLiteral("drag.db")).toStdWString()));
         window.resize(1850, 1250);
@@ -786,8 +789,9 @@ private slots:
                 << "second min/max" << main->widget(1)->minimumWidth() << main->widget(1)->maximumWidth()
                 << "first policy" << main->widget(0)->sizePolicy().horizontalPolicy();
         main->setSizes({before + 70, std::max(1, mainSizesBefore.at(1) - 70)});
+        qInfo() << "Main splitter programmatic resize immediate" << mainSizesBefore << main->sizes();
         QTest::qWait(40);
-        qInfo() << "Main splitter programmatic resize" << mainSizesBefore << main->sizes();
+        qInfo() << "Main splitter programmatic resize after events" << mainSizesBefore << main->sizes();
         main->setSizes(mainSizesBefore);
         QTest::qWait(30);
         drag(main->handle(1)->mapTo(&window, main->handle(1)->rect().center()), QPoint(70,0));
