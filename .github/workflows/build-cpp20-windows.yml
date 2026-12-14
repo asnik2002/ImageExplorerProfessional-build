@@ -85,12 +85,11 @@ jobs:
       - name: Cache vcpkg binary packages
         uses: actions/cache@v4
         with:
-          path: |
-            ${{ runner.temp }}/vcpkg-binary-cache
-            ${{ runner.temp }}/vcpkg-downloads
-          key: vcpkg-win2022-x64-dc0f219e-${{ hashFiles('native/vcpkg.json') }}
+          # Keep compiled packages; source downloads remain runner-local.
+          path: ${{ runner.temp }}/vcpkg-binary-cache
+          key: vcpkg-bin-v2-win2022-x64-dc0f219e-${{ hashFiles('native/vcpkg.json') }}
           restore-keys: |
-            vcpkg-win2022-x64-dc0f219e-
+            vcpkg-bin-v2-win2022-x64-dc0f219e-
 
       - name: Checkout pinned vcpkg baseline
         uses: actions/checkout@v4
@@ -581,15 +580,6 @@ jobs:
           }
           $manifest | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $stage 'NATIVE_BUILD_MANIFEST.json') -Encoding utf8
           Write-Host "Native EXE size: $($exe.bytes) bytes; SHA-256: $($exe.sha256); package files: $($files.Count)"
-
-      - name: Upload native C++20 candidate package
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: IEP-0.4.6-cpp20-native-candidate
-          path: dist/native/**
-          if-no-files-found: error
-          retention-days: 14
 
       - name: Upload native benchmark diagnostics
         if: always()
@@ -1108,9 +1098,29 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ImageExplorerProfessional-0.4.6-UI-COMPARISON-Windows-x64
+          # One full payload, with small gate evidence available without unpacking it.
           path: |
-            dist/native/**
             IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64.zip
             IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64_SHA256.txt
+            dist/native/RELEASE_GATE.json
+            dist/native/BUILD_MANIFEST.json
+            dist/native/acceptance_latest.json
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 3
+          compression-level: 0
+
+      - name: Preserve candidate failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: IEP-0.4.6-candidate-failure-evidence
+          path: |
+            dist/native/NATIVE_BUILD_MANIFEST.json
+            dist/native/RELEASE_GATE.json
+            dist/native/BUILD_MANIFEST.json
+            dist/native/acceptance_latest.json
+            dist/native/ImageExplorerProfessional.exe.sha256.txt
+            dist/native/UI_COMPARISON_METRICS.json
+            dist/native/UI_COMPARISON_DIFF.png
+          if-no-files-found: ignore
+          retention-days: 14
