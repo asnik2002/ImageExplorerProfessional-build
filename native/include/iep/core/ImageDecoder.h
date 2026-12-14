@@ -1,5 +1,6 @@
 #pragma once
 #include <filesystem>
+#include <atomic>
 #include <string>
 #include <QImage>
 #include <QSize>
@@ -37,6 +38,10 @@ public:
         const std::filesystem::path& path,
         const QSize& maximumSize = QSize(2048, 2048), int page = 0
     );
+    // Windows production preview: launch a bounded worker in a parent-owned Job Object.
+    [[nodiscard]] static PreviewResult decodeIsolatedPreview(
+        const std::filesystem::path& path, const QSize& maximumSize, int page,
+        const std::atomic_bool* cancel = nullptr, bool useWic = false);
     [[nodiscard]] static QString toQString(const std::filesystem::path& path);
     [[nodiscard]] static QStringList supportedFormats();
     [[nodiscard]] static QList<CodecCapability> codecCapabilities(bool testSample);

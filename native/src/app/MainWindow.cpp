@@ -1,5 +1,6 @@
 #include "iep/app/MainWindow.h"
 #include "iep/core/SafeFileOps.h"
+#include "iep/core/QuarantineReserve.h"
 #include "iep/core/ImageMetadataReader.h"
 #include "iep/core/ImageSimilarity.h"
 
@@ -17,6 +18,8 @@
 #include <QDialogButtonBox>
 #include <QProgressDialog>
 #include <QScrollArea>
+#include <QScrollBar>
+#include <QScopedValueRollback>
 #include <QSlider>
 #include <QPainter>
 #include <QColor>
@@ -38,6 +41,10 @@
 #include <QAction>
 #include <QDockWidget>
 #include <QFileInfo>
+#include <QFile>
+#include <QProcess>
+#include <QTemporaryDir>
+#include <QDataStream>
 #include <QFileSystemModel>
 #include <QCheckBox>
 #include <QDir>
@@ -56,6 +63,9 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
+#include <map>
+#include <random>
+#include <QGridLayout>
 #include <cmath>
 #include <limits>
 #include <chrono>
@@ -141,6 +151,11 @@ MainWindow::MainWindow(std::filesystem::path databasePath, QWidget* parent,
         applyOcrResult(ocrWatcher_.result());
     });
 
+    batchOcrTimer_ = new QTimer(this);
+    batchOcrTimer_->setInterval(200);
+    connect(batchOcrTimer_, &QTimer::timeout, this, [this]() {
+        if (batchOcrProgress_ && progressBar_) progressBar_->setValue(batchOcrProgress_->load());
+    });
     similarityProgressTimer_ = new QTimer(this);
     similarityProgressTimer_->setInterval(100);
     connect(similarityProgressTimer_, &QTimer::timeout, this, [this]() {
@@ -182,6 +197,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         closing_ = true;
         requestWorkerStop();
         if (searchTimer_) searchTimer_->stop();
+        if (batchOcrTimer_) batchOcrTimer_->stop();
         if (similarityProgressTimer_) similarityProgressTimer_->stop();
         if (similarityProgressDialog_) similarityProgressDialog_->hide();
         centralWidget()->setEnabled(false);
@@ -225,7 +241,7 @@ void MainWindow::chooseFolderAndScan() {
 }
 
 void MainWindow::scanFolder(const QString& folder) {
-    if (closing_ || scanWatcher_.isRunning() || similarityWatcher_.isRunning()) return;
+    if (closing_ || scanWatcher_.isRunning() || similarityWatcher_.isRunning() || ocrWatcher_.isRunning()) return;
     addLibraryRoot(folder);
     const std::filesystem::path root(folder.toStdWString());
     const auto databasePath = databasePath_;
@@ -273,6 +289,8 @@ void MainWindow::scanFolder(const QString& folder) {
         iep::core::FileScanner scanner;
         summary = scanner.scan(root, [&](const std::filesystem::path& path) {
             if (batchWriteFailed) return false;
+            const auto sourceKey = iep::core::ImageDecoder::cacheKey(path);
+            if (sourceKey.empty()) return false;
             const auto info = iep::core::ImageDecoder::probe(path);
             if (!info.ok) return false;
 
@@ -287,8 +305,10 @@ void MainWindow::scanFolder(const QString& folder) {
             const auto size = std::filesystem::file_size(path, error);
             if (error) return false;
             asset.size = static_cast<std::int64_t>(size);
-            asset.mtimeNs = modifiedNs(path);
+            if (size > static_cast<std::uintmax_t>(std::numeric_limits<std::int64_t>::max()) ||
+                !readModifiedNs(path, asset.mtimeNs)) return false;
             asset.metadataJson = iep::core::ImageMetadataReader::readJson(path);
+            if (sourceKey != iep::core::ImageDecoder::cacheKey(path)) return false;
             asset.width = info.width;
             asset.height = info.height;
             pendingAssets.push_back(std::move(asset));
@@ -349,80 +369,127 @@ void MainWindow::openExternalImage(const QString& file, iep::core::PreviewAdjust
 }
 
 void MainWindow::toggleSlideshow() {
-    if (!slideshowTimer_) return;
+    if (!slideshowTimer_ || closing_) return;
     if (slideshowTimer_->isActive()) {
-        stopSlideshow();
+        slideshowTimer_->stop();
+        if (slideshowButton_) {
+            slideshowButton_->setText(QStringLiteral("▶"));
+            slideshowButton_->setToolTip(tr("Продолжить автопросмотр."));
+        }
         statusBar()->showMessage(tr("Автопросмотр приостановлен."), 5000);
-        if (journal_) journal_->log(QStringLiteral("slideshow.paused"));
         return;
     }
-    if (!assetList_ || !assetList_->model()) {
-        statusBar()->showMessage(tr("Сначала откройте библиотеку изображений."), 6000);
-        return;
+    if (!assetList_ || !assetList_->model() || !database_) return;
+    if (slideshowIds_.empty()) {
+        const QString scope = settings_.value(QStringLiteral("slideshow_scope"), QStringLiteral("current")).toString();
+        constexpr int maxItems = 100000;
+        if (scope == QStringLiteral("selected")) {
+            const auto selected = assetList_->selectionModel()->selectedRows();
+            for (const auto& index : selected)
+                slideshowIds_.push_back(index.data(Qt::UserRole + 1).toLongLong());
+            std::sort(slideshowIds_.begin(), slideshowIds_.end());
+            slideshowIds_.erase(std::unique(slideshowIds_.begin(), slideshowIds_.end()), slideshowIds_.end());
+        } else {
+            slideshowIds_ = database_->slideshowIds(
+                scope == QStringLiteral("current") ? currentRoot_.toUtf8().toStdString() : std::string{}, maxItems + 1);
+            if (!database_->lastError().empty()) {
+                stopSlideshow();
+                statusBar()->showMessage(tr("Ошибка чтения каталога для автопросмотра."), 6000);
+                return;
+            }
+        }
+        if (slideshowIds_.empty() || slideshowIds_.size() > maxItems) {
+            stopSlideshow();
+            statusBar()->showMessage(tr("Автопросмотр: пустая область или более 100 000 изображений."), 6000);
+            return;
+        }
+        const bool random = settings_.value(QStringLiteral("slideshow_random"), false).toBool();
+        if (random) {
+            std::mt19937 generator(std::random_device{}());
+            std::shuffle(slideshowIds_.begin(), slideshowIds_.end(), generator);
+        }
+        const auto current = std::find(slideshowIds_.begin(), slideshowIds_.end(), currentAssetId_);
+        slideshowPosition_ = (!random && current != slideshowIds_.end())
+            ? static_cast<int>(current - slideshowIds_.begin()) : -1;
     }
-
-    QAbstractItemModel* model = assetList_->model();
-    if (model->rowCount() == 0 && model->canFetchMore(QModelIndex()))
-        model->fetchMore(QModelIndex());
-    if (model->rowCount() == 0) {
-        statusBar()->showMessage(tr("В текущем списке нет изображений для автопросмотра."), 6000);
-        return;
-    }
-    if (!assetList_->currentIndex().isValid())
-        assetList_->setCurrentIndex(model->index(0, 0));
-
     slideshowTimer_->start();
     if (slideshowButton_) {
         slideshowButton_->setText(QStringLiteral("Ⅱ"));
         slideshowButton_->setToolTip(tr("Пауза автопросмотра."));
     }
-    statusBar()->showMessage(
-        tr("Автопросмотр запущен. Интервал: %1 с.")
-            .arg(static_cast<double>(slideshowTimer_->interval()) / 1000.0, 0, 'f', 1), 5000);
-    if (journal_) journal_->log(QStringLiteral("slideshow.started"),
-        QStringLiteral("interval_ms=%1").arg(slideshowTimer_->interval()));
+    if (slideshowPosition_ < 0) advanceSlideshow();
 }
 
 void MainWindow::stopSlideshow() {
     if (slideshowTimer_) slideshowTimer_->stop();
+    slideshowIds_.clear();
+    slideshowPosition_ = -1;
     if (slideshowButton_) {
         slideshowButton_->setText(QStringLiteral("▶"));
         slideshowButton_->setToolTip(tr("Автопросмотр: запуск / пауза."));
     }
 }
 
+bool MainWindow::showSlideshowAsset(std::int64_t id) {
+    const auto asset = database_->assetById(id);
+    if (!asset) return false;
+    const auto path = pathFromUtf8(asset->pathUtf8);
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(path, error) || error) return false;
+    auto* model = assetList_->model();
+    // The thumbnail model is ordered by ID. Do not fetch thousands of
+    // thumbnails merely to show an image outside the loaded page.
+    int low = 0, high = model->rowCount();
+    while (low < high) {
+        const int mid = low + (high - low) / 2;
+        if (model->index(mid, 0).data(Qt::UserRole + 1).toLongLong() < id) low = mid + 1;
+        else high = mid;
+    }
+    if (low < model->rowCount()) {
+        const auto index = model->index(low, 0);
+        if (index.data(Qt::UserRole + 1).toLongLong() == id) {
+            const bool same = assetList_->currentIndex() == index;
+            assetList_->selectionModel()->setCurrentIndex(index,
+                QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+            if (same) showSelectedPreview();
+            return true;
+        }
+    }
+    assetList_->selectionModel()->clear();
+    currentAssetPath_ = path;
+    currentAssetId_ = id;
+    currentAssetMtimeNs_ = asset->mtimeNs;
+    showImage(path);
+    if (ocrButton_) ocrButton_->setEnabled(!ocrWatcher_.isRunning());
+    if (albumCopyButton_) albumCopyButton_->setEnabled(true);
+    if (albumMoveButton_) albumMoveButton_->setEnabled(true);
+    if (albumAssignCategoryButton_) albumAssignCategoryButton_->setEnabled(true);
+    refreshCurrentAnnotationControls();
+    updatePropertiesPanel();
+    return true;
+}
+
 void MainWindow::advanceSlideshow() {
     if (!slideshowTimer_ || !slideshowTimer_->isActive()) return;
-    if (!assetList_ || !assetList_->model()) {
-        stopSlideshow();
-        return;
+    const int count = static_cast<int>(slideshowIds_.size());
+    const bool loop = settings_.value(QStringLiteral("slideshow_loop"), true).toBool();
+    // Bound work per timer tick even if many catalogue paths are missing.
+    for (int checked = 0; checked < std::min(count, 32); ++checked) {
+        if (++slideshowPosition_ >= count) {
+            if (!loop) break;
+            slideshowPosition_ = 0;
+        }
+        if (showSlideshowAsset(slideshowIds_[static_cast<std::size_t>(slideshowPosition_)])) {
+            statusBar()->showMessage(tr("Автопросмотр %1 / %2").arg(slideshowPosition_ + 1).arg(count), 5000);
+            return;
+        }
     }
-
-    QAbstractItemModel* model = assetList_->model();
-    int count = model->rowCount();
-    if (count == 0 && model->canFetchMore(QModelIndex())) {
-        model->fetchMore(QModelIndex());
-        count = model->rowCount();
-    }
-    if (count == 0) {
-        stopSlideshow();
-        statusBar()->showMessage(tr("Автопросмотр остановлен: список изображений пуст."), 6000);
-        return;
-    }
-
-    const int currentRow = assetList_->currentIndex().row();
-    int nextRow = currentRow < 0 ? 0 : currentRow + 1;
-    if (nextRow >= count && model->canFetchMore(QModelIndex())) {
-        model->fetchMore(QModelIndex());
-        count = model->rowCount();
-    }
-    if (nextRow >= count) nextRow = 0;
-    const QModelIndex nextIndex = model->index(nextRow, 0);
-    if (nextIndex.isValid()) assetList_->setCurrentIndex(nextIndex);
+    stopSlideshow();
+    statusBar()->showMessage(tr("Автопросмотр завершён или файлы недоступны."), 5000);
 }
 
 void MainWindow::recognizeSelected() {
-    if (ocrWatcher_.isRunning()) return;
+    if (closing_ || ocrWatcher_.isRunning() || scanWatcher_.isRunning() || similarityWatcher_.isRunning()) return;
     const std::int64_t assetId = currentAssetId_;
     std::int64_t indexedMtime = currentAssetMtimeNs_;
     const auto path = currentAssetPath_;
@@ -548,6 +615,353 @@ void MainWindow::recognizeSelected() {
     }));
 }
 
+void MainWindow::recognizeBatch() {
+    if (closing_ || ocrWatcher_.isRunning() || scanWatcher_.isRunning() ||
+        similarityWatcher_.isRunning() || !assetList_ || !assetList_->selectionModel()) return;
+    std::vector<iep::core::AssetRecord> sources;
+    for (const auto& index : assetList_->selectionModel()->selectedIndexes()) {
+        const auto id = index.data(Qt::UserRole + 1).toLongLong();
+        const auto asset = database_->assetById(id);
+        if (asset && asset->status == "ok" &&
+            std::none_of(sources.begin(), sources.end(), [id](const auto& a){ return a.id == id; }))
+            sources.push_back(*asset);
+        if (sources.size() > 500) {
+            statusBar()->showMessage(tr("Выберите не более 500 изображений для одного задания OCR."), 9000);
+            return;
+        }
+    }
+    if (sources.empty()) {
+        statusBar()->showMessage(tr("Выберите изображения в каталоге."), 8000); return;
+    }
+    const auto engine = ocrEngine_;
+    const auto dbPath = databasePath_;
+    const auto tessdata = pathFromQString(QCoreApplication::applicationDirPath()) / "tessdata";
+    ocrCancel_ = std::make_shared<std::atomic_bool>(false);
+    batchOcrProgress_ = std::make_shared<std::atomic_int>(0);
+    if (ocrButton_) ocrButton_->setEnabled(false);
+    if (scanButton_) scanButton_->setEnabled(false);
+    if (ocrCancelButton_) {
+        ocrCancelButton_->setEnabled(true);
+        ocrCancelButton_->setText(tr("Отменить OCR"));
+        ocrCancelButton_->show();
+    }
+    if (progressBar_) {
+        progressBar_->setRange(0, static_cast<int>(sources.size()));
+        progressBar_->setValue(0);
+        progressBar_->show();
+    }
+    batchOcrTimer_->start();
+    statusBar()->showMessage(tr("Пакетное OCR: все страницы TIFF (до 200 на файл), первая страница остальных форматов."));
+    ocrWatcher_.setFuture(QtConcurrent::run([sources = std::move(sources), engine, dbPath, tessdata,
+        cancel = ocrCancel_, progress = batchOcrProgress_]() {
+        OcrTaskResult task;
+        task.batchTotal = static_cast<int>(sources.size());
+        iep::core::Database writer(dbPath);
+        if (!writer.open() || (!engine->isReady() && !engine->initialize(tessdata, "eng+rus"))) {
+            task.error = QStringLiteral("Не удалось открыть каталог или инициализировать OCR.");
+            return task;
+        }
+        for (const auto& source : sources) {
+            if (cancel->load()) break;
+            const auto path = pathFromUtf8(source.pathUtf8);
+            std::int64_t mtime = 0;
+            std::error_code ec;
+            const auto size = std::filesystem::file_size(path, ec);
+            const auto key = iep::core::ImageDecoder::cacheKey(path);
+            bool complete = false;
+            if (!ec && source.size >= 0 && size == static_cast<std::uintmax_t>(source.size) &&
+                !key.empty() && readModifiedNs(path, mtime) && mtime == source.mtimeNs) {
+                const int tiffPages = iep::core::ImageDecoder::tiffPageCount(path);
+                const bool indexedTiff = source.format == "tiff" || source.extension == ".tif" ||
+                    source.extension == ".tiff";
+                const int pages = tiffPages > 0 ? tiffPages : (indexedTiff ? 0 : 1);
+                if (pages > 0 && pages <= 200) {
+                    complete = true;
+                    for (int page = 0; page < pages; ++page) {
+                        if (cancel->load() || key != iep::core::ImageDecoder::cacheKey(path)) {
+                            complete = false; break;
+                        }
+                        iep::core::OcrOptions options;
+                        options.cancel = cancel.get();
+                        const auto result = engine->recognizeFile(path, options, page);
+                        if (cancel->load() || !result.ok) { complete=false; break; }
+                        std::vector<iep::core::RecognitionRegionRecord> regions;
+                        regions.reserve(result.regions.size());
+                        for (const auto& word : result.regions) {
+                            if (cancel->load()) break;
+                            iep::core::RecognitionRegionRecord row;
+                            row.ordinal=word.ordinal; row.text=word.text; row.confidence=word.confidence;
+                            row.leftPx=word.left; row.topPx=word.top; row.widthPx=word.width; row.heightPx=word.height;
+                            regions.push_back(std::move(row));
+                        }
+                        const auto current = writer.assetById(source.id);
+                        if (cancel->load() || !current || current->pathUtf8 != source.pathUtf8 ||
+                            current->size != source.size || current->mtimeNs != source.mtimeNs ||
+                            key != iep::core::ImageDecoder::cacheKey(path) ||
+                            !writer.saveRecognition(source.id, source.mtimeNs, "Tesseract 5.5.5",
+                                engine->languages(), R"({"dpi":300,"pageSegMode":3,"maxPixels":12000000})",
+                                result.text, "{\"meanConfidence\":" + std::to_string(result.meanConfidence) + "}", regions, page)) {
+                            complete=false; break;
+                        }
+                        ++task.batchPagesSaved;
+                    }
+                }
+            }
+            if (complete) ++task.batchSaved;
+            else if (!cancel->load()) ++task.batchFailed;
+            else break;
+            progress->fetch_add(1);
+        }
+        task.cancelled = cancel->load();
+        return task;
+    }));
+}
+
+void MainWindow::stageQuarantineReserve() {
+    if (currentAssetPath_.empty()) { statusBar()->showMessage(tr("Выберите изображение."),5000); return; }
+    const auto source = currentAssetPath_;
+    const auto root = QFileDialog::getExistingDirectory(this, tr("Папка резервных копий карантина"));
+    if (root.isEmpty()) return;
+    if (QMessageBox::question(this,tr("Резерв карантина"),
+        tr("Создать проверенную копию выбранного файла? Оригинал не удаляется и остаётся в каталоге."),
+        QMessageBox::Yes | QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
+    const auto result = iep::core::QuarantineReserve::stage(source,pathFromQString(root));
+    if (result.ok)
+        QMessageBox::information(this,tr("Резерв создан"),
+            tr("Оригинал сохранён. Папка резерва:\n%1").arg(iep::core::ImageDecoder::toQString(result.entry)));
+    else QMessageBox::warning(this,tr("Резерв не завершён"),QString::fromStdString(result.error));
+}
+void MainWindow::recoverQuarantineReserve() {
+    const auto entry=QFileDialog::getExistingDirectory(this,tr("Незавершённая запись резерва"));
+    if(entry.isEmpty())return;
+    const auto original=QFileDialog::getOpenFileName(this,tr("Укажите сохранившийся оригинал для проверки"));
+    if(original.isEmpty())return;
+    const auto result=iep::core::QuarantineReserve::recover(pathFromQString(entry),pathFromQString(original));
+    if(result.ok) QMessageBox::information(this,tr("Восстановление резерва"),tr("Манифест восстановлен. Оригинал и проверочные копии сохранены."));
+    else QMessageBox::warning(this,tr("Восстановление не выполнено"),QString::fromStdString(result.error));
+}
+void MainWindow::restoreQuarantineReserve() {
+    const auto entry = QFileDialog::getExistingDirectory(this,tr("Выберите папку записи резерва"));
+    if (entry.isEmpty()) return;
+    const auto destination = QFileDialog::getSaveFileName(this,tr("Восстановить в новый файл"));
+    if (destination.isEmpty()) return;
+    const auto result = iep::core::QuarantineReserve::restore(pathFromQString(entry),pathFromQString(destination));
+    if (result.ok) QMessageBox::information(this,tr("Восстановление"),tr("Проверенная копия восстановлена. Резерв сохранён."));
+    else QMessageBox::warning(this,tr("Восстановление не завершено"),QString::fromStdString(result.error));
+}
+
+void MainWindow::showIsolatedWicPreview(bool useQt) {
+    if (currentAssetPath_.empty()) {
+        statusBar()->showMessage(tr("Выберите изображение."), 5000); return;
+    }
+    const auto key = iep::core::ImageDecoder::cacheKey(currentAssetPath_);
+    if (key.empty()) return;
+    QTemporaryDir temporary;
+    if (!temporary.isValid()) return;
+    const QString output = QDir(temporary.path()).filePath(QStringLiteral("preview.rgba"));
+    QDialog dialog(this);
+    dialog.setWindowTitle(useQt ? tr("Qt — отдельный процесс (эксперимент)") : tr("WIC — отдельный процесс (эксперимент)"));
+    dialog.resize(840, 620);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* label = new QLabel(tr("Декодирование первой страницы…"), &dialog);
+    label->setAlignment(Qt::AlignCenter);
+    label->setWordWrap(true);
+    layout->addWidget(label, 1);
+    auto* close = new QPushButton(tr("Закрыть / отменить"), &dialog);
+    connect(close, &QPushButton::clicked, &dialog, &QDialog::reject);
+    layout->addWidget(close);
+    QProcess worker;
+    worker.setProgram(QCoreApplication::applicationFilePath());
+    worker.setArguments({useQt ? QStringLiteral("--qt-preview-worker") : QStringLiteral("--wic-preview-worker"),
+        iep::core::ImageDecoder::toQString(currentAssetPath_), output});
+    worker.setStandardOutputFile(QProcess::nullDevice());
+    worker.setStandardErrorFile(QProcess::nullDevice());
+    QTimer timeout;
+    timeout.setSingleShot(true);
+    bool timedOut = false;
+    connect(&timeout, &QTimer::timeout, &dialog, [&]() {
+        timedOut = true; worker.kill();
+        label->setText(tr("Превышено время декодирования (15 секунд)."));
+    });
+    connect(&worker, &QProcess::errorOccurred, &dialog, [&](QProcess::ProcessError) {
+        if (!timedOut) label->setText(tr("Процесс декодирования не удалось запустить или он аварийно завершился."));
+    });
+    connect(&worker, qOverload<int,QProcess::ExitStatus>(&QProcess::finished), &dialog,
+        [&](int code, QProcess::ExitStatus status) {
+        timeout.stop();
+        if (timedOut) return;
+        if (status != QProcess::NormalExit || code != 0 ||
+            key != iep::core::ImageDecoder::cacheKey(currentAssetPath_)) {
+            label->setText(tr("Декодирование не выполнено, Job Object недоступен или файл изменился.")); return;
+        }
+        QFile file(output);
+        if (!file.open(QIODevice::ReadOnly) || file.size() < 12 || file.size() > 12+2048ll*2048ll*4) {
+            label->setText(tr("Некорректный ответ процесса.")); return;
+        }
+        QDataStream stream(&file);
+        stream.setByteOrder(QDataStream::LittleEndian);
+        quint32 magic=0, width=0, height=0;
+        stream >> magic >> width >> height;
+        if (stream.status()!=QDataStream::Ok || magic!=0x31504549 || !width || !height ||
+            width>2048 || height>2048 || file.size()!=12+4ll*width*height) {
+            label->setText(tr("Некорректные размеры ответа.")); return;
+        }
+        QImage image(static_cast<int>(width), static_cast<int>(height), QImage::Format_RGBA8888);
+        if (image.isNull() || file.read(reinterpret_cast<char*>(image.bits()), image.sizeInBytes()) != image.sizeInBytes()) {
+            label->setText(tr("Не удалось прочитать ответ.")); return;
+        }
+        label->setPixmap(QPixmap::fromImage(image.scaled(800, 520, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+    });
+    timeout.start(15000);
+    worker.start();
+    dialog.exec();
+    timeout.stop();
+    if (worker.state()!=QProcess::NotRunning) { worker.kill(); worker.waitForFinished(2000); }
+}
+
+void MainWindow::rehashCatalogue() {
+    if (closing_ || scanWatcher_.isRunning() || similarityWatcher_.isRunning() || ocrWatcher_.isRunning()) return;
+    const auto total = database_->assetCount();
+    if (total <= 0 || total > 1000000) {
+        statusBar()->showMessage(tr("Для полного хеширования требуется каталог от 1 до 1 000 000 файлов."),9000); return;
+    }
+    similarityCancel_ = std::make_shared<std::atomic_bool>(false);
+    similarityProgress_ = std::make_shared<std::atomic_int>(0);
+    const auto cancel = similarityCancel_;
+    const auto progress = similarityProgress_;
+    similarityProgressDialog_ = new QProgressDialog(tr("Повторное вычисление SHA-256 всех файлов..."),
+        tr("Отмена"), 0, static_cast<int>(total), this);
+    similarityProgressDialog_->setWindowModality(Qt::WindowModal);
+    similarityProgressDialog_->setMinimumDuration(0);
+    similarityProgressDialog_->setAutoClose(false);
+    similarityProgressDialog_->setAutoReset(false);
+    connect(similarityProgressDialog_, &QProgressDialog::canceled, this, [cancel]{cancel->store(true);});
+    similarityProgressDialog_->show();
+    similarityProgressTimer_->start();
+    if (scanButton_) scanButton_->setEnabled(false);
+    if (albumSimilarButton_) albumSimilarButton_->setEnabled(false);
+    const auto dbPath = databasePath_;
+    similarityWatcher_.setFuture(QtConcurrent::run([dbPath,cancel,progress,total] {
+        SimilarityTaskResult task; task.globalRehash=true; task.total=static_cast<int>(total);
+        iep::core::Database db(dbPath);
+        if (!db.open()) {task.error=db.lastError(); return task;}
+        std::map<std::pair<std::string,std::int64_t>,std::int64_t> counts;
+        std::int64_t cursor=0;
+        while (!cancel->load()) {
+            auto page=db.listAssetsAfterIdForHashing(cursor,256);
+            if (!db.lastError().empty()) {task.error=db.lastError(); break;}
+            if (page.empty()) break;
+            std::vector<iep::core::AssetHashUpdate> batch;
+            batch.reserve(page.size());
+            for (const auto& item:page) {
+                if (cancel->load()) break;
+                if (task.processed>=task.total) {task.error="Catalogue changed during hashing."; break;}
+                cursor=item.id;
+                ++task.processed; progress->store(task.processed);
+                const auto path=pathFromUtf8(item.pathUtf8);
+                std::int64_t mtime=0; std::error_code ec;
+                const auto size=std::filesystem::file_size(path,ec);
+                const auto key=iep::core::ImageDecoder::cacheKey(path);
+                if (ec || item.size<0 || size!=static_cast<std::uintmax_t>(item.size) ||
+                    key.empty() || !readModifiedNs(path,mtime) || mtime!=item.mtimeNs) {++task.errors;continue;}
+                const auto hash=iep::core::ImageSimilarity::compute(path,false,cancel.get());
+                if (cancel->load()) break;
+                if (!hash.sha256Ok || key!=iep::core::ImageDecoder::cacheKey(path)) {++task.errors;continue;}
+                const auto current=db.assetById(item.id);
+                if (!current || current->pathUtf8!=item.pathUtf8 || current->size!=item.size ||
+                    current->mtimeNs!=item.mtimeNs) {++task.errors;continue;}
+                batch.push_back({item.id,item.mtimeNs,hash.sha256,{},{},item.size,item.pathUtf8});
+            }
+            if (!batch.empty()) {
+                // Atomic batch; if a guarded row changed, retry entries individually.
+                if (db.updateAssetHashes(batch)) {
+                    for (const auto& update:batch) ++counts[{update.sha256,update.expectedSize}];
+                } else {
+                    for (const auto& update:batch) {
+                        if (db.updateAssetHashes({update})) ++counts[{update.sha256,update.expectedSize}];
+                        else ++task.errors;
+                    }
+                }
+            }
+            if (!task.error.empty()) break;
+        }
+        task.cancelled=cancel->load();
+        for (const auto& [key,count]:counts) if (count>1) task.freshGroups.push_back({key.first,key.second,count});
+        std::sort(task.freshGroups.begin(),task.freshGroups.end(),[](const auto& a,const auto& b){
+            return a.count!=b.count ? a.count>b.count : a.sha256<b.sha256;
+        });
+        task.exactCount=static_cast<int>(task.freshGroups.size());
+        if (task.freshGroups.size()>500) task.freshGroups.resize(500);
+        return task;
+    }));
+}
+
+void MainWindow::showCachedVisualGroups() {
+    if (closing_ || scanWatcher_.isRunning() || similarityWatcher_.isRunning() || ocrWatcher_.isRunning()) return;
+    // Never silently report a truncated catalogue as a global grouping.
+    constexpr int maximum = 1000;
+    const auto assets = database_->listAssetsAfterIdForHashing(0, maximum + 1);
+    if (!database_->lastError().empty() || assets.size() > maximum) {
+        QMessageBox::information(this, tr("Группы похожих изображений"),
+            tr("Отчёт пока поддерживает каталоги до 1000 записей. Большой каталог не был обработан."));
+        return;
+    }
+    const int threshold = albumSimilaritySpin_ ? albumSimilaritySpin_->value() : 88;
+    const auto groups = iep::core::ImageSimilarity::cachedVisualGroups(assets, threshold);
+    QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("IEPCachedVisualGroupsDialog"));
+    dialog.setWindowTitle(tr("Визуальные группы — кэш каталога"));
+    dialog.resize(950, 650);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* hint = new QLabel(tr("Порог %1%. Связные группы: не каждая пара внутри группы обязана "
+        "достигать порога. Используются только сохранённые pHash/dHash; файлы не перепроверяются и не удаляются. "
+        "Записей без корректных визуальных хэшей: %2.").arg(threshold).arg(groups.skipped), &dialog);
+    hint->setWordWrap(true);
+    layout->addWidget(hint);
+    auto* tree = new QTreeWidget(&dialog);
+    tree->setHeaderLabels({tr("Группа / файл"), tr("Путь")});
+    int ordinal = 0;
+    for (const auto& group : groups.members) {
+        auto* parent = new QTreeWidgetItem(tree, {tr("Группа %1 (%2)").arg(++ordinal).arg(group.size()), QString()});
+        for (const auto index : group) {
+            const auto& asset = assets[index];
+            new QTreeWidgetItem(parent, {QString::fromUtf8(asset.nameUtf8.data(), static_cast<qsizetype>(asset.nameUtf8.size())),
+                QString::fromUtf8(asset.pathUtf8.data(), static_cast<qsizetype>(asset.pathUtf8.size()))});
+        }
+    }
+    layout->addWidget(tree, 1);
+    auto* close = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    connect(close, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(close);
+    dialog.exec();
+}
+
+void MainWindow::showCachedDuplicateGroups() {
+    if (scanWatcher_.isRunning() || similarityWatcher_.isRunning()) return;
+    const auto groups = database_->cachedDuplicateGroups(200);
+    if (!database_->lastError().empty()) {
+        statusBar()->showMessage(tr("Ошибка отчёта дубликатов."), 8000); return;
+    }
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Группы точных дубликатов — кэш каталога"));
+    dialog.resize(800, 500);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* hint = new QLabel(tr("До 200 групп по сохранённым SHA-256 и размеру. "
+        "Неиндексированные хэши не учитываются. Это отчёт, не проверка файлов и не удаление."), &dialog);
+    hint->setWordWrap(true);
+    layout->addWidget(hint);
+    auto* tree = new QTreeWidget(&dialog);
+    tree->setHeaderLabels({tr("SHA-256"), tr("Размер, байт"), tr("Файлов")});
+    for (const auto& group : groups)
+        new QTreeWidgetItem(tree, {QString::fromStdString(group.sha256),
+            QString::number(group.size), QString::number(group.count)});
+    layout->addWidget(tree);
+    auto* close = new QPushButton(tr("Закрыть"), &dialog);
+    connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
+    layout->addWidget(close);
+    dialog.exec();
+}
+
 void MainWindow::applyOcrResult(const OcrTaskResult& result) {
     if (ocrCancelButton_) {
         ocrCancelButton_->setVisible(false);
@@ -555,6 +969,19 @@ void MainWindow::applyOcrResult(const OcrTaskResult& result) {
         ocrCancelButton_->setText(tr("Отменить OCR"));
     }
     ocrCancel_.reset();
+    if (result.batchTotal > 0) {
+        batchOcrTimer_->stop();
+        batchOcrProgress_.reset();
+        if (progressBar_) progressBar_->hide();
+        if (scanButton_) scanButton_->setEnabled(true);
+        if (ocrButton_) ocrButton_->setEnabled(!currentPreview_.isNull());
+        statusBar()->showMessage(tr("Пакетное OCR: сохранено %1, ошибок %2, не обработано %3 из %4. Страниц сохранено: %5. %6")
+            .arg(result.batchSaved).arg(result.batchFailed)
+            .arg(result.batchTotal - result.batchSaved - result.batchFailed).arg(result.batchTotal)
+            .arg(result.batchPagesSaved)
+            .arg(result.error.isEmpty() ? (result.cancelled ? tr("Отменено.") : tr("Завершено.")) : result.error), 15000);
+        return;
+    }
     if (ocrButton_) ocrButton_->setEnabled(!currentPreview_.isNull() && !ocrWatcher_.isRunning());
     if (result.cancelled) {
         if (ocrText_) ocrText_->setPlainText(tr("Распознавание отменено. Результат не сохранён."));
@@ -696,7 +1123,7 @@ void MainWindow::findSimilarImages(SimilaritySearchMode mode) {
                                  tr("Сначала выберите изображение для сравнения."));
         return;
     }
-    if (scanWatcher_.isRunning() || similarityWatcher_.isRunning()) {
+    if (scanWatcher_.isRunning() || similarityWatcher_.isRunning() || ocrWatcher_.isRunning()) {
         statusBar()->showMessage(tr("Другая фоновая операция ещё выполняется."), 4000);
         return;
     }
@@ -880,6 +1307,26 @@ void MainWindow::findSimilarImages(SimilaritySearchMode mode) {
 }
 
 void MainWindow::applySimilaritySearchResult(const SimilarityTaskResult& result) {
+    if (result.globalRehash) {
+        QDialog dialog(this);
+        dialog.setWindowTitle(tr("Свежие группы SHA-256"));
+        dialog.resize(850,520);
+        auto* layout=new QVBoxLayout(&dialog);
+        auto* label=new QLabel(tr("Обработано %1 из %2; ошибок %3; групп %4 (показано до 500). %5 %6. "
+            "Только хэши текущего прохода, не гарантия неизменности файлов после проверки.")
+            .arg(result.processed).arg(result.total).arg(result.errors).arg(result.exactCount)
+            .arg(result.cancelled ? tr("Отменено.") : QString())
+            .arg(QString::fromStdString(result.error)),&dialog);
+        label->setWordWrap(true); layout->addWidget(label);
+        auto* tree=new QTreeWidget(&dialog);
+        tree->setHeaderLabels({tr("SHA-256"),tr("Размер"),tr("Файлов")});
+        for(const auto& group:result.freshGroups)
+            new QTreeWidgetItem(tree,{QString::fromStdString(group.sha256),QString::number(group.size),QString::number(group.count)});
+        layout->addWidget(tree);
+        auto* close=new QPushButton(tr("Закрыть"),&dialog);
+        connect(close,&QPushButton::clicked,&dialog,&QDialog::accept);
+        layout->addWidget(close); dialog.exec(); return;
+    }
     if (!result.error.empty()) {
         QMessageBox::warning(this, tr("Поиск дубликатов"),
                              QString::fromStdString(result.error));
@@ -972,16 +1419,112 @@ void MainWindow::applySimilaritySearchResult(const SimilarityTaskResult& result)
     statusBar()->showMessage(summary, 8000);
 }
 
+namespace {
+// Proportional scroll synchronization also works when panes differ in size.
+// Guard the synchronization callback, not scrollbar signals: QScrollArea
+// must still receive valueChanged to move the actual viewport.
+void linkCompareScrollbars(const std::vector<QScrollArea*>& panes, QCheckBox* enabled, QObject* context) {
+    const auto updating = std::make_shared<bool>(false);
+    for (auto* source : panes) {
+        for (const bool horizontal : {true, false}) {
+            auto* bar = horizontal ? source->horizontalScrollBar() : source->verticalScrollBar();
+            QObject::connect(bar, &QScrollBar::valueChanged, context,
+                [panes, source, bar, horizontal, enabled, updating](int value) {
+                    if (*updating || !enabled->isChecked() || bar->maximum() <= bar->minimum()) return;
+                    const QScopedValueRollback<bool> guard(*updating, true);
+                    const double fraction = static_cast<double>(value - bar->minimum()) /
+                        (bar->maximum() - bar->minimum());
+                    for (auto* peer : panes) {
+                        if (peer == source) continue;
+                        auto* target = horizontal ? peer->horizontalScrollBar() : peer->verticalScrollBar();
+                        target->setValue(target->minimum() + static_cast<int>(std::lround(
+                            fraction * (target->maximum() - target->minimum()))));
+                    }
+                });
+        }
+    }
+}
+} // namespace
+
 void MainWindow::compareSelectedImages() {
     if (!assetList_ || !assetList_->selectionModel()) return;
     QModelIndexList selected = assetList_->selectionModel()->selectedRows();
-    if (selected.size() < 2) {
+    if (selected.size() < 2 || selected.size() > 4) {
         QMessageBox::information(this, tr("Сравнение изображений"),
-            tr("Выберите два изображения в панели миниатюр. Для выбора нескольких файлов используйте Ctrl или Shift."));
+            tr("Выберите от двух до четырёх изображений в панели миниатюр. Для выбора нескольких файлов используйте Ctrl или Shift."));
         return;
     }
     std::sort(selected.begin(), selected.end(),
         [](const QModelIndex& left, const QModelIndex& right) { return left.row() < right.row(); });
+    if (selected.size() > 2) {
+        std::vector<QImage> images;
+        QStringList names;
+        for (const auto& index : selected) {
+            const auto preview = iep::core::ImageDecoder::decodePreview(
+                pathFromQString(index.data(Qt::UserRole).toString()), QSize(1200, 1200));
+            if (!preview.ok()) {
+                QMessageBox::warning(this, tr("Сравнение изображений"),
+                    tr("Не удалось открыть %1: %2").arg(index.data(Qt::DisplayRole).toString(), preview.error));
+                return;
+            }
+            images.push_back(preview.image);
+            names.push_back(index.data(Qt::DisplayRole).toString());
+        }
+        QDialog dialog(this);
+        dialog.setObjectName(QStringLiteral("IEPMultiCompareDialog"));
+        dialog.setWindowTitle(tr("Сравнение 3–4 изображений"));
+        dialog.resize(1250, 850);
+        auto* layout = new QVBoxLayout(&dialog);
+        auto* zoom = new QSlider(Qt::Horizontal, &dialog);
+        zoom->setObjectName(QStringLiteral("IEPMultiCompareZoom"));
+        zoom->setRange(25, 200);
+        zoom->setValue(50);
+        layout->addWidget(new QLabel(tr("Общий масштаб (%)"), &dialog));
+        layout->addWidget(zoom);
+        auto* sync = new QCheckBox(tr("Синхронная прокрутка"), &dialog);
+        sync->setObjectName(QStringLiteral("IEPMultiCompareSync"));
+        sync->setChecked(true);
+        layout->addWidget(sync);
+        auto* grid = new QGridLayout();
+        std::vector<QLabel*> labels;
+        std::vector<QScrollArea*> scrolls;
+        for (int i = 0; i < static_cast<int>(images.size()); ++i) {
+            auto* panel = new QWidget(&dialog);
+            auto* column = new QVBoxLayout(panel);
+            auto* name = new QLabel(names.at(i), panel);
+            name->setTextFormat(Qt::PlainText);
+            column->addWidget(name);
+            auto* scroll = new QScrollArea(panel);
+            scroll->setObjectName(QStringLiteral("IEPMultiCompareScroll%1").arg(i));
+            scroll->setWidgetResizable(false);
+            scroll->setAlignment(Qt::AlignCenter);
+            scrolls.push_back(scroll);
+            auto* label = new QLabel();
+            label->setObjectName(QStringLiteral("IEPMultiCompareImage%1").arg(i));
+            scroll->setWidget(label);
+            column->addWidget(scroll, 1);
+            grid->addWidget(panel, i / 2, i % 2);
+            labels.push_back(label);
+        }
+        layout->addLayout(grid, 1);
+        linkCompareScrollbars(scrolls, sync, &dialog);
+        const auto render = [&]() {
+            for (std::size_t i = 0; i < images.size(); ++i) {
+                const QSize size(std::max(1, images[i].width()*zoom->value()/100),
+                                 std::max(1, images[i].height()*zoom->value()/100));
+                const auto pixmap = QPixmap::fromImage(images[i]).scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                labels[i]->setPixmap(pixmap);
+                labels[i]->resize(pixmap.size());
+            }
+        };
+        connect(zoom, &QSlider::valueChanged, &dialog, render);
+        auto* close = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+        connect(close, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        layout->addWidget(close);
+        render();
+        dialog.exec();
+        return;
+    }
     const auto firstPath = pathFromQString(selected.at(0).data(Qt::UserRole).toString());
     const auto secondPath = pathFromQString(selected.at(1).data(Qt::UserRole).toString());
     if (firstPath.empty() || secondPath.empty()) {
@@ -1072,6 +1615,10 @@ void MainWindow::compareSelectedImages() {
     opacitySlider->setMaximumWidth(180);
     controls->addWidget(opacityLabel);
     controls->addWidget(opacitySlider);
+    auto* sync = new QCheckBox(tr("Синхронная прокрутка"), &dialog);
+    sync->setObjectName(QStringLiteral("IEPCompareSync"));
+    sync->setChecked(true);
+    controls->addWidget(sync);
     controls->addStretch(1);
     root->addLayout(controls);
 
@@ -1102,6 +1649,7 @@ void MainWindow::compareSelectedImages() {
     panes->addWidget(rightScroll, 1);
     panes->addWidget(combinedScroll, 1);
     root->addLayout(panes, 1);
+    linkCompareScrollbars({leftScroll, rightScroll}, sync, &dialog);
 
     const auto render = [=]() {
         const int mode = modeCombo->currentData().toInt();
@@ -1109,13 +1657,16 @@ void MainWindow::compareSelectedImages() {
         const auto setScaledPixmap = [zoom](QLabel* label, const QImage& image) {
             const QSize target(std::max(1, image.width() * zoom / 100),
                                std::max(1, image.height() * zoom / 100));
-            label->setPixmap(QPixmap::fromImage(image).scaled(
-                target, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            const auto pixmap = QPixmap::fromImage(image).scaled(
+                target, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            label->setPixmap(pixmap);
+            label->resize(pixmap.size());
         };
         leftScroll->setVisible(mode == 0);
         rightScroll->setVisible(mode == 0);
         combinedScroll->setVisible(mode != 0);
         opacitySlider->setEnabled(mode == 1);
+        sync->setEnabled(mode == 0);
         if (mode == 0) {
             setScaledPixmap(leftImageLabel, normalizedA);
             setScaledPixmap(rightImageLabel, normalizedB);
@@ -1168,7 +1719,10 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
 
     iep::core::AssetSearchQuery query;
     QStringList textTerms;
-    const QRegularExpression tokenPattern(QStringLiteral("\"([^\"]*)\"|(\\S+)"));
+    QStringList ocrTerms;
+    QString exifTerm;
+    QString exifKey;
+    const QRegularExpression tokenPattern(QStringLiteral(R"iep((?:[\w-]+:)?"[^"]*"|\S+)iep"));
     auto tokens = tokenPattern.globalMatch(source);
     const QRegularExpression sizePattern(
         QStringLiteral("^size(>=|>|<=|<)([0-9]+(?:[.,][0-9]+)?)(b|kb|kib|mb|mib|gb|gib|tb|tib)?$"),
@@ -1188,14 +1742,18 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
         else if (unit == QStringLiteral("gb") || unit == QStringLiteral("gib")) multiplier = 1024.0L * 1024.0L * 1024.0L;
         else if (unit == QStringLiteral("tb") || unit == QStringLiteral("tib")) multiplier = 1024.0L * 1024.0L * 1024.0L * 1024.0L;
         const long double value = static_cast<long double>(number) * multiplier;
-        if (value > static_cast<long double>(std::numeric_limits<std::int64_t>::max())) return false;
-        bytes = static_cast<std::int64_t>(std::llround(value));
+        const long double rounded = std::round(value);
+        // 2^63 is exactly representable even where MSVC long double equals double.
+        if (!std::isfinite(rounded) || rounded >= 9223372036854775808.0L) return false;
+        bytes = static_cast<std::int64_t>(rounded);
         return true;
     };
 
     while (tokens.hasNext()) {
         const auto match = tokens.next();
-        QString token = match.captured(1).isEmpty() ? match.captured(2) : match.captured(1);
+        QString token = match.captured(0);
+        if (token.startsWith(QLatin1Char('"')) && token.endsWith(QLatin1Char('"')))
+            token = token.mid(1, token.size() - 2);
         token = token.trimmed();
         if (token.isEmpty()) continue;
 
@@ -1261,9 +1819,52 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
             }
             continue;
         }
+        const auto colon = token.indexOf(QLatin1Char(':'));
+        const QString fieldName = colon > 0 ? token.left(colon).toLower() : QString();
+        static const QStringList exifFields{QStringLiteral("make"), QStringLiteral("model"),
+            QStringLiteral("iso"), QStringLiteral("lens"), QStringLiteral("focal"),
+            QStringLiteral("exposure"), QStringLiteral("aperture"), QStringLiteral("taken"),
+            QStringLiteral("orientation"), QStringLiteral("software")};
+        if (exifFields.contains(fieldName)) {
+            QString value = token.mid(colon + 1).trimmed();
+            if (value.startsWith(QLatin1Char('"')) && value.endsWith(QLatin1Char('"')))
+                value = value.mid(1, value.size() - 2).trimmed();
+            if (value.isEmpty() || query.exifFields.size() >= 8) {
+                statusBar()->showMessage(tr("EXIF: до восьми непустых фильтров."), 8000);
+                return;
+            }
+            query.exifFields.push_back({fieldName.toUtf8().toStdString(), value.toUtf8().toStdString()});
+            continue;
+        }
+        if (token.startsWith(QStringLiteral("exifkey:"), Qt::CaseInsensitive)) {
+            QString value=token.mid(8).trimmed();
+            if (value.startsWith(QLatin1Char('"')) && value.endsWith(QLatin1Char('"')))
+                value=value.mid(1,value.size()-2).trimmed();
+            if (value.isEmpty() || !exifKey.isEmpty()) {
+                statusBar()->showMessage(tr("Укажите один непустой фильтр exifkey:."),8000);return;
+            }
+            exifKey=value;continue;
+        }
+        if (token.startsWith(QStringLiteral("exif:"), Qt::CaseInsensitive)) {
+            QString value = token.mid(5).trimmed();
+            if (value.startsWith(QLatin1Char('"')) && value.endsWith(QLatin1Char('"')))
+                value = value.mid(1, value.size() - 2).trimmed();
+            if (value.isEmpty() || !exifTerm.isEmpty()) {
+                statusBar()->showMessage(tr("Укажите один непустой фильтр exif:."), 8000); return;
+            }
+            exifTerm = value;
+            continue;
+        }
         if (token.startsWith(QStringLiteral("ocr:"), Qt::CaseInsensitive)) {
             token = token.mid(4).trimmed();
-            if (token.isEmpty()) continue;
+            if (token.startsWith(QLatin1Char('"')) && token.endsWith(QLatin1Char('"')))
+                token = token.mid(1, token.size() - 2).trimmed();
+            if (token.isEmpty()) {
+                statusBar()->showMessage(tr("Введите текст после ocr:."), 8000);
+                return;
+            }
+            ocrTerms.push_back(token);
+            continue;
         }
         const QString folded = token.toCaseFolded();
         static const QStringList commandWords{
@@ -1282,6 +1883,9 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
         return;
     }
     query.text = textTerms.join(QLatin1Char(' ')).toUtf8().toStdString();
+    query.ocrText = ocrTerms.join(QLatin1Char(' ')).toUtf8().toStdString();
+    query.exifText = exifTerm.toUtf8().toStdString();
+    query.exifKey = exifKey.toUtf8().toStdString();
 
     if (useAlbumFilters) {
         if (albumFormatCombo_ && !albumFormatCombo_->currentData().toString().isEmpty())
@@ -1304,7 +1908,7 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
         }
     }
 
-    if (query.text.empty() && query.extension.empty() && query.rootUtf8.empty() &&
+    if (query.text.empty() && query.ocrText.empty() && query.exifText.empty() && query.exifKey.empty() && query.exifFields.empty() && query.extension.empty() && query.rootUtf8.empty() &&
         query.minRating == 0 && !query.favoritesOnly && !query.excludeFavorites &&
         query.categoryTag.empty() && query.minSizeBytes == 0 &&
         !query.hasMaxSize && query.maxSizeBytes == 0) {
@@ -1383,6 +1987,7 @@ void MainWindow::searchLibrary(const QString& rawQuery, bool useAlbumFilters) {
 }
 
 void MainWindow::loadLibrary() {
+    stopSlideshow();
     resetEditHistory();
     if (activePreviewCancel_) activePreviewCancel_->store(true, std::memory_order_relaxed);
     ++previewRequestId_;
@@ -2034,7 +2639,7 @@ void MainWindow::showImage(const std::filesystem::path& path, iep::core::Preview
             task.preview.error = QStringLiteral("Preview request superseded.");
             return task;
         }
-        task.preview = iep::core::ImageDecoder::decodePreview(path, QSize(2400, 1600), page);
+        task.preview = iep::core::ImageDecoder::decodeIsolatedPreview(path, QSize(2400, 1600), page, cancel.get());
         if (cancel->load(std::memory_order_relaxed)) {
             task.preview.image = QImage();
             task.preview.error = QStringLiteral("Preview request superseded.");

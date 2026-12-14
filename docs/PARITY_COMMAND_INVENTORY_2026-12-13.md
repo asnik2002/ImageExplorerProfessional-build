@@ -1,0 +1,231 @@
+# Python 0.4.5 → native command inventory (source audit, not acceptance)
+Baseline professional-0.4.5-search-index; candidate parent f68694034b444dcf624de3b41aa77345b59fc8e8. The lists below are mechanical inventories of methods in v04/iep/native_ui_v04.py and directly declared toolbar/menu labels in MainWindowUi.cpp; inherited Python commands and other modules require a separate audit. No count is a parity percentage.
+
+| Python workflow | Native counterpart | Gap |
+|---|---|---|
+| toggle_slideshow / _slideshow_advance | scoped ID snapshot and timer | CI, missing-path limit, real library acceptance |
+| compare_selected | 2–4 selection | queue, synchronized pan, overlay/difference for multi |
+| _start_ocr / _ocr_done | OCR + batch OCR | OCR isolation, full-page/format acceptance |
+| ask_similar / _ask_matches | relative visual search and full SHA-256 rehash | global visual grouping, drill-down |
+| _show_asset_metadata / edit_metadata | WIC read, indexed literal EXIF AND filters | write metadata, numeric/GPS ranges |
+| _delete_asset / _copy_or_move_asset | safe copy/move; backup-only quarantine | SQLite durable quarantine transaction/recovery |
+| open_batch_processing / convert_selected | PNG export | multi-format profiles, resumable queue |
+| open_layers / split_workspace / timeline | placeholders | not implemented |
+| open_compression / _quick_adjust / show_histogram | bounded preview tools | original-resolution parity |
+| create_contact_sheet / open_collage | image sheets | collage interaction/ordering |
+| _release_movie / _gif_frame | GIF creation | animated viewing/frame parity |
+| _rename_asset / _paste_files / _put_file_clipboard / _set_wallpaper | not established | verify/port |
+| _toggle_favorite / _set_rating / _set_color_label / _set_tag / _set_album | annotations/category | complete context commands and persistence parity |
+| open_settings / show_help / _set_language | native settings/help/language controls | per-setting behaviour and localization verification |
+
+## Python declared method inventory
+- `__init__`
+- `close_from_parent`
+- `paintEvent`
+- `keyPressEvent`
+- `closeEvent`
+- `show_overlay`
+- `find_text`
+- `repeat_ocr`
+- `show_trials`
+- `_select_result`
+- `_display_result`
+- `copy_all`
+- `copy_selected`
+- `save_txt`
+- `save_csv`
+- `save_json`
+- `save_word`
+- `save_xlsx`
+- `_show_region`
+- `cancel`
+- `run`
+- `edit_state`
+- `restore_edit`
+- `undo_edit`
+- `redo_edit`
+- `reset_edit`
+- `preview_edit`
+- `show_edit_preview`
+- `reject`
+- `accept`
+- `_dimensions`
+- `_update_action`
+- `export_image`
+- `_defaults`
+- `values`
+- `navigate_help`
+- `_show_topic`
+- `_filter`
+- `_browse_output`
+- `start_batch`
+- `batch_options`
+- `launch_queue`
+- `resume_queue`
+- `reset_queue`
+- `save_profile`
+- `load_profile`
+- `_progress`
+- `_done`
+- `_failed`
+- `cancel_batch`
+- `_browse`
+- `create`
+- `wheelEvent`
+- `show_difference`
+- `_fit_views`
+- `zoom_by`
+- `_set_zoom_percent`
+- `_sync_scroll`
+- `_toggle_overlay`
+- `_set_overlay_opacity`
+- `save_copies`
+- `mimeData`
+- `dragEnterEvent`
+- `dragMoveEvent`
+- `dropEvent`
+- `add_path`
+- `move_item`
+- `preview_collage`
+- `collage_done`
+- `eventFilter`
+- `_build_ui`
+- `_build_menus_v03`
+- `_install_group_controls`
+- `_install_help_shortcut`
+- `_apply_tooltips`
+- `_apply_toolbar_mode`
+- `_set_language`
+- `_update_thumb_position_button`
+- `move_thumbnails_right`
+- `move_thumbnails_bottom`
+- `_toggle_fullscreen`
+- `_restore_main_after_fullscreen`
+- `start_scan`
+- `_analysis_done`
+- `_analysis_failed`
+- `_scan_done`
+- `choose_folder`
+- `_release_movie`
+- `_show_asset`
+- `_preview_ready`
+- `_gif_frame`
+- `_quick_adjust`
+- `_apply_quick`
+- `run_analysis`
+- `ask_similar`
+- `_ask_matches`
+- `convert_selected`
+- `open_journal`
+- `timeline`
+- `probe_formats`
+- `open_compression`
+- `open_layers`
+- `split_workspace`
+- `open_collage`
+- `_register_generated`
+- `show_all_images`
+- `clear_library_filter`
+- `return_to_library`
+- `_populate_groups`
+- `_update_group_thumbnails`
+- `_update_group_status`
+- `_select_asset_from_result`
+- `_slideshow_interval`
+- `stop_slideshow`
+- `toggle_slideshow`
+- `_slideshow_advance`
+- `compare_selected`
+- `show_histogram`
+- `edit_metadata`
+- `open_batch_processing`
+- `create_contact_sheet`
+- `open_settings`
+- `show_help`
+- `show_about`
+- `edit_selected`
+- `_start_ocr`
+- `_editor_ocr`
+- `open_recognition`
+- `_ocr_progress`
+- `_ocr_done`
+- `_ocr_failed`
+- `_thumbnail_context_menu`
+- `_select_context_asset`
+- `_copy_image`
+- `_put_file_clipboard`
+- `_paste_files`
+- `_rename_asset`
+- `_delete_asset`
+- `_copy_or_move_asset`
+- `_transform_copy`
+- `_set_wallpaper`
+- `_open_folder`
+- `_show_asset_properties`
+- `_show_asset_metadata`
+- `_open_in_new_window`
+- `_compare_context_asset`
+- `_compare_queue`
+- `_add_to_compare_group`
+- `_toggle_favorite`
+- `_set_rating`
+- `_set_color_label`
+- `_set_tag`
+- `_set_album`
+
+## Native directly declared toolbar/menu labels
+- Добавить папку
+- Сканировать
+- Точные дубликаты
+- Похожие фото
+- Сравнить
+- Редактор
+- Распознавание
+- Карантин
+- Конвертация
+- Открыть изображение…
+- Добавить папку…
+- Сканировать выбранную папку
+- Сохранить проект коррекции как…
+- Открыть проект коррекции…
+- Экспорт PNG в исходном разрешении…
+- Выход
+- Перейти к странице TIFF…
+- Экспорт всех страниц TIFF в PNG…
+- Полноэкранный режим
+- Снизу
+- Справа
+- Отменить коррекцию
+- Повторить коррекцию
+- Редактировать выбранное…
+- Поиск точных дубликатов
+- Поиск похожих изображений
+- Сравнить выбранные изображения
+- Реестр графических форматов
+- Распознавание содержимого…
+- Резерв карантина без удаления…
+- Восстановить резерв в новый файл…
+- Восстановить незавершённый резерв…
+- Qt-просмотр в отдельном процессе…
+- Полное хеширование каталога…
+- WIC-просмотр в отдельном процессе…
+- Пакетное OCR выбранных…
+- Группы точных дубликатов (кэш)…
+- Голосовое управление…
+- Уменьшить размер файла…
+- Слои и ретушь…
+- Разделить рабочую область…
+- Интервал автопросмотра…
+- Остановить автопросмотр
+- Журнал действий сеанса…
+- Проверить графические форматы…
+- Хронологическая лента
+- Пакетная обработка
+- Создать контактный лист…
+- Создать анимированный GIF…
+- Склеить изображения…
+- Гистограмма…
+- Редактировать EXIF…
+- Открыть настройки…
+- Руководство пользователя
+- О программе

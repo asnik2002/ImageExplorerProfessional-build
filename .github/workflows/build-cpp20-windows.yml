@@ -7,6 +7,7 @@ on:
       - cpp20-migration-0.4.6
       - cpp20-migration-0.4.6-safeops
       - cpp20-migration-0.4.6-safeops-governance
+      # PR #8 is verified by pull_request below, not duplicate push runs.
     paths:
       - 'native/**'
       - 'README.md'
@@ -22,6 +23,7 @@ on:
   pull_request:
     branches:
       - cpp20-migration-0.4.6-safeops
+      - cpp20-migration-0.4.6-safeops-governance
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'native/**'
@@ -83,12 +85,11 @@ jobs:
       - name: Cache vcpkg binary packages
         uses: actions/cache@v4
         with:
-          path: |
-            ${{ runner.temp }}/vcpkg-binary-cache
-            ${{ runner.temp }}/vcpkg-downloads
-          key: vcpkg-win2022-x64-dc0f219e-${{ hashFiles('native/vcpkg.json') }}
+          # Keep compiled packages; source downloads remain runner-local.
+          path: ${{ runner.temp }}/vcpkg-binary-cache
+          key: vcpkg-bin-v2-win2022-x64-dc0f219e-${{ hashFiles('native/vcpkg.json') }}
           restore-keys: |
-            vcpkg-win2022-x64-dc0f219e-
+            vcpkg-bin-v2-win2022-x64-dc0f219e-
 
       - name: Checkout pinned vcpkg baseline
         uses: actions/checkout@v4
@@ -154,7 +155,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed.' }
 
       - name: Build C++20 Release
-        run: cmake --build build/native --parallel
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $report = Join-Path $env:RUNNER_TEMP 'iep-native-build.txt'
+          cmake --build build/native --parallel 2>&1 | Tee-Object -FilePath $report
+          $code = $LASTEXITCODE
+          if ($code -ne 0) { throw "C++20 build failed (exit $code)." }
 
       - name: Download pinned offline OCR language data
         shell: pwsh
@@ -271,6 +279,8 @@ jobs:
             ${{ runner.temp }}/iep-ui-qttest-stderr.txt
             ${{ runner.temp }}/iep-ctest.txt
             build/native/ctest-results.xml
+            ${{ runner.temp }}/iep-native-build.txt
+            build/native/CMakeFiles/CMakeConfigureLog.yaml
           if-no-files-found: ignore
           retention-days: 14
 
@@ -399,6 +409,25 @@ jobs:
           finally {
             if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
           }
+
+      - name: Verify isolated WIC worker protocol
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $report = Join-Path $env:RUNNER_TEMP 'iep-worker-protocol.txt'
+          python native/tools/check_wic_worker.py dist/native/ImageExplorerProfessional.exe native/tests/fixtures/ocr_en.png 2>&1 | Tee-Object -FilePath $report
+          $code = $LASTEXITCODE
+          if ($code -ne 0) { throw "Isolated worker protocol failed (exit $code)." }
+
+      - name: Upload worker protocol diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: IEP-0.4.6-worker-protocol-diagnostics
+          path: ${{ runner.temp }}/iep-worker-protocol.txt
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Verify graceful and emergency process exit on Windows
         run: python native/tools/check_shutdown.py dist/native/ImageExplorerProfessional.exe dist/native/SHUTDOWN_TEST.json
@@ -551,15 +580,6 @@ jobs:
           }
           $manifest | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $stage 'NATIVE_BUILD_MANIFEST.json') -Encoding utf8
           Write-Host "Native EXE size: $($exe.bytes) bytes; SHA-256: $($exe.sha256); package files: $($files.Count)"
-
-      - name: Upload native C++20 candidate package
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: IEP-0.4.6-cpp20-native-candidate
-          path: dist/native/**
-          if-no-files-found: error
-          retention-days: 14
 
       - name: Upload native benchmark diagnostics
         if: always()
@@ -1078,9 +1098,29 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ImageExplorerProfessional-0.4.6-UI-COMPARISON-Windows-x64
+          # One full payload, with small gate evidence available without unpacking it.
           path: |
-            dist/native/**
             IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64.zip
             IEP_0.4.6_CPP20_UI_COMPARISON_WINDOWS_X64_SHA256.txt
+            dist/native/RELEASE_GATE.json
+            dist/native/BUILD_MANIFEST.json
+            dist/native/acceptance_latest.json
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 3
+          compression-level: 0
+
+      - name: Preserve candidate failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: IEP-0.4.6-candidate-failure-evidence
+          path: |
+            dist/native/NATIVE_BUILD_MANIFEST.json
+            dist/native/RELEASE_GATE.json
+            dist/native/BUILD_MANIFEST.json
+            dist/native/acceptance_latest.json
+            dist/native/ImageExplorerProfessional.exe.sha256.txt
+            dist/native/UI_COMPARISON_METRICS.json
+            dist/native/UI_COMPARISON_DIFF.png
+          if-no-files-found: ignore
+          retention-days: 14

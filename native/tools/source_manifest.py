@@ -246,7 +246,14 @@ def build_manifest(root: Path, source_commit: str | None = None, source_branch: 
     records: list[dict[str, Any]] = []
     hash_groups: dict[str, list[str]] = defaultdict(list)
     paths = tracked_paths(root)
-    commit = source_commit or _git(root, "rev-parse", "HEAD")
+    commit = _git(root, "rev-parse", "HEAD")
+    if source_commit and source_commit != commit:
+        errors.append("Requested source commit does not match actual Git HEAD.")
+    # Ignore untracked build/cache files, but reject staged or unstaged tracked edits.
+    diff = subprocess.run(["git", "-C", str(root), "diff", "--quiet", "HEAD", "--"],
+                          capture_output=True, check=False)
+    if diff.returncode != 0:
+        errors.append("Tracked working tree differs from Git HEAD or cannot be verified.")
     branch = source_branch or os_branch(root)
     try:
         commit_date = _git(root, "show", "-s", "--format=%cI", "HEAD")

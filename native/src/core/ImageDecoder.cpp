@@ -4,6 +4,14 @@
 #include <QImageWriter>
 #include <QImageIOHandler>
 #include <QFile>
+#include <QCoreApplication>
+#include <QDataStream>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QTemporaryDir>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include <algorithm>
 #include <cstdint>
@@ -291,7 +299,8 @@ PreviewResult ImageDecoder::decodePreview(const std::filesystem::path& path, con
 
     const auto decodedPixels = static_cast<std::uint64_t>(result.image.width()) *
                                static_cast<std::uint64_t>(result.image.height());
-    if (decodedPixels > static_cast<std::uint64_t>(MaxPixels)) {
+    if (decodedPixels > static_cast<std::uint64_t>(MaxPixels) ||
+        result.image.sizeInBytes() > MaxUnscaledDecodeBytes) {
         result.image = QImage();
         result.error = QStringLiteral("Decoder returned an image above the configured pixel limit.");
         return result;
@@ -312,5 +321,115 @@ PreviewResult ImageDecoder::decodePreview(const std::filesystem::path& path, con
         }
     }
     return result;
+}
+
+PreviewResult ImageDecoder::decodeIsolatedPreview(const std::filesystem::path& path,
+    const QSize& maximumSize, int page, const std::atomic_bool* cancel, bool useWic) {
+#ifdef _WIN32
+    auto failure = [](const QString& message) { return PreviewResult{{},message}; };
+    if (page < 0 || page > 10000 || maximumSize.width() < 1 || maximumSize.height() < 1 ||
+        maximumSize.width() > 2400 || maximumSize.height() > 2400)
+        return failure(QStringLiteral("Invalid isolated preview bounds."));
+    if (useWic && (page!=0 || maximumSize!=QSize(2048,2048)))
+        return failure(QStringLiteral("Invalid WIC preview bounds."));
+    if (cancel && cancel->load()) return failure(QStringLiteral("Preview cancelled."));
+    QTemporaryDir temporary;
+    if (!temporary.isValid()) return failure(QStringLiteral("Cannot create preview exchange directory."));
+    const QString output = QDir(temporary.path()).filePath(QStringLiteral("preview.rgba"));
+    // Use the actual application binary, including when invoked by QtTest.
+    const QString executable = QDir(QCoreApplication::applicationDirPath())
+        .filePath(QStringLiteral("ImageExplorerProfessional.exe"));
+    if (!QFile::exists(executable)) return failure(QStringLiteral("Preview worker is missing."));
+    struct Handle {
+        HANDLE value{nullptr};
+        ~Handle() { if (value) CloseHandle(value); }
+        Handle() = default;
+        Handle(const Handle&) = delete;
+        Handle& operator=(const Handle&) = delete;
+    };
+    Handle job;
+    job.value = CreateJobObjectW(nullptr,nullptr);
+    if (!job.value) return failure(QStringLiteral("Cannot create preview job (Win32 %1).").arg(GetLastError()));
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE |
+        JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_JOB_MEMORY;
+    limits.BasicLimitInformation.ActiveProcessLimit = 1;
+    limits.ProcessMemoryLimit = limits.JobMemoryLimit = 512ull*1024*1024;
+    if (!SetInformationJobObject(job.value,JobObjectExtendedLimitInformation,&limits,sizeof(limits)))
+        return failure(QStringLiteral("Cannot set preview job limits (Win32 %1).").arg(GetLastError()));
+    // Windows argv quoting, including trailing backslashes before a quote.
+    const auto quote=[](const QString& arg) {
+        std::wstring result=L"\"";
+        std::size_t slashes=0;
+        for (wchar_t ch:arg.toStdWString()) {
+            if (ch==L'\\') { ++slashes; continue; }
+            if (ch==L'"') { result.append(slashes*2+1,L'\\'); result.push_back(ch); }
+            else { result.append(slashes,L'\\'); result.push_back(ch); }
+            slashes=0;
+        }
+        result.append(slashes*2,L'\\'); result.push_back(L'"');
+        return result;
+    };
+    std::wstring command;
+    for (const QString& arg:QStringList{executable,useWic ? QStringLiteral("--managed-wic-preview-worker") : QStringLiteral("--managed-qt-preview-worker"),
+        toQString(path),output,QString::number(maximumSize.width()),QString::number(maximumSize.height()),
+        QString::number(page)}) {
+        if (!command.empty()) command.push_back(L' ');
+        command+=quote(arg);
+    }
+    if (command.size()>=32767) return failure(QStringLiteral("Preview path too long."));
+    STARTUPINFOW startup{}; startup.cb=sizeof(startup);
+    PROCESS_INFORMATION processInfo{};
+    const auto applicationPath=executable.toStdWString();
+    if (!CreateProcessW(applicationPath.c_str(),command.data(),nullptr,nullptr,FALSE,
+        CREATE_SUSPENDED|CREATE_NO_WINDOW,nullptr,nullptr,&startup,&processInfo))
+        return failure(QStringLiteral("Cannot start preview worker (Win32 %1).").arg(GetLastError()));
+    Handle process,thread;
+    process.value=processInfo.hProcess; thread.value=processInfo.hThread;
+    // No decoder runs until the parent has assigned the suspended worker.
+    if (!AssignProcessToJobObject(job.value,process.value)) {
+        const DWORD error = GetLastError();
+        TerminateProcess(process.value,24);
+        WaitForSingleObject(process.value,2000);
+        return failure(QStringLiteral("Preview job assignment failed (Win32 %1).").arg(error));
+    }
+    if (ResumeThread(thread.value)==DWORD(-1)) {
+        const DWORD error = GetLastError();
+        TerminateJobObject(job.value,24);
+        WaitForSingleObject(process.value,2000);
+        return failure(QStringLiteral("Preview worker resume failed (Win32 %1).").arg(error));
+    }
+    QElapsedTimer elapsed; elapsed.start();
+    for (;;) {
+        const DWORD state=WaitForSingleObject(process.value,25);
+        if (state==WAIT_OBJECT_0) break;
+        if (state!=WAIT_TIMEOUT || elapsed.elapsed()>=15000 || (cancel && cancel->load())) {
+            TerminateJobObject(job.value,25);
+            WaitForSingleObject(process.value,2000);
+            return failure(QStringLiteral("Preview cancelled, timed out or worker wait failed."));
+        }
+    }
+    DWORD code=1;
+    if (!GetExitCodeProcess(process.value,&code) || code!=0)
+        return failure(QStringLiteral("Isolated decoder failed (exit %1).").arg(code));
+    QFile file(output);
+    if (!file.open(QIODevice::ReadOnly) || file.size()<12 ||
+        file.size()>12+4ll*maximumSize.width()*maximumSize.height())
+        return failure(QStringLiteral("Invalid preview exchange size."));
+    QDataStream stream(&file); stream.setByteOrder(QDataStream::LittleEndian);
+    quint32 magic=0,width=0,height=0; stream>>magic>>width>>height;
+    if (stream.status()!=QDataStream::Ok || magic!=0x31504549 || !width || !height ||
+        width>static_cast<quint32>(maximumSize.width()) || height>static_cast<quint32>(maximumSize.height()) ||
+        file.size()!=12+4ll*width*height)
+        return failure(QStringLiteral("Invalid preview exchange header."));
+    QImage image(static_cast<int>(width),static_cast<int>(height),QImage::Format_RGBA8888);
+    if (image.isNull() || file.read(reinterpret_cast<char*>(image.bits()),image.sizeInBytes())!=image.sizeInBytes())
+        return failure(QStringLiteral("Cannot read preview exchange pixels."));
+    return {image,{}};
+#else
+    if (cancel && cancel->load()) return {{},QStringLiteral("Preview cancelled.")};
+    if (useWic) return {{},QStringLiteral("WIC is only available on Windows.")};
+    return decodePreview(path,maximumSize,page);
+#endif
 }
 } // namespace iep::core

@@ -59,6 +59,7 @@ struct WicThreadContext final {
 struct MetadataState final {
     QJsonObject groups;
     int itemCount{0};
+    int visitedCount{0};
     int totalCharacters{0};
     bool truncated{false};
 };
@@ -164,6 +165,10 @@ void enumerateMetadata(IWICMetadataQueryReader* reader, const QString& prefix,
     if (FAILED(reader->GetEnumerator(enumerator.GetAddressOf())) || !enumerator) return;
 
     while (!state.truncated) {
+        if (++state.visitedCount > kMaxMetadataItems * 2) {
+            state.truncated = true;
+            break;
+        }
         LPOLESTR rawName = nullptr;
         ULONG fetched = 0;
         const HRESULT nextResult = enumerator->Next(1, &rawName, &fetched);
@@ -200,6 +205,48 @@ void enumerateMetadata(IWICMetadataQueryReader* reader, const QString& prefix,
 #endif
 
 } // namespace
+
+QImage ImageMetadataReader::decodeWicPreview(const std::filesystem::path& path) {
+#ifdef _WIN32
+    thread_local WicThreadContext context;
+    if (!context.factory || path.empty()) return {};
+    ComPtr<IWICBitmapDecoder> decoder;
+    if (FAILED(context.factory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
+        WICDecodeMetadataCacheOnDemand, decoder.GetAddressOf())) || !decoder) return {};
+    ComPtr<IWICBitmapFrameDecode> frame;
+    if (FAILED(decoder->GetFrame(0, frame.GetAddressOf())) || !frame) return {};
+    UINT width = 0, height = 0;
+    if (FAILED(frame->GetSize(&width, &height)) || !width || !height ||
+        width > 32768 || height > 32768 || static_cast<quint64>(width)*height > 32000000ull) return {};
+    QSize target(static_cast<int>(width), static_cast<int>(height));
+    if (target.width() > 2048 || target.height() > 2048)
+        target.scale(2048, 2048, Qt::KeepAspectRatio);
+    target = target.expandedTo(QSize(1,1));
+    // Convert to the widely supported WIC BGRA format first. Avoid the scaler
+    // entirely when no downsampling is required.
+    ComPtr<IWICFormatConverter> converter;
+    if (FAILED(context.factory->CreateFormatConverter(converter.GetAddressOf())) ||
+        FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppBGRA,
+            WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) return {};
+    IWICBitmapSource* source=converter.Get();
+    ComPtr<IWICBitmapScaler> scaler;
+    if (target!=QSize(static_cast<int>(width),static_cast<int>(height))) {
+        if (FAILED(context.factory->CreateBitmapScaler(scaler.GetAddressOf())) ||
+            FAILED(scaler->Initialize(source,static_cast<UINT>(target.width()),
+                static_cast<UINT>(target.height()),WICBitmapInterpolationModeFant))) return {};
+        source=scaler.Get();
+    }
+    // On little-endian Windows ARGB32 is stored in BGRA byte order.
+    QImage output(target, QImage::Format_ARGB32);
+    if (output.isNull() || output.sizeInBytes() > 2048ll*2048ll*4) return {};
+    if (FAILED(source->CopyPixels(nullptr, static_cast<UINT>(output.bytesPerLine()),
+        static_cast<UINT>(output.sizeInBytes()), output.bits()))) return {};
+    return output.convertToFormat(QImage::Format_RGBA8888);
+#else
+    (void)path;
+    return {};
+#endif
+}
 
 std::string ImageMetadataReader::readJson(const std::filesystem::path& path) {
 #ifdef _WIN32

@@ -82,6 +82,36 @@ class ReleaseGateTests(unittest.TestCase):
             self.assertFalse(report["productionReleaseEligible"])
             self.assertTrue(any("test_LICENSE.txt" in item for item in report["blockers"]))
 
+    def test_wrong_commit_or_branch_blocks_candidate(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source, ui, audit, inventory, evidence = self._fixtures(temp)
+            report = release_gate.evaluate_release_gate("PASS", source, ui, audit, inventory, evidence, source_commit="other")
+            self.assertFalse(report["candidateArtifactEligible"])
+            report = release_gate.evaluate_release_gate("PASS", source, ui, audit, inventory, evidence, source_branch="other")
+            self.assertFalse(report["candidateArtifactEligible"])
+
+    def test_required_package_notice_cannot_be_omitted_or_escape_root(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source, ui, audit, inventory, evidence = self._fixtures(temp)
+            item = audit["runtimeDependencies"][0]
+            item.update(noticeRequired=True, noticePackage="sqlite3")
+            report = release_gate.evaluate_release_gate("PASS", source, ui, audit, inventory, evidence, package_root=temp)
+            self.assertFalse(report["productionReleaseEligible"])
+            notice = Path(temp) / "licenses/vcpkg/sqlite3.txt"
+            notice.parent.mkdir(parents=True)
+            notice.write_text("notice", encoding="utf-8")
+            report = release_gate.evaluate_release_gate("PASS", source, ui, audit, inventory, evidence, package_root=temp)
+            self.assertTrue(report["productionReleaseEligible"])
+            notice.write_text("", encoding="utf-8")
+            report = release_gate.evaluate_release_gate("PASS", source, ui, audit, inventory, evidence, package_root=temp)
+            self.assertFalse(report["productionReleaseEligible"])
+            with tempfile.TemporaryDirectory() as outside:
+                external_notice = Path(outside) / "notice.txt"
+                external_notice.write_text("notice", encoding="utf-8")
+                item["noticeFile"] = str(external_notice)
+                report = release_gate.evaluate_release_gate("PASS", source, ui, audit, inventory, evidence, package_root=temp)
+                self.assertFalse(report["productionReleaseEligible"])
+
     def test_missing_source_manifest_prevents_candidate(self):
         with tempfile.TemporaryDirectory() as temp:
             _, ui, audit, inventory, evidence = self._fixtures(temp)

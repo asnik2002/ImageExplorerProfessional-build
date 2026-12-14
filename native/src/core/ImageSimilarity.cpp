@@ -176,6 +176,36 @@ ImageHashResult ImageSimilarity::compute(const std::filesystem::path& path, bool
     return result;
 }
 
+CachedVisualGroups ImageSimilarity::cachedVisualGroups(const std::vector<AssetRecord>& assets, int threshold) {
+    CachedVisualGroups result;
+    if (assets.size() > 1000 || threshold < 0 || threshold > 100) return result;
+    std::vector<std::size_t> parent(assets.size());
+    std::vector<bool> valid(assets.size(), false);
+    for (std::size_t i = 0; i < assets.size(); ++i) {
+        parent[i] = i;
+        valid[i] = similarityPercent(assets[i].phash, assets[i].dhash, assets[i].phash, assets[i].dhash) == 100;
+        if (!valid[i]) ++result.skipped;
+    }
+    const auto root = [&parent](std::size_t i) {
+        while (parent[i] != i) { parent[i] = parent[parent[i]]; i = parent[i]; }
+        return i;
+    };
+    for (std::size_t i = 0; i < assets.size(); ++i) {
+        if (!valid[i]) continue;
+        for (std::size_t j = i + 1; j < assets.size(); ++j) {
+            if (!valid[j] || root(i) == root(j)) continue;
+            if (similarityPercent(assets[i].phash, assets[i].dhash, assets[j].phash, assets[j].dhash) >= threshold)
+                parent[root(j)] = root(i);
+        }
+    }
+    std::vector<std::vector<std::size_t>> groups(assets.size());
+    for (std::size_t i = 0; i < assets.size(); ++i)
+        if (valid[i]) groups[root(i)].push_back(i);
+    for (auto& group : groups)
+        if (group.size() > 1) result.members.push_back(std::move(group));
+    return result;
+}
+
 int ImageSimilarity::similarityPercent(const std::string& pHashA,
                                        const std::string& dHashA,
                                        const std::string& pHashB,

@@ -31,6 +31,7 @@
 #include <QMenuBar>
 #include <QSlider>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSplitter>
 #include <QImageReader>
 #include <QWindow>
@@ -222,6 +223,10 @@ private slots:
 
         QSettings settings;
         settings.setValue(QStringLiteral("album_root"), albumRoot);
+        settings.setValue(QStringLiteral("slideshow_interval"), 7);
+        settings.setValue(QStringLiteral("slideshow_loop"), true);
+        settings.setValue(QStringLiteral("slideshow_scope"), QStringLiteral("all"));
+        settings.setValue(QStringLiteral("slideshow_random"), false);
         settings.sync();
         {
             iep::app::MainWindow window(nativeDatabasePath);
@@ -414,6 +419,7 @@ private slots:
             auto* slideshowTimer = window.findChild<QTimer*>(QStringLiteral("IEPSlideshowTimer"));
             QVERIFY(slideshowButton && slideshowTimer);
             QTRY_COMPARE_WITH_TIMEOUT(list->model()->rowCount(), 2, 5000);
+            QCOMPARE(slideshowTimer->interval(), 7000);
             slideshowTimer->setInterval(200);
             list->setCurrentIndex(list->model()->index(0, 0));
             slideshowButton->click();
@@ -424,7 +430,29 @@ private slots:
             slideshowButton->click();
             QVERIFY(!slideshowTimer->isActive());
             QCOMPARE(slideshowButton->text(), QStringLiteral("▶"));
+            // Paused snapshot is intentionally retained; catalogue reload is not required.
+            settings.setValue(QStringLiteral("slideshow_loop"), false);
+            settings.sync();
+            list->setCurrentIndex(list->model()->index(1, 0));
+            slideshowButton->click();
+            QVERIFY(slideshowTimer->isActive());
+            QTRY_VERIFY_WITH_TIMEOUT(!slideshowTimer->isActive(), 2000);
+            QCOMPARE(list->currentIndex().row(), 1);
+            QCOMPARE(slideshowButton->text(), QStringLiteral("▶"));
+            // Selected scope must never include another catalogue entry.
+            settings.setValue(QStringLiteral("slideshow_scope"), QStringLiteral("selected"));
+            settings.setValue(QStringLiteral("slideshow_random"), true);
+            settings.sync();
+            list->selectionModel()->select(list->model()->index(0, 0),
+                QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+            slideshowButton->click();
+            QTRY_COMPARE_WITH_TIMEOUT(list->currentIndex().row(), 0, 2000);
+            QTRY_VERIFY_WITH_TIMEOUT(!slideshowTimer->isActive(), 2000);
         }
+        settings.remove(QStringLiteral("slideshow_interval"));
+        settings.remove(QStringLiteral("slideshow_loop"));
+        settings.remove(QStringLiteral("slideshow_scope"));
+        settings.remove(QStringLiteral("slideshow_random"));
         settings.remove(QStringLiteral("album_root"));
         settings.sync();
     }
@@ -541,6 +569,83 @@ private slots:
         QVERIFY(visualOnly.dialogSeen);
         QCOMPARE(visualOnly.exact, 0);
         QCOMPARE(visualOnly.visual, 1);
+    }
+
+    void compareThreeAndFourImagesShowsEverySelectedPane() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const auto databasePath = std::filesystem::path(temporary.filePath(QStringLiteral("multi.sqlite3")).toStdWString());
+        iep::core::Database seed(databasePath);
+        QVERIFY(seed.open());
+        for (int i=0; i<4; ++i) {
+            const QString file = temporary.filePath(QStringLiteral("image-%1.png").arg(i));
+            QImage image(1000, 900, QImage::Format_RGB32);
+            image.fill(QColor(20+i*40, 70, 110));
+            QVERIFY(image.save(file));
+            iep::core::AssetRecord asset;
+            asset.pathUtf8 = file.toUtf8().toStdString();
+            asset.nameUtf8 = QFileInfo(file).fileName().toUtf8().toStdString();
+            asset.rootUtf8 = temporary.path().toUtf8().toStdString();
+            asset.extension = ".png";
+            asset.size = QFileInfo(file).size();
+            asset.width = 1000; asset.height = 900;
+            QVERIFY(seed.upsertAsset(asset));
+        }
+        seed.close();
+        iep::app::MainWindow window(databasePath);
+        window.show();
+        auto* list = window.findChild<QListView*>(QStringLiteral("IEPThumbnailList"));
+        auto* compare = window.findChild<QAction*>(QStringLiteral("IEPCompareImagesAction"));
+        QVERIFY(list && compare);
+        QTRY_COMPARE_WITH_TIMEOUT(list->model()->rowCount(), 4, 5000);
+        for (int count : {3,4}) {
+            list->selectionModel()->clearSelection();
+            for (int i=0; i<count; ++i)
+                list->selectionModel()->select(list->model()->index(i,0),
+                    QItemSelectionModel::Select | QItemSelectionModel::Rows);
+            bool seen = false, all = false;
+            QTimer poll;
+            poll.setInterval(25);
+            connect(&poll,&QTimer::timeout,&window,[&] {
+                auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if (!dialog || dialog->objectName()!=QStringLiteral("IEPMultiCompareDialog")) return;
+                auto* zoom = dialog->findChild<QSlider*>(QStringLiteral("IEPMultiCompareZoom"));
+                // Let the layout settle after zoom before inspecting scrollbar ranges.
+                if (zoom && zoom->value() != 200) {
+                    zoom->setValue(200);
+                    return;
+                }
+                seen = true; all = zoom != nullptr;
+                for (int i=0; i<count; ++i) {
+                    auto* label = dialog->findChild<QLabel*>(QStringLiteral("IEPMultiCompareImage%1").arg(i));
+                    all = all && label && !label->pixmap().isNull();
+                }
+                auto* sync = dialog->findChild<QCheckBox*>(QStringLiteral("IEPMultiCompareSync"));
+                auto* first = dialog->findChild<QScrollArea*>(QStringLiteral("IEPMultiCompareScroll0"));
+                auto* second = dialog->findChild<QScrollArea*>(QStringLiteral("IEPMultiCompareScroll1"));
+                all = all && sync && first && second;
+                if (sync && first && second) {
+                    auto* a = first->horizontalScrollBar();
+                    auto* b = second->horizontalScrollBar();
+                    all = all && a->maximum() > 0 && b->maximum() > 0;
+                    a->setValue(a->maximum());
+                    all = all && b->value() == b->maximum();
+                    sync->setChecked(false);
+                    a->setValue(0);
+                    all = all && b->value() == b->maximum();
+                }
+                dialog->accept();
+            });
+            QTimer watchdog;
+            watchdog.setSingleShot(true);
+            connect(&watchdog,&QTimer::timeout,&window,[] {
+                if (auto* modal = QApplication::activeModalWidget()) modal->close();
+            });
+            poll.start(); watchdog.start(10000);
+            compare->trigger();
+            poll.stop(); watchdog.stop();
+            QVERIFY(seen && all);
+        }
     }
 
     void compareSelectedImagesProvidesSideBySideOverlayAndDifference() {

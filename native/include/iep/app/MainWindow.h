@@ -75,6 +75,10 @@ private:
         std::int64_t assetId{0};
         QString error;
         QString persistenceError;
+        int batchTotal{0};
+        int batchSaved{0};
+        int batchFailed{0};
+        int batchPagesSaved{0};
         bool persisted{false};
         bool cancelled{false};
     };
@@ -93,6 +97,8 @@ private:
         int errors{0};
         int exactCount{0};
         int similarCount{0};
+        bool globalRehash{false};
+        std::vector<iep::core::CachedDuplicateGroup> freshGroups;
         bool cancelled{false};
         std::string error;
     };
@@ -109,9 +115,18 @@ private:
     void exportOriginals(bool batch, bool allPages = false);
     void chooseTiffPage();
     void recognizeSelected();
+    void recognizeBatch();
+    void showCachedDuplicateGroups();
+    void showCachedVisualGroups();
+    void showIsolatedWicPreview(bool useQt = false);
+    void rehashCatalogue();
+    void recoverQuarantineReserve();
+    void stageQuarantineReserve();
+    void restoreQuarantineReserve();
     void toggleSlideshow();
     void advanceSlideshow();
     void stopSlideshow();
+    bool showSlideshowAsset(std::int64_t id);
     void applyOcrResult(const OcrTaskResult& result);
     void searchOcr();
     void searchLibrary(const QString& rawQuery = QString(), bool useAlbumFilters = false);
@@ -163,6 +178,8 @@ private:
     QTimer* closeRetry_{nullptr};
     std::shared_ptr<std::atomic_bool> scanCancel_;
     std::shared_ptr<std::atomic_bool> ocrCancel_;
+    QTimer* batchOcrTimer_{nullptr};
+    std::shared_ptr<std::atomic_int> batchOcrProgress_;
 
     std::filesystem::path currentAssetPath_;
     QString currentRoot_;
@@ -199,6 +216,8 @@ private:
     QLineEdit* searchEdit_{nullptr};
     QTimer* searchTimer_{nullptr};
     QTimer* slideshowTimer_{nullptr};
+    std::vector<std::int64_t> slideshowIds_;
+    int slideshowPosition_{-1};
 
     QSplitter* mainSplitter_{nullptr};
     QSplitter* albumSplitter_{nullptr};

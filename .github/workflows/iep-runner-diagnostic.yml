@@ -1,0 +1,60 @@
+name: IEP private runner diagnostic (not Release Gate)
+on:
+  push:
+    branches:
+      - cpp20-migration-0.4.6-parity-p0
+    paths:
+      - '.github/workflows/iep-runner-diagnostic.yml'
+permissions:
+  contents: read
+jobs:
+  runner-smoke:
+    name: Runner probe (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-latest]
+    steps:
+      - name: Prove runner startup and execute a C++20 compiler smoke test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = Join-Path $env:RUNNER_TEMP 'iep-runner-probe.cpp'
+          $binary = Join-Path $env:RUNNER_TEMP 'iep-runner-probe'
+          @'
+          #include <concepts>
+          #include <iostream>
+          static_assert(std::integral<int>);
+          int main() { std::cout << "IEP_RUNNER_CPP20_OK\n"; }
+          '@ | Set-Content -Path $source -Encoding utf8
+          if ($IsWindows) {
+            $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+            $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+            if ($LASTEXITCODE -ne 0 -or !$vs) { throw 'MSVC installation not found' }
+            $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+            $binary += '.exe'
+            $batch = Join-Path $env:RUNNER_TEMP 'iep-runner-probe.cmd'
+            @(
+              '@echo off'
+              ('call "{0}"' -f $vcvars)
+              'if errorlevel 1 exit /b 1'
+              ('cl /nologo /std:c++20 /EHsc /Fo"{0}.obj" /Fe"{0}" "{1}"' -f $binary,$source)
+              'exit /b %errorlevel%'
+            ) | Set-Content -Path $batch -Encoding ascii
+            & cmd.exe /d /c $batch
+          } else {
+            & g++ -std=c++20 $source -o $binary
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'C++20 compiler probe failed' }
+          $result = & $binary
+          if ($LASTEXITCODE -ne 0 -or $result -ne 'IEP_RUNNER_CPP20_OK') { throw 'C++20 probe execution failed' }
+          "runner=$env:RUNNER_OS; result=$result; head=$env:GITHUB_SHA" | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'iep-runner-probe.txt')
+      - name: Upload minimal proof
+        uses: actions/upload-artifact@v4
+        with:
+          name: IEP-runner-probe-${{ matrix.os }}
+          path: ${{ runner.temp }}/iep-runner-probe.txt
+          if-no-files-found: error
+          retention-days: 3

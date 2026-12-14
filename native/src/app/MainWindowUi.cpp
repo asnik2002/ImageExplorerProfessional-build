@@ -172,8 +172,8 @@ void MainWindow::buildUi() {
         });
     ocrButton_->setObjectName(QStringLiteral("IEPToolbarOcr"));
     addToolbarAction(tr("Карантин"), QStyle::SP_TrashIcon,
-        tr("Управление файлами, помещёнными в карантин."),
-        [this]() { showPlaceholderDialog(tr("Карантин"), tr("Панель карантина версии 0.4.5. Операции с файлами отключены в UI Comparison Build.")); });
+        tr("Создать резерв карантина без удаления оригинала."),
+        [this]() { stageQuarantineReserve(); });
     addToolbarAction(tr("Конвертация"), QStyle::SP_DriveHDIcon,
         tr("Пакетная конвертация выбранных изображений."),
         [this]() { exportOriginals(true); });
@@ -182,7 +182,7 @@ void MainWindow::buildUi() {
     searchEdit_ = new QLineEdit(mainToolbar_);
     searchEdit_->setObjectName(QStringLiteral("IEPLibrarySearch"));
     searchEdit_->setPlaceholderText(tr("Поиск по библиотеке… Например: найди чеки за март"));
-    searchEdit_->setToolTip(tr("Локальный поиск по имени, пути, тегам и OCR. Фильтры: ext:png, rating:4+, fav:1/fav:0, size>1mb, size<1mb."));
+    searchEdit_->setToolTip(tr("Локальный поиск по имени, пути, тегам и OCR. Фильтры: ext:png, rating:4+, fav:1/fav:0, size>1mb, size<1mb, ocr:смета."));
     searchEdit_->setClearButtonEnabled(true);
     searchEdit_->setMaximumWidth(330);
     mainToolbar_->addWidget(searchEdit_);
@@ -197,12 +197,7 @@ void MainWindow::buildUi() {
     });
     connect(searchEdit_, &QLineEdit::returnPressed, this, [this]() {
         const QString query = searchEdit_->text().trimmed();
-        if (query.startsWith(QStringLiteral("ocr:"), Qt::CaseInsensitive)) {
-            searchEdit_->setText(query.mid(4).trimmed());
-            searchOcr();
-        } else if (!query.isEmpty()) {
-            searchLibrary(query, false);
-        }
+        if (!query.isEmpty()) searchLibrary(query, false);
     });
 
     auto* central = new QWidget(this);
@@ -281,8 +276,11 @@ void MainWindow::buildUi() {
     slideshowTimer_ = new QTimer(this);
     slideshowTimer_->setObjectName(QStringLiteral("IEPSlideshowTimer"));
     slideshowTimer_->setTimerType(Qt::CoarseTimer);
-    slideshowTimer_->setInterval(std::clamp(
-        settings_.value(QStringLiteral("slideshow_interval_ms"), 3000).toInt(), 1000, 60000));
+    const int legacyInterval = std::clamp(
+        settings_.value(QStringLiteral("slideshow_interval_ms"), 3000).toInt(), 1000, 60000);
+    const int slideshowSeconds = std::clamp(
+        settings_.value(QStringLiteral("slideshow_interval"), legacyInterval / 1000).toInt(), 1, 60);
+    slideshowTimer_->setInterval(slideshowSeconds * 1000);
     connect(slideshowTimer_, &QTimer::timeout, this, &MainWindow::advanceSlideshow);
     nextButton_ = makeToolButton(previewPanel_, tr("Вперёд ▶"),
         tr("Вперёд (стрелка вправо)."),
@@ -568,6 +566,7 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
         const auto* item = rootsTree_ ? rootsTree_->currentItem() : nullptr;
         if (!item) return;
         const QString root = item->data(0, Qt::UserRole).toString();
+        stopSlideshow();
         currentRoot_ = root;
         settings_.setValue(QStringLiteral("last_root"), root);
     });
@@ -690,7 +689,7 @@ void MainWindow::buildAlbumWorkspace(QWidget* leftPanel) {
     albumSearchInput_ = new QLineEdit(searchTab);
     albumSearchInput_->setObjectName(QStringLiteral("IEPAlbumSearchText"));
     albumSearchInput_->setPlaceholderText(tr("Имя, путь, теги или текст OCR…"));
-    albumSearchInput_->setToolTip(tr("Поиск по имени, пути, тегам и OCR. Фильтры: ext:png, rating:4+, fav:1/fav:0, size>1mb, size<1mb."));
+    albumSearchInput_->setToolTip(tr("Поиск по имени, пути, тегам и OCR. Фильтры: ext:png, rating:4+, fav:1/fav:0, size>1mb, size<1mb, ocr:смета."));
     searchLayout->addWidget(albumSearchInput_);
 
     auto* searchForm = new QFormLayout;
@@ -1068,6 +1067,24 @@ void MainWindow::buildMenus() {
         [this]() { showCodecRegistry(false); });
     addMenuAction(toolsMenu_, tr("Распознавание содержимого…"), this,
         [this]() { recognitionDock_->show(); recognizeSelected(); });
+    addMenuAction(toolsMenu_, tr("Резерв карантина без удаления…"), this,
+        [this]() { stageQuarantineReserve(); });
+    addMenuAction(toolsMenu_, tr("Восстановить резерв в новый файл…"), this,
+        [this]() { restoreQuarantineReserve(); });
+    addMenuAction(toolsMenu_, tr("Восстановить незавершённый резерв…"), this,
+        [this]() { recoverQuarantineReserve(); });
+    addMenuAction(toolsMenu_, tr("Qt-просмотр в отдельном процессе…"), this,
+        [this]() { showIsolatedWicPreview(true); });
+    addMenuAction(toolsMenu_, tr("Полное хеширование каталога…"), this,
+        [this]() { rehashCatalogue(); });
+    addMenuAction(toolsMenu_, tr("WIC-просмотр в отдельном процессе…"), this,
+        [this]() { showIsolatedWicPreview(); })->setObjectName(QStringLiteral("IEPWicPreviewWorker"));
+    addMenuAction(toolsMenu_, tr("Пакетное OCR выбранных…"), this,
+        [this]() { recognizeBatch(); })->setObjectName(QStringLiteral("IEPBatchOcrAction"));
+    addMenuAction(toolsMenu_, tr("Группы точных дубликатов (кэш)…"), this,
+        [this]() { showCachedDuplicateGroups(); })->setObjectName(QStringLiteral("IEPCachedDuplicateGroups"));
+    addMenuAction(toolsMenu_, tr("Группы похожих изображений (кэш)…"), this,
+        [this]() { showCachedVisualGroups(); })->setObjectName(QStringLiteral("IEPCachedVisualGroups"));
     addMenuAction(toolsMenu_, tr("Голосовое управление…"), this,
         [this]() { showPlaceholderDialog(tr("Голосовое управление"), tr("Настройка локального голосового управления.")); });
     addMenuAction(toolsMenu_, tr("Уменьшить размер файла…"), this,
@@ -1083,6 +1100,7 @@ void MainWindow::buildMenus() {
             tr("Время показа одного изображения (секунды):"), currentSeconds, 1, 60, 1, &accepted);
         if (!accepted) return;
         if (slideshowTimer_) slideshowTimer_->setInterval(seconds * 1000);
+        settings_.setValue(QStringLiteral("slideshow_interval"), seconds);
         settings_.setValue(QStringLiteral("slideshow_interval_ms"), seconds * 1000);
         statusBar()->showMessage(tr("Интервал автопросмотра: %1 с.").arg(seconds), 5000);
     });
@@ -1214,7 +1232,8 @@ void MainWindow::showSettingsDialog() {
             QStringLiteral("icons_text"));
     }, tr("язык тема панель инструментов"));
     addGroup(tr("Просмотр"), [&](QGroupBox* group) {
-        addSpin(group, QStringLiteral("slideshow_interval"), tr("Интервал автопросмотра (сек.)"), 3, 1, 25);
+        addSpin(group, QStringLiteral("slideshow_interval"), tr("Интервал автопросмотра (сек.)"),
+            slideshowTimer_ ? slideshowTimer_->interval() / 1000 : 3, 1, 60);
         addCombo(group, QStringLiteral("slideshow_scope"), tr("Область автопросмотра"),
             {{tr("Текущая папка"), QStringLiteral("current")}, {tr("Выбранные миниатюры"), QStringLiteral("selected")}, {tr("Вся библиотека"), QStringLiteral("all")}},
             QStringLiteral("current"));
@@ -1294,6 +1313,11 @@ void MainWindow::showSettingsDialog() {
             else if (auto* check = qobject_cast<QCheckBox*>(it.value()))
                 settings_.setValue(it.key(), check->isChecked());
         }
+        const int slideshowSeconds = std::clamp(
+            settings_.value(QStringLiteral("slideshow_interval"), 3).toInt(), 1, 60);
+        settings_.setValue(QStringLiteral("slideshow_interval_ms"), slideshowSeconds * 1000);
+        stopSlideshow();
+        if (slideshowTimer_) slideshowTimer_->setInterval(slideshowSeconds * 1000);
         settings_.sync();
         if (themeCombo_) {
             const int index = themeCombo_->findData(settings_.value(QStringLiteral("theme"), QStringLiteral("system")));
@@ -1356,16 +1380,16 @@ void MainWindow::showHelpDialog() {
         {tr("Полноэкранный просмотр"), tr("Нажмите кнопку ⛶ или F11. Главное окно скрывается, а на экране остаётся только изображение — без меню, панелей и кнопок. Сначала появляется кэшированный просмотр, затем он заменяется декодированным изображением с разрешением, подходящим экрану. Для выхода нажмите Esc; главное окно восстанавливается.")},
         {tr("Панель миниатюр"), tr("Панель можно переместить вниз или вправо через меню Вид → Положение миниатюр. Ползунки меняют размер и расстояние между миниатюрами. Состояние и геометрия основных панелей сохраняются между запусками.")},
         {tr("Свойства и метаданные"), tr("Панель свойств показывает путь, имя файла, формат, размер, дату изменения и доступные сведения об изображении. В этой сборке отображаются базовые файловые сведения; расширенный разбор EXIF/IPTC/XMP ещё не считается завершённым.")},
-        {tr("Распознавание текста OCR"), tr("OCR выполняется локально с помощью Tesseract. В сборку включены языковые данные English и Russian. Выберите изображение и нажмите «Распознавание». Результат и найденные текстовые области отображаются в панели распознавания; распознанный текст сохраняется в локальном каталоге.")},
+        {tr("Распознавание текста OCR"), tr("OCR выполняется локально с помощью Tesseract. В сборку включены языковые данные English и Russian. Выберите изображение и нажмите «Распознавание». Результат и найденные текстовые области отображаются в панели распознавания; распознанный текст сохраняется в локальном каталоге. В меню Инструменты доступно пакетное OCR до 500 выбранных файлов (все страницы TIFF до 200 на файл, первая страница остальных), с прогрессом и отменой. Уже сохранённые результаты остаются в базе.")},
         {tr("Поиск по OCR"), tr("Для поиска по ранее распознанному тексту откройте панель распознавания, введите фразу и запустите поиск. Запрос ищет сохранённый текст OCR в локальной базе. Если распознавание для файла ещё не выполнялось, сначала запустите OCR.")},
-        {tr("Строка общего поиска"), tr("Введите слова для поиска по имени файла, пути, тегам и ранее сохранённому OCR. Запрос выполняется локально по индексу SQLite/FTS5. Поддерживаются фильтры: ext:png — формат; rating:4+ — минимальный рейтинг; fav:1 — только избранное; fav:0 — исключить избранное; size>1mb и size<1mb — диапазон размера. Несколько условий можно объединять пробелами. Нажмите Enter для запуска поиска.")},
+        {tr("Строка общего поиска"), tr("Введите слова для поиска по имени файла, пути, тегам и ранее сохранённому OCR. Запрос выполняется локально по индексу SQLite/FTS5. Поддерживаются фильтры: ext:png — формат; rating:4+ — минимальный рейтинг; fav:1 — только избранное; fav:0 — исключить избранное; size>1mb и size<1mb — диапазон размера. Оператор ocr: ищет только актуальный сохранённый текст распознавания; например ocr:смета ext:jpg. Значение из нескольких слов можно заключить в кавычки (поиск всех слов на одной странице). Фильтр exif:Canon ищет буквальную подстроку в сохранённых EXIF-значениях (без учёта регистра ASCII). exifkey:make ограничивает путь метаданных; вместе с exif:Canon оба условия проверяются в одном поле. Дополнительно make:Canon model:\"EOS 5D\" iso:400 lens:EF taken:2026 orientation:1; до восьми полей, объединяемых AND. Это буквальные подстроки, не числовые диапазоны. Несколько условий можно объединять пробелами. Нажмите Enter для запуска поиска.")},
         {tr("Альбомы и операции с файлами"), tr("Вкладка альбомов позволяет просматривать папки назначения и создавать структуру папок. «Копировать фото сюда» создаёт проверенную копию, сверяет SHA-256 и не перезаписывает существующий файл. Назначение категории сохраняет её в локальной базе. Перемещение оригинала пока намеренно отключено до реализации атомарной операции с синхронным обновлением каталога.")},
         {tr("Избранное и рейтинг"), tr("Выберите изображение в библиотеке, откройте вкладку Поиск в рабочей области альбомов. Установите или снимите флажок «Избранное», выберите рейтинг от 1 до 5 звёзд (или «Без оценки») и нажмите «Сохранить метки». Значения хранятся в локальной базе и используются фильтрами fav:1, fav:0 и rating:4+. Изменение рейтинга и избранного не удаляет теги, категории или альбомы.")},
         {tr("Тема оформления"), tr("В правой части строки меню можно выбрать системную, тёмную или светлую тему. Тема применяется к окну и основным диалогам и сохраняется в настройках пользователя.")},
         {tr("Язык интерфейса"), tr("Переключатель RU/EN сохраняет выбор языка. В этой сравнительной сборке полный перевод ещё не завершён: переключатель пока подтверждает выбор и обновляет отдельные подписи, но не переводит весь интерфейс.")},
         {tr("Журнал текущего сеанса"), tr("Откройте Инструменты → Журнал действий сеанса или нажмите Ctrl+Shift+L. Журнал содержит время, тип события, уровень и сообщение. Он хранится только в оперативной памяти и не сохраняется после завершения программы. Кнопка «Очистить журнал» очищает текущую историю.")},
         {tr("Точные дубликаты и похожие фото"), tr("Поиск работает по выбранному изображению. Кнопка «Дубликаты и похожие» показывает оба типа результатов; отдельные команды панели инструментов запускают поиск только точных или только визуальных совпадений. Точные копии определяются по SHA-256; визуальное сходство — по pHash/dHash с настраиваемым порогом. Первый запуск вычисляет и сохраняет кэш в SQLite, последующие используют готовые хэши. Поиск выполняется в фоне, показывает прогресс и поддерживает отмену. Двойной щелчок по результату открывает найденный файл.")},
-        {tr("Редактор, конвертация и карантин"), tr("Редактор применяет коррекцию тона к предпросмотру. Команда «Уменьшить размер файла…» сохраняет его в новую копию PNG или JPEG. Пакетная конвертация применяет текущую коррекцию к выбранным изображениям и создаёт полноразмерные PNG-копии. Карантин пока представлен заглушкой.")},
+        {tr("Редактор, конвертация и карантин"), tr("Редактор применяет коррекцию тона к предпросмотру. Команда «Уменьшить размер файла…» сохраняет его в новую копию PNG или JPEG. Пакетная конвертация применяет текущую коррекцию к выбранным изображениям и создаёт полноразмерные PNG-копии. Резерв карантина создаёт проверенную копию с SHA-256 и позволяет восстановить её в новый файл; исходник не удаляется.")},
         {tr("Сравнение изображений и слайд-шоу"), tr("Для сравнения выберите два изображения с помощью Ctrl или Shift. Доступны режимы «Рядом», «Наложение» с регулировкой прозрачности и «Разница» с усилением отличающихся пикселей. Масштаб синхронно применяется к обеим сторонам. Полноценный таймер слайд-шоу остаётся отдельной задачей.")},
         {tr("Безопасность файлов"), tr("Копирование в альбом выполняется через временный файл с проверкой размера и SHA-256, повторной проверкой исходника и запретом перезаписи существующего назначения. Перед фиксацией проверяется, что исходный файл и каталог назначения не изменились. Перемещение оригинала остаётся отключённым, пока для него не будет отдельной атомарной операции с обновлением SQLite.")},
         {tr("Горячие клавиши"), tr("F11 — полноэкранный просмотр; Esc — выход из него; Ctrl+Shift+L — журнал текущего сеанса; Ctrl+O — добавление папки; Ctrl+Q — выход. Доступность остальных сочетаний зависит от активной панели.")},
@@ -1386,10 +1410,10 @@ void MainWindow::showHelpDialog() {
         {tr("Сравнить"), tr("Выберите два изображения с помощью Ctrl или Shift. Используйте режимы «Рядом», «Наложение» и «Разница», а также общий масштаб.")},
         {tr("Редактор"), tr("Настройте яркость, контраст, чёрную и белую точки и гамму. Сравните с исходным предпросмотром и нажмите OK. Коррекция действует до смены изображения. Для записи копии выберите «Уменьшить размер файла…». Гистограмма показывает распределение уровней обработанного предпросмотра.")},
         {tr("Распознавание"), tr("Работает: запускает локальный Tesseract OCR для выбранного изображения и сохраняет результат в базе.")},
-        {tr("Карантин"), tr("Заглушка: перемещение файлов в карантин отключено в сравнительной сборке.")},
+        {tr("Карантин"), tr("Резервирование и восстановление копии без удаления оригинала. Полное перемещение в карантин пока отключено.")},
         {tr("Конвертация"), tr("Заглушка: пакетное преобразование форматов ещё не подключено.")},
         {tr("Назад и Вперёд"), tr("Работают: переходят к предыдущему или следующему изображению в текущем списке.")},
-        {tr("Автопросмотр"), tr("Заглушка: таймерная смена изображений ещё не реализована.")},
+        {tr("Автопросмотр"), tr("Автопросмотр: текущая папка, выбранные миниатюры или вся библиотека; случайный порядок, пауза, интервал и зацикливание. Не более 100 000 изображений за сеанс; при недоступных файлах выполняется ограниченный поиск следующего изображения.")},
         {tr("Полноэкранный просмотр"), tr("Работает: показывает только изображение; Esc закрывает полноэкранный режим.")},
         {tr("Масштаб"), tr("Работает: ползунок задаёт масштаб от 10% до 1000%; область просмотра поддерживает масштабирование.")},
         {tr("Яркость и контраст"), tr("Ползунок задаёт 0–200%. Отмена возвращает прежнее значение. Поправки действуют в обычном и полноэкранном просмотре.")},

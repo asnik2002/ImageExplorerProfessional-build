@@ -348,6 +348,16 @@ bool Database::initializeSchema() {
         (void)execute("ROLLBACK;");
         return false;
     }
+    if (!execute("CREATE TRIGGER IF NOT EXISTS assets_ocr_size_changed AFTER UPDATE OF size ON assets "
+                 "WHEN old.size<>new.size BEGIN DELETE FROM recognition_results WHERE asset_id=new.id; END;")) {
+        (void)execute("ROLLBACK;"); return false;
+    }
+    if (!execute("CREATE TRIGGER IF NOT EXISTS assets_ocr_hash_changed AFTER UPDATE OF sha256 ON assets "
+                 "WHEN old.sha256 IS NOT NULL AND length(old.sha256)=64 AND new.sha256 IS NOT NULL "
+                 "AND lower(old.sha256)<>lower(new.sha256) "
+                 "BEGIN DELETE FROM recognition_results WHERE asset_id=new.id; END;")) {
+        (void)execute("ROLLBACK;"); return false;
+    }
     const char* catalogFtsSchema = R"SQL(
         CREATE VIRTUAL TABLE IF NOT EXISTS asset_catalog_fts USING fts5(
             name, path, content='assets', content_rowid='id', tokenize='unicode61'
@@ -441,9 +451,9 @@ bool Database::upsertAssets(const std::vector<AssetRecord>& assets) {
             size=excluded.size, mtime_ns=excluded.mtime_ns, width=excluded.width,
             height=excluded.height, format=excluded.format, mode=excluded.mode,
             frames=excluded.frames, bit_depth=excluded.bit_depth,
-            sha256=CASE WHEN excluded.mtime_ns!=assets.mtime_ns THEN excluded.sha256 ELSE COALESCE(excluded.sha256,assets.sha256) END,
-            phash=CASE WHEN excluded.mtime_ns!=assets.mtime_ns THEN excluded.phash ELSE COALESCE(excluded.phash,assets.phash) END,
-            dhash=CASE WHEN excluded.mtime_ns!=assets.mtime_ns THEN excluded.dhash ELSE COALESCE(excluded.dhash,assets.dhash) END,
+            sha256=CASE WHEN (excluded.mtime_ns!=assets.mtime_ns OR excluded.size!=assets.size) THEN excluded.sha256 ELSE COALESCE(excluded.sha256,assets.sha256) END,
+            phash=CASE WHEN (excluded.mtime_ns!=assets.mtime_ns OR excluded.size!=assets.size) THEN excluded.phash ELSE COALESCE(excluded.phash,assets.phash) END,
+            dhash=CASE WHEN (excluded.mtime_ns!=assets.mtime_ns OR excluded.size!=assets.size) THEN excluded.dhash ELSE COALESCE(excluded.dhash,assets.dhash) END,
             metadata_json=excluded.metadata_json, status=excluded.status, error=excluded.error;
     )SQL";
 
@@ -829,6 +839,9 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
     lastError_.clear();
 
     if (query.text.size() > 4096 || query.text.find('\0') != std::string::npos ||
+        query.ocrText.size() > 4096 || query.ocrText.find('\0') != std::string::npos ||
+        query.exifKey.size() > 256 || query.exifKey.find('\0') != std::string::npos ||
+        query.exifText.size() > 512 || query.exifText.find('\0') != std::string::npos ||
         query.rootUtf8.size() > 32768 || query.rootUtf8.find('\0') != std::string::npos ||
         query.categoryTag.size() > 256 || query.categoryTag.find('\0') != std::string::npos ||
         query.minRating < 0 || query.minRating > 5 ||
@@ -842,6 +855,15 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
         return assets;
     }
 
+    if (query.exifFields.size() > 8 ||
+        std::any_of(query.exifFields.begin(), query.exifFields.end(), [](const auto& field) {
+            return field.key.empty() || field.key.size() > 256 || field.value.empty() ||
+                field.value.size() > 512 || field.key.find('\0') != std::string::npos ||
+                field.value.find('\0') != std::string::npos;
+        })) {
+        setError("Invalid EXIF field filters.");
+        return assets;
+    }
     std::string extension = query.extension;
     if (!extension.empty() && extension.front() == '.') extension.erase(extension.begin());
     if (extension.size() > 32 ||
@@ -858,6 +880,12 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
     const std::string textExpression = query.text.empty() ? std::string{} : ftsAndExpression(query.text);
     if (!query.text.empty() && textExpression.empty()) {
         setError("Catalog search text contains no searchable letters or digits.");
+        return assets;
+    }
+
+    const std::string ocrExpression = query.ocrText.empty() ? std::string{} : ftsAndExpression(query.ocrText);
+    if (!query.ocrText.empty() && ocrExpression.empty()) {
+        setError("OCR filter contains no searchable letters or digits.");
         return assets;
     }
 
@@ -906,6 +934,40 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
         }
         sql += ")";
     }
+    if (!ocrExpression.empty()) {
+        sql += R"SQL(
+            AND EXISTS (
+                SELECT 1 FROM recognition_fts
+                JOIN recognition_results rr ON rr.id=recognition_fts.rowid
+                WHERE recognition_fts MATCH ? AND rr.asset_id=a.id
+                  AND rr.source_mtime_ns=a.mtime_ns
+            )
+        )SQL";
+    }
+    const auto appendExifFilter = [&sql]() {
+        sql += R"SQL(
+            AND EXISTS (
+                SELECT 1 FROM json_each(CASE WHEN json_valid(a.metadata_json)
+                    THEN a.metadata_json ELSE '{}' END, '$.groups.EXIF') AS exif
+                WHERE exif.type='text' AND (?='' OR instr(lower(exif.key),lower(?))>0
+                    OR CASE lower(?) 
+                       WHEN 'make' THEN lower(exif.key) LIKE '%/{ushort=271}'
+                       WHEN 'model' THEN lower(exif.key) LIKE '%/{ushort=272}'
+                       WHEN 'iso' THEN lower(exif.key) LIKE '%/{ushort=34855}'
+                       WHEN 'lens' THEN lower(exif.key) LIKE '%/{ushort=42036}'
+                       WHEN 'focal' THEN lower(exif.key) LIKE '%/{ushort=37386}'
+                       WHEN 'exposure' THEN lower(exif.key) LIKE '%/{ushort=33434}'
+                       WHEN 'aperture' THEN lower(exif.key) LIKE '%/{ushort=33437}'
+                       WHEN 'taken' THEN lower(exif.key) LIKE '%/{ushort=36867}'
+                       WHEN 'orientation' THEN lower(exif.key) LIKE '%/{ushort=274}'
+                       WHEN 'software' THEN lower(exif.key) LIKE '%/{ushort=305}'
+                       ELSE 0 END)
+                    AND (?='' OR instr(lower(exif.value),lower(?))>0)
+            )
+        )SQL";
+    };
+    if (!query.exifText.empty() || !query.exifKey.empty()) appendExifFilter();
+    for (std::size_t i = 0; i < query.exifFields.size(); ++i) appendExifFilter();
     sql += " ORDER BY a.name COLLATE NOCASE,a.path,a.id LIMIT ? OFFSET ?;";
 
     sqlite3_stmt* statement = nullptr;
@@ -940,6 +1002,14 @@ std::vector<AssetRecord> Database::searchAssets(const AssetSearchQuery& query) {
         bound = bindText(textExpression) && bindText(textExpression);
         if (bound && query.includeOcr) bound = bindText(textExpression);
     }
+    if (bound && !ocrExpression.empty()) bound = bindText(ocrExpression);
+    const auto bindExif = [&](const std::string& key, const std::string& value) {
+        return bindText(key) && bindText(key) && bindText(key) && bindText(value) && bindText(value);
+    };
+    if (bound && (!query.exifText.empty() || !query.exifKey.empty()))
+        bound = bindExif(query.exifKey, query.exifText);
+    for (const auto& field : query.exifFields)
+        if (bound) bound = bindExif(field.key, field.value);
     if (bound) bound = bindInt(std::clamp(query.limit, 1, 500));
     if (bound) bound = bindInt(std::clamp(query.offset, 0, 100000000));
     if (!bound) {
@@ -1019,7 +1089,7 @@ std::vector<AssetRecord> Database::listAssetsAfterIdForHashing(std::int64_t last
     lastError_.clear();
     sqlite3_stmt* statement = nullptr;
     const char* sql =
-        "SELECT id,path,name,mtime_ns,COALESCE(sha256,''),COALESCE(phash,''),COALESCE(dhash,'') "
+        "SELECT id,path,name,mtime_ns,COALESCE(sha256,''),COALESCE(phash,''),COALESCE(dhash,''),size "
         "FROM assets WHERE status='ok' AND id>? ORDER BY id LIMIT ?;";
     if (sqlite3_prepare_v2(db_, sql, -1, &statement, nullptr) != SQLITE_OK) {
         setError(sqlite3_errmsg(db_));
@@ -1037,6 +1107,7 @@ std::vector<AssetRecord> Database::listAssetsAfterIdForHashing(std::int64_t last
         record.sha256 = columnText(statement, 4);
         record.phash = columnText(statement, 5);
         record.dhash = columnText(statement, 6);
+        record.size = sqlite3_column_int64(statement, 7);
         record.status = "ok";
         result.push_back(std::move(record));
     }
@@ -1110,7 +1181,10 @@ bool Database::updateAssetHashes(const std::vector<AssetHashUpdate>& updates) {
 
     sqlite3_stmt* statement = nullptr;
     const char* sql =
-        "UPDATE assets SET sha256=?,phash=COALESCE(?,phash),dhash=COALESCE(?,dhash) WHERE id=? AND mtime_ns=? AND status='ok';";
+        "UPDATE assets SET sha256=?1,"
+        "phash=CASE WHEN sha256 IS NOT ?1 THEN ?2 ELSE COALESCE(?2,phash) END,"
+        "dhash=CASE WHEN sha256 IS NOT ?1 THEN ?3 ELSE COALESCE(?3,dhash) END "
+        "WHERE id=?4 AND mtime_ns=?5 AND status='ok' AND (?6<0 OR size=?7) AND (?8='' OR path=?9);";
     if (sqlite3_prepare_v2(db_, sql, -1, &statement, nullptr) != SQLITE_OK) {
         setError(sqlite3_errmsg(db_));
         (void)execute("ROLLBACK;");
@@ -1142,13 +1216,23 @@ bool Database::updateAssetHashes(const std::vector<AssetHashUpdate>& updates) {
              bindOptional(2, update.phash) == SQLITE_OK &&
              bindOptional(3, update.dhash) == SQLITE_OK &&
              sqlite3_bind_int64(statement, 4, update.assetId) == SQLITE_OK &&
-             sqlite3_bind_int64(statement, 5, update.mtimeNs) == SQLITE_OK;
+             sqlite3_bind_int64(statement, 5, update.mtimeNs) == SQLITE_OK &&
+             sqlite3_bind_int64(statement, 6, update.expectedSize) == SQLITE_OK &&
+             sqlite3_bind_int64(statement, 7, update.expectedSize) == SQLITE_OK &&
+             sqlite3_bind_text(statement, 8, update.expectedPath.c_str(), -1, SQLITE_TRANSIENT) == SQLITE_OK &&
+             sqlite3_bind_text(statement, 9, update.expectedPath.c_str(), -1, SQLITE_TRANSIENT) == SQLITE_OK;
         if (ok && sqlite3_step(statement) != SQLITE_DONE) ok = false;
         if (!ok) {
             setError(sqlite3_errmsg(db_));
             break;
         }
-        // Zero changed rows means the file was re-indexed while hashing; discard this stale result.
+        // Strict callers need positive evidence that the guarded row still exists.
+        if ((!update.expectedPath.empty() || update.expectedSize >= 0) && sqlite3_changes(db_) != 1) {
+            setError("The asset changed before its verified hash could be committed.");
+            ok = false;
+            break;
+        }
+        // Legacy callers without a size/path guard retain the previous stale-row behavior.
     }
 
     sqlite3_finalize(statement);
@@ -1304,6 +1388,57 @@ std::vector<AssetRecord> Database::listAssetsAfterId(std::int64_t lastId, int li
     if (stepResult != SQLITE_DONE) setError(sqlite3_errmsg(db_));
     sqlite3_finalize(statement);
     return assets;
+}
+
+std::vector<std::int64_t> Database::slideshowIds(const std::string& rootUtf8, int limit) {
+    std::scoped_lock lock(mutex_);
+    std::vector<std::int64_t> ids;
+    lastError_.clear();
+    if (!db_) { setError("Database is not open."); return ids; }
+    if (limit < 1 || limit > 100001 || rootUtf8.find('\0') != std::string::npos) {
+        setError("Invalid slideshow snapshot bounds."); return ids;
+    }
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql = rootUtf8.empty()
+        ? "SELECT id FROM assets WHERE status='ok' ORDER BY id LIMIT ?;"
+        : "SELECT id FROM assets WHERE status='ok' AND root=? ORDER BY id LIMIT ?;";
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_)); return ids;
+    }
+    const int bindRoot = rootUtf8.empty() ? SQLITE_OK :
+        sqlite3_bind_text(stmt, 1, rootUtf8.c_str(), -1, SQLITE_TRANSIENT);
+    if (bindRoot != SQLITE_OK || sqlite3_bind_int(stmt, rootUtf8.empty() ? 1 : 2, limit) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_)); sqlite3_finalize(stmt); return ids;
+    }
+    int rc = SQLITE_OK;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) ids.push_back(sqlite3_column_int64(stmt, 0));
+    if (rc != SQLITE_DONE) { setError(sqlite3_errmsg(db_)); ids.clear(); }
+    sqlite3_finalize(stmt);
+    return ids;
+}
+
+std::vector<CachedDuplicateGroup> Database::cachedDuplicateGroups(int limit) {
+    std::scoped_lock lock(mutex_);
+    std::vector<CachedDuplicateGroup> rows;
+    if (!db_) { setError("Database is not open."); return rows; }
+    lastError_.clear();
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql = "SELECT lower(sha256),size,count(*) FROM assets "
+        "WHERE status='ok' AND length(sha256)=64 AND lower(sha256) NOT GLOB '*[^0-9a-f]*' "
+        "GROUP BY lower(sha256),size HAVING count(*)>1 "
+        "ORDER BY count(*) DESC,lower(sha256),size LIMIT ?;";
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_)); return rows;
+    }
+    if (sqlite3_bind_int(stmt, 1, std::clamp(limit, 1, 500)) != SQLITE_OK) {
+        setError(sqlite3_errmsg(db_)); sqlite3_finalize(stmt); return rows;
+    }
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW)
+        rows.push_back({columnText(stmt,0), sqlite3_column_int64(stmt,1), sqlite3_column_int64(stmt,2)});
+    if (rc != SQLITE_DONE) { setError(sqlite3_errmsg(db_)); rows.clear(); }
+    sqlite3_finalize(stmt);
+    return rows;
 }
 
 std::int64_t Database::assetCount() {

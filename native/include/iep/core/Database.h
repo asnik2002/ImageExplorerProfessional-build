@@ -49,10 +49,25 @@ struct AssetHashUpdate {
     std::string sha256;
     std::string phash;
     std::string dhash;
+    std::int64_t expectedSize{-1};
+    std::string expectedPath;
 };
 
+struct CachedDuplicateGroup {
+    std::string sha256;
+    std::int64_t size{0};
+    std::int64_t count{0};
+};
+struct ExifFieldFilter {
+    std::string key;
+    std::string value;
+};
 struct AssetSearchQuery {
     std::string text;          // Searches filename, path, tags and (optionally) current OCR text.
+    std::string exifKey;       // Optional literal substring of EXIF query path.
+    std::string exifText;      // Literal substring of indexed EXIF values; ASCII case-insensitive.
+    std::vector<ExifFieldFilter> exifFields; // AND across separate EXIF fields, at most 8.
+    std::string ocrText;       // Explicit OCR-only filter, ANDed with other filters.
     std::string extension;     // Optional extension, with or without a leading dot.
     std::string rootUtf8;      // Optional exact library root.
     std::string categoryTag;   // Exact category tag stored as category:<label>.
@@ -109,6 +124,9 @@ public:
     [[nodiscard]] std::vector<AssetRecord> listAssetsAfterId(std::int64_t lastId, int limit = 500);
     [[nodiscard]] std::vector<AssetRecord> listAssetsAfterIdForHashing(std::int64_t lastId,
                                                                        int limit = 500);
+    [[nodiscard]] std::vector<CachedDuplicateGroup> cachedDuplicateGroups(int limit = 200);
+    // Bounded snapshot of catalogue IDs, in stable ID order.
+    [[nodiscard]] std::vector<std::int64_t> slideshowIds(const std::string& rootUtf8, int limit);
     [[nodiscard]] std::int64_t assetCount();
     [[nodiscard]] int userVersion();
     [[nodiscard]] const std::string& lastError() const noexcept { return lastError_; }

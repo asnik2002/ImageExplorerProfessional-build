@@ -39,6 +39,7 @@ add_library(iep_core
     src/core/ImageSimilarity.cpp
     src/core/Database.cpp
     src/core/SafeFileOps.cpp
+    src/core/QuarantineReserve.cpp
     src/core/SessionJournal.cpp
     src/core/PreviewAdjustments.cpp
     src/core/PreviewCache.cpp
@@ -98,6 +99,7 @@ if(IEP_BUILD_TESTS)
         include/iep/app/AssetListModel.h
     )
     target_link_libraries(iep_native_tests PRIVATE iep_core Qt6::Test Qt6::Concurrent)
+    add_dependencies(iep_native_tests ImageExplorerProfessional)
     if(MSVC)
         target_compile_options(iep_native_tests PRIVATE /W4 /permissive- /utf-8 /EHsc /Zc:__cplusplus)
     endif()
@@ -131,6 +133,7 @@ if(IEP_BUILD_TESTS)
         include/iep/app/AssetListModel.h
     )
     target_link_libraries(iep_catalog_benchmark PRIVATE iep_core Qt6::Test Qt6::Concurrent)
+    add_dependencies(iep_catalog_benchmark ImageExplorerProfessional)
     if(MSVC)
         target_compile_options(iep_catalog_benchmark PRIVATE /W4 /permissive- /utf-8 /EHsc /Zc:__cplusplus)
     endif()
@@ -154,6 +157,7 @@ if(IEP_BUILD_TESTS)
     if(MSVC)
         target_compile_options(iep_ui_smoke_tests PRIVATE /W4 /permissive- /utf-8 /EHsc /Zc:__cplusplus)
     endif()
+    add_dependencies(iep_ui_smoke_tests ImageExplorerProfessional)
     add_test(NAME iep_ui_layout COMMAND iep_ui_smoke_tests)
     set_tests_properties(iep_ui_layout PROPERTIES
         TIMEOUT 90

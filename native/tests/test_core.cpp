@@ -11,6 +11,7 @@
 #include "iep/core/PreviewCache.h"
 #include "iep/core/OcrEngine.h"
 #include "iep/core/SafeFileOps.h"
+#include "iep/core/QuarantineReserve.h"
 #include "iep/core/SessionJournal.h"
 
 #include <QCoreApplication>
@@ -217,12 +218,15 @@ private slots:
     void databaseCreatesAndPersistsAssets();
     void imageMetadataReaderExtractsExifIptcXmp();
     void imageSimilarityHashesExactAndVisualCopies();
+    void cachedVisualGroupsAreTransitiveAndSkipInvalidHashes();
     void databaseHashCacheInvalidatesOnMtimeChange();
     void databaseAssetLocationUpdatePreservesMetadataAndSearchIndexes();
     void databaseOpenFailureClosesConnectionAndCanRetry();
     void databaseBatchUpsertIsAtomic();
     void recognitionResultsPersistAndSearch();
     void catalogSearchFiltersNameTagsAndOcr();
+    void indexedExifAndCachedDuplicateGroups();
+    void quarantineReserveNeverOverwritesOrDeletesOriginal();
     void databaseV3MigrationBuildsCatalogSearchIndexes();
     void migrateRecognitionIndex_data();
     void migrateRecognitionIndex();
@@ -1039,6 +1043,22 @@ void NativeCoreTests::imageMetadataReaderExtractsExifIptcXmp() {
 #endif
 }
 
+void NativeCoreTests::cachedVisualGroupsAreTransitiveAndSkipInvalidHashes() {
+    std::vector<AssetRecord> assets(5);
+    assets[0].phash = assets[0].dhash = "0000000000000000";
+    assets[1].phash = assets[1].dhash = "00000000000000ff";
+    assets[2].phash = assets[2].dhash = "000000000000ffff";
+    assets[3].phash = assets[3].dhash = "ffffffffffffffff";
+    auto groups = ImageSimilarity::cachedVisualGroups(assets, 85);
+    QCOMPARE(groups.skipped, 1);
+    QCOMPARE(groups.members.size(), std::size_t(1));
+    QCOMPARE(groups.members.front().size(), std::size_t(3));
+    QCOMPARE(groups.members.front()[0], std::size_t(0));
+    QCOMPARE(groups.members.front()[2], std::size_t(2));
+    QVERIFY(ImageSimilarity::cachedVisualGroups(assets, 100).members.empty());
+    QVERIFY(ImageSimilarity::cachedVisualGroups(std::vector<AssetRecord>(1001), 85).members.empty());
+}
+
 void NativeCoreTests::imageSimilarityHashesExactAndVisualCopies() {
     QTemporaryDir temporary;
     QVERIFY(temporary.isValid());
@@ -1356,6 +1376,28 @@ void NativeCoreTests::catalogSearchFiltersNameTagsAndOcr() {
     query.includeOcr = false;
     QVERIFY(database.searchAssets(query).empty());
 
+    // Explicit OCR terms never match names or annotations; combine with ordinary text.
+    AssetSearchQuery ocrOnly;
+    ocrOnly.ocrText = "смета";
+    results = database.searchAssets(ocrOnly);
+    QCOMPARE(results.size(), std::size_t(1));
+    QCOMPARE(results.front().id, stored[1].id);
+    ocrOnly.text = "scan";
+    QCOMPARE(database.searchAssets(ocrOnly).size(), std::size_t(1));
+    ocrOnly.text = "Северный";
+    QVERIFY(database.searchAssets(ocrOnly).empty());
+    ocrOnly.text.clear();
+    ocrOnly.ocrText = "Северный";
+    QVERIFY(database.searchAssets(ocrOnly).empty());
+    ocrOnly.ocrText = "!!!";
+    QVERIFY(database.searchAssets(ocrOnly).empty());
+    QVERIFY(!database.lastError().empty());
+    // An OCR result from a different file revision must not appear.
+    second.mtimeNs += 1;
+    QVERIFY2(database.upsertAsset(second), database.lastError().c_str());
+    ocrOnly.ocrText = "смета";
+    QVERIFY(database.searchAssets(ocrOnly).empty());
+
     query = AssetSearchQuery{};
     query.extension = ".PNG";
     query.rootUtf8 = "C:/Проекты";
@@ -1419,6 +1461,98 @@ void NativeCoreTests::catalogSearchFiltersNameTagsAndOcr() {
     impossibleSizeQuery.hasMaxSize = true;
     QVERIFY(database.searchAssets(impossibleSizeQuery).empty());
     QVERIFY(!database.lastError().empty());
+}
+
+void NativeCoreTests::quarantineReserveNeverOverwritesOrDeletesOriginal() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const auto root = std::filesystem::path(temp.path().toStdWString());
+    const auto original = root / "original.bin";
+    const auto target = root / "restored.bin";
+    QVERIFY(SafeFileOps::writeNewAtomically(original,QByteArrayLiteral("fixture")).ok);
+    const auto staged = QuarantineReserve::stage(original,root);
+    QVERIFY2(staged.ok,staged.error.c_str());
+    QVERIFY(std::filesystem::exists(original));
+    QVERIFY(QuarantineReserve::restore(staged.entry,target).ok);
+    QVERIFY(!QuarantineReserve::restore(staged.entry,target).ok);
+    QVERIFY(std::filesystem::exists(original));
+    QVERIFY(std::filesystem::exists(staged.entry/"intent.json"));
+    // Simulate interruption after payload copy, before commit.
+    QVERIFY(std::filesystem::remove(staged.entry/"manifest.json"));
+    QVERIFY(QuarantineReserve::recover(staged.entry,original).ok);
+    QVERIFY(!QuarantineReserve::recover(staged.entry,original).ok);
+    const auto tampered = staged.entry / "payload.bin";
+    QFile file(QString::fromStdWString(tampered.wstring()));
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QCOMPARE(file.write("tampered"),qint64(8));
+    file.close();
+    QVERIFY(!QuarantineReserve::restore(staged.entry,root / "invalid.bin").ok);
+    QVERIFY(!std::filesystem::exists(root / "invalid.bin"));
+    QVERIFY(std::filesystem::exists(original));
+}
+
+void NativeCoreTests::indexedExifAndCachedDuplicateGroups() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    Database db(std::filesystem::path(QDir(temporary.path()).filePath(QStringLiteral("groups.sqlite3")).toStdWString()));
+    QVERIFY(db.open());
+    AssetRecord a;
+    a.pathUtf8 = "C:/fixture/a.jpg"; a.nameUtf8 = "a.jpg"; a.extension = ".jpg";
+    a.rootUtf8 = "C:/fixture";
+    a.size = 100; a.mtimeNs = 20; a.sha256 = std::string(64, 'a');
+    a.metadataJson = R"({"groups":{"EXIF":{"/ifd/{ushort=271}":"Canon","/ifd/{ushort=272}":"EOS 5D"},"XMP":{"description":"Nikon"}}})";
+    QVERIFY(db.upsertAsset(a));
+    auto b = a; b.pathUtf8 = "C:/fixture/b.jpg"; b.nameUtf8 = "b.jpg";
+    b.metadataJson = "{}";
+    b.rootUtf8 = "C:/other";
+    QVERIFY(db.upsertAsset(b));
+    auto c = b; c.pathUtf8 = "C:/fixture/c.jpg"; c.nameUtf8 = "c.jpg";
+    c.metadataJson = "invalid json"; c.sha256.clear();
+    QVERIFY(db.upsertAsset(c));
+    AssetSearchQuery query; query.exifText = "canon";
+    QCOMPARE(db.searchAssets(query).size(), std::size_t(1));
+    query.exifText = "Nikon"; QVERIFY(db.searchAssets(query).empty());
+    query.exifText = "EOS 5D"; QCOMPARE(db.searchAssets(query).size(), std::size_t(1));
+    query.exifKey = "make"; QVERIFY(db.searchAssets(query).empty());
+    query.exifKey = "model"; QCOMPARE(db.searchAssets(query).size(), std::size_t(1));
+    query.exifKey = "make"; query.exifText = "Canon"; QCOMPARE(db.searchAssets(query).size(), std::size_t(1));
+    query = {};
+    query.exifFields = {{"make","Canon"},{"model","EOS 5D"}};
+    QCOMPARE(db.searchAssets(query).size(), std::size_t(1));
+    query.exifFields[1].value = "Canon";
+    QVERIFY(db.searchAssets(query).empty());
+    query.exifFields = {{"model","EOS 5D"},{"make","Canon"}};
+    QCOMPARE(db.searchAssets(query).size(), std::size_t(1));
+    query.exifFields.resize(9, {"make","Canon"});
+    QVERIFY(db.searchAssets(query).empty());
+    QVERIFY(!db.lastError().empty());
+    QCOMPARE(db.slideshowIds("C:/fixture", 10).size(), std::size_t(1));
+    QCOMPARE(db.slideshowIds("C:/other", 10).size(), std::size_t(2));
+    QCOMPARE(db.slideshowIds("", 10).size(), std::size_t(3));
+    QCOMPARE(db.slideshowIds("", 1).size(), std::size_t(1));
+    auto groups = db.cachedDuplicateGroups();
+    QCOMPARE(groups.size(), std::size_t(1));
+    QCOMPARE(groups.front().count, std::int64_t(2));
+    const auto records = db.listAssetsAfterId(0,10);
+    QCOMPARE(records.size(), std::size_t(3));
+    const auto id=records.front().id;
+    QVERIFY(db.saveRecognition(id,a.mtimeNs,"Tesseract","eng","{}","uniqueocr","{}",{}));
+    QVERIFY(db.updateAssetHashes({{id,a.mtimeNs,a.sha256,std::string(16,'a'),std::string(16,'b'),a.size,a.pathUtf8}}));
+    QVERIFY(!db.updateAssetHashes({{id,a.mtimeNs,std::string(64,'c'),{},{},a.size+1,a.pathUtf8}}));
+    QVERIFY(!db.updateAssetHashes({{id,a.mtimeNs,std::string(64,'c'),{},{},a.size,"wrong-path"}}));
+    QVERIFY(db.updateAssetHashes({{id,a.mtimeNs,std::string(64,'c'),{},{},a.size,a.pathUtf8}}));
+    const auto fresh=db.assetById(id);
+    QVERIFY(fresh.has_value() && fresh->phash.empty() && fresh->dhash.empty());
+    QVERIFY(db.searchRecognition("uniqueocr").empty());
+    QVERIFY(db.cachedDuplicateGroups().empty());
+    b.sha256=std::string(64,'c');
+    QVERIFY(db.upsertAsset(b));
+    QCOMPARE(db.cachedDuplicateGroups().size(),std::size_t(1));
+    QVERIFY(db.saveRecognition(records[1].id,b.mtimeNs,"Tesseract","eng","{}","sizechangedocr","{}",{}));
+    b.size += 1; b.sha256.clear();
+    QVERIFY(db.upsertAsset(b));
+    QVERIFY(db.cachedDuplicateGroups().empty());
+    QVERIFY(db.searchRecognition("sizechangedocr").empty());
 }
 
 void NativeCoreTests::databaseV3MigrationBuildsCatalogSearchIndexes() {
