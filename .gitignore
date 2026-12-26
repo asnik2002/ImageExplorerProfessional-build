@@ -93,3 +93,10 @@ CMakeUserPresets.json
 *.swo
 
 # Historical source ZIPs are intentionally not ignored; source_manifest.py audits their contents.
+
+# Storage hygiene: local working data only; preserve tracked sources and release evidence.
+/local-archives/
+/local-backups/
+/local-data/
+/local-exports/
+/local-builds/

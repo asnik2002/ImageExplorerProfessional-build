@@ -281,4 +281,4 @@ jobs:
             source/ImageExplorerProfessional/PHASE2_P1_REPORT_RU.md
             source/ImageExplorerProfessional/PROJECT_STATE_0.4.0.md
           if-no-files-found: error
-          retention-days: 90
+          retention-days: 14
